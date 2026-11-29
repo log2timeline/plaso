@@ -618,6 +618,20 @@ short_source: 'LOG'
 source: 'Microsoft (Office) 365 Audit Log'
 ---
 type: 'conditional'
+data_type: 'nginx:error_log:entry'
+message:
+- 'Level: {level}'
+- 'PID: {process_identifier}'
+- 'TID: {thread_identifier}'
+- 'Connection: {connection_identifier}'
+- 'Message: {message_body}'
+short_message:
+- 'Level: {level}'
+- 'Message: {message_body}'
+short_source: 'LOG'
+source: 'Nginx Error Log'
+---
+type: 'conditional'
 data_type: 'networkminer:fileinfos:file'
 message:
 - 'Source IP: {source_ip}'

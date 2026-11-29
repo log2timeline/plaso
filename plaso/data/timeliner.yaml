@@ -1180,6 +1180,12 @@ attribute_mappings:
   description: 'Modification Time'
 place_holder_event: true
 ---
+data_type: 'nginx:error_log:entry'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
 data_type: 'networkminer:fileinfos:file'
 attribute_mappings:
 - name: 'written_time'
