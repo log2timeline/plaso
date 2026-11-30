@@ -114,6 +114,56 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseWithInvalidBootLogEntry(self):
+        """Tests the Parse function on a file with an invalid boot log entry."""
+        parser = windows_bootstat.WindowsBootStatusDataParser()
+
+        data = bytearray(self._ReadTestFileData(["bootstat.dat"]))
+
+        # Set the entry size of the first boot log entry to an invalid value.
+        data[0x82C:0x830] = b"\xff\xff\xff\xff"
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject("bootstat.dat", bytes(data))
+        parser.Parse(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+    def testParseWithInvalidBootTime(self):
+        """Tests the Parse function on a file with an invalid boot time."""
+        parser = windows_bootstat.WindowsBootStatusDataParser()
+
+        data = bytearray(self._ReadTestFileData(["bootstat.dat"]))
+
+        # Set the month of the boot time of the first boot log entry to 13.
+        data[0x83E:0x840] = b"\x0d\x00"
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject("bootstat.dat", bytes(data))
+        parser.Parse(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 11)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
     def testParseWithTruncatedFile(self):
         """Tests the Parse function on a truncated bootstat.dat file."""
         parser = windows_bootstat.WindowsBootStatusDataParser()

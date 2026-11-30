@@ -133,7 +133,7 @@ class WindowsBootStatusDataParser(
             data_type_map = self._GetDataTypeMap("bootstat_time_fields")
 
         if data_size < data_type_map.GetSizeHint():
-            parser_mediator.ProduceExtractionWarning(
+            parser_mediator.ProduceWarning(
                 f"unsupported initialized event data size at offset: "
                 f"0x{data_offset:08x}"
             )
@@ -144,7 +144,7 @@ class WindowsBootStatusDataParser(
                 file_object, data_offset, data_type_map
             )
         except (ValueError, errors.ParseError) as exception:
-            parser_mediator.ProduceExtractionWarning(
+            parser_mediator.ProduceWarning(
                 (
                     f"unable to parse initialized event data at offset: "
                     f"0x{data_offset:08x} with error: {exception!s}"
@@ -180,7 +180,7 @@ class WindowsBootStatusDataParser(
             event_data.boot_time.is_local_time = True
 
         except ValueError:
-            parser_mediator.ProduceExtractionWarning(
+            parser_mediator.ProduceWarning(
                 f"invalid boot date and time value: {time_elements_tuple!s}"
             )
 
@@ -265,7 +265,7 @@ class WindowsBootStatusDataParser(
                         file_object, file_offset, entry_header_map
                     )
                 except (ValueError, errors.ParseError) as exception:
-                    parser_mediator.ProduceExtractionWarning(
+                    parser_mediator.ProduceWarning(
                         (
                             f"unable to parse boot log entry header at offset: "
                             f"0x{file_offset:08x} with error: {exception!s}"
@@ -285,7 +285,7 @@ class WindowsBootStatusDataParser(
                 or entry_header.entry_size < self._boot_log_entry_header_data_size
                 or entry_offset + entry_header.entry_size > boot_log_end_offset
             ):
-                parser_mediator.ProduceExtractionWarning(
+                parser_mediator.ProduceWarning(
                     f"invalid boot log entry at offset: 0x{file_offset:08x}"
                 )
                 break
