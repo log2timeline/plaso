@@ -181,9 +181,7 @@ class YARNResourceManagerAuditLogTextPlugin(interface.TextPlugin):
             if attribute_name:
                 setattr(event_data, attribute_name, value or None)
             elif audit_key:
-                parser_mediator.ProduceExtractionWarning(
-                    f"unsupported audit key: {audit_key:s}"
-                )
+                parser_mediator.ProduceWarning(f"unsupported audit key: {audit_key:s}")
 
         event_data.written_time = self._ParseTimeElements(time_elements_structure)
 

@@ -232,6 +232,39 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 19)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedAuditKey(self):
+        """Tests the Process function with an unsupported audit key."""
+        plugin = yarn_rm_audit.YARNResourceManagerAuditLogTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "yarn-rm-audit.log",
+            (
+                b"2026-11-26 11:15:43,731 INFO resourcemanager.RMAuditLogger: "
+                b"USER=alice\tIP=127.0.0.1\tOPERATION=Submit Application Request\t"
+                b"TARGET=ClientRMService\tRESULT=SUCCESS\tUNKNOWNKEY=value\n"
+            ),
+        )
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+
+        result = plugin.CheckRequiredFormat(parser_mediator, text_reader)
+        self.assertTrue(result)
+
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
