@@ -7,6 +7,11 @@ import sys
 import unittest
 
 try:
+    import resource
+except ImportError:
+    resource = None
+
+try:
     import win32console
 except ImportError:
     win32console = None
@@ -1542,6 +1547,51 @@ Test argument parser.
 
         with self.assertRaises(errors.SourceScannerError):
             test_tool.ScanSource(test_tool._source_path)
+
+    @unittest.skipIf(resource is None, "requires the resource module")
+    def testScanSourceWithTooManyOpenFiles(self):
+        """Tests the ScanSource function when out of open file handles."""
+        test_file_path = self._GetTestFilePath(["image-split.E01"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        options = test_lib.TestOptions()
+        options.partitions = "all"
+
+        # Scan another EWF image first so that the modules needed to scan
+        # the source are imported before the limit is lowered.
+        options.source = self._GetTestFilePath(["image.E01"])
+
+        test_tool = storage_media_tool.StorageMediaTool()
+        test_tool._unattended_mode = True
+        test_tool._ParseStorageMediaOptions(options)
+        test_tool.ScanSource(test_tool._source_path)
+
+        options.source = test_file_path
+
+        test_tool = storage_media_tool.StorageMediaTool()
+        test_tool._unattended_mode = True
+        test_tool._ParseStorageMediaOptions(options)
+
+        soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(
+            resource.setrlimit, resource.RLIMIT_NOFILE, (soft_limit, hard_limit)
+        )
+
+        # Lower the limit to the lowest available file descriptor so that
+        # opening the next file fails.
+        file_descriptor = os.open(os.devnull, os.O_RDONLY)
+        os.close(file_descriptor)
+
+        resource.setrlimit(resource.RLIMIT_NOFILE, (file_descriptor, hard_limit))
+
+        with self.assertRaises(errors.SourceScannerError) as exception_context:
+            test_tool.ScanSource(test_tool._source_path)
+
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft_limit, hard_limit))
+
+        error_message = f"{exception_context.exception!s}"
+        self.assertIn("ran out of open file handles", error_message)
+        self.assertIn('"ulimit -n"', error_message)
 
     def testScanSourceWithVolumes(self):
         """Tests the ScanSource function with the volumes option."""

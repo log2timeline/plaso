@@ -1,6 +1,7 @@
 """The storage media CLI tool."""
 
 import codecs
+import errno
 import os
 
 from dfvfs.analyzer import analyzer as dfvfs_analyzer
@@ -667,7 +668,8 @@ class StorageMediaTool(tools.CLITool):
 
         Raises:
           SourceScannerError: if the format of or within the source is
-              not supported.
+              not supported, or the source could not be opened because the
+              process ran out of open file handles.
         """
         # Symbolic links are resolved here and not earlier to preserve the user
         # specified source path in storage and reporting.
@@ -706,7 +708,23 @@ class StorageMediaTool(tools.CLITool):
                 source_path, options=options
             )
         except dfvfs_errors.ScannerError as exception:
-            raise errors.SourceScannerError(exception)
+            error_message = f"{exception!s}"
+            if os.strerror(errno.EMFILE) in error_message:
+                error_message = "\n".join(
+                    [
+                        error_message,
+                        (
+                            "The process ran out of open file handles, which "
+                            "typically happens with a storage media image that "
+                            "consists of many segment files, such as a split EWF "
+                            "image. Increase the maximum number of open file "
+                            'handles, for example with "ulimit -n", or mount the '
+                            "storage media image, for example with ewfmount, and "
+                            "process the mounted image instead."
+                        ),
+                    ]
+                )
+            raise errors.SourceScannerError(error_message)
 
         if not base_path_specs:
             raise errors.SourceScannerError("No supported file system found in source.")
