@@ -2,6 +2,9 @@
 
 Parser based on the two default apache formats, common and combined log format defined
 in: https://httpd.apache.org/docs/2.4/logs.html
+
+The combined log format is also the default access log format of nginx, see:
+https://nginx.org/en/docs/http/ngx_http_log_module.html#log_format
 """
 
 import pyparsing

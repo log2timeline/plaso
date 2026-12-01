@@ -299,6 +299,51 @@ class ApacheAccessLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithNginxCombinedLogFormat(self):
+        """Tests the Process function with a nginx combined log format file."""
+        plugin = apache_access.ApacheAccessLogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(["nginx_access.log"], plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 6)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "apache:access_log:entry",
+            "http_request": "POST /admin/login HTTP/1.1",
+            "http_request_referer": "http://www.example.com/admin/",
+            "http_request_user_agent": "curl/8.5.0",
+            "http_response_bytes": 0,
+            "http_response_code": 302,
+            "ip_address": "198.51.100.23",
+            "recorded_time": "2025-10-06T09:17:44+02:00",
+            "remote_name": None,
+            "username": "admin",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # A request with an IPv6 address.
+        expected_event_values = {
+            "data_type": "apache:access_log:entry",
+            "http_request": "HEAD /index.html HTTP/2.0",
+            "http_request_referer": None,
+            "ip_address": "2001:db8::17",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()

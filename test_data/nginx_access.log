@@ -1,0 +1,6 @@
+192.0.2.10 - - [06/Oct/2025:09:15:02 +0200] "GET / HTTP/1.1" 200 615 "-" "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+192.0.2.10 - - [06/Oct/2025:09:15:03 +0200] "GET /favicon.ico HTTP/1.1" 404 153 "http://www.example.com/" "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+198.51.100.23 - admin [06/Oct/2025:09:17:44 +0200] "POST /admin/login HTTP/1.1" 302 0 "http://www.example.com/admin/" "curl/8.5.0"
+198.51.100.23 - - [06/Oct/2025:09:18:10 +0200] "GET /../../etc/passwd HTTP/1.1" 400 157 "-" "-"
+2001:db8::17 - - [06/Oct/2025:09:20:31 +0200] "HEAD /index.html HTTP/2.0" 200 0 "-" "Wget/1.21.4"
+198.51.100.4 - - [06/Oct/2025:09:22:05 +0200] "-" 400 0 "-" "-"
