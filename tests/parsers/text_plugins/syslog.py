@@ -321,6 +321,43 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessRsyslogLongProcessIdentifier(self):
+        """Tests the Process function with 5, 6 and 7 digit process identifiers."""
+        plugin = syslog.SyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_rsyslog_long_pid"], plugin
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, (pid, port) in enumerate(
+            ((12345, "50022"), (123456, "50023"), (1234567, "50024"))
+        ):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
     def testProcessRsyslogProtocol23(self):
         """Tests the Process function with a protocol 23 rsyslog file."""
         plugin = syslog.SyslogTextPlugin()
@@ -353,6 +390,44 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRsyslogProtocol23LongProcessIdentifier(self):
+        """Tests the Process function with 5, 6 and 7 digit process identifiers."""
+        plugin = syslog.SyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_rsyslog_SyslogProtocol23Format_long_pid"], plugin
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, (pid, port) in enumerate(
+            ((12345, "50022"), (123456, "50023"), (1234567, "50024"))
+        ):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "message_identifier": "-",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
 
     def testProcessSshdConnectionEnd(self):
         """Tests the Process function with sshd connection end messages."""
@@ -1232,6 +1307,43 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRsyslogTraditionalLongProcessIdentifier(self):
+        """Tests the Process function with 5, 6 and 7 digit process identifiers."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_rsyslog_traditional_long_pid"], plugin
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, (pid, port) in enumerate(
+            ((12345, "50022"), (123456, "50023"), (1234567, "50024"))
+        ):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
 
     def testProcessSshd(self):
         """Tests the Process function with a sshd syslog file."""
