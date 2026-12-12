@@ -300,6 +300,16 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.CheckEventData(event_data, expected_event_values)
 
+        # USER_CMD (serial 423): a command without a space is a quoted literal.
+        expected_event_values = {
+            "audit_type": "USER_CMD",
+            "command": "true",
+            "executable": "/usr/bin/sudo",
+            "working_directory": "/root",
+        }
+        event_data = self._FindEventDataByTypeAndSerial(storage_writer, "USER_CMD", 423)
+        self.CheckEventData(event_data, expected_event_values)
+
         # USER_ACCT (serial 444): a remote auth event with a resolved hostname,
         # address and terminal (exercises remote_hostname with a real value).
         expected_event_values = {
@@ -324,7 +334,7 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 34)
+        self.assertEqual(number_of_event_data, 35)
 
         # EXECVE with a hex-encoded argument (serial 505): a0="/bin/cat" is
         # literal, a1 is hex-encoded and decoded byte-preserving, space-joined.
@@ -399,6 +409,17 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
         event_data = self._FindEventDataByTypeAndSerial(
             storage_writer, "USER_AUTH", 520
         )
+        self.CheckEventData(event_data, expected_event_values)
+
+        # USER_CMD (serial 527): sudo hex-encodes a command that contains a space.
+        expected_event_values = {
+            "audit_type": "USER_CMD",
+            "command": "auditctl -l",
+            "executable": "/usr/bin/sudo",
+            "terminal": "pts/0",
+            "working_directory": "/home/ubuntu",
+        }
+        event_data = self._FindEventDataByTypeAndSerial(storage_writer, "USER_CMD", 527)
         self.CheckEventData(event_data, expected_event_values)
 
         # DEL_USER (serial 508): a failed operation.
