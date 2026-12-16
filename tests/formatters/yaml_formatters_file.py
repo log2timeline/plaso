@@ -118,7 +118,7 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
 
         test_formatters_file = yaml_formatters_file.YAMLFormattersFile()
 
-        errors = []
+        error_messages = []
         for filename in sorted(os.listdir(formatters_path)):
             if not filename.endswith(".yaml"):
                 continue
@@ -136,13 +136,14 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
                     try:
                         formatter._CreateFormatStringMap([format_string_piece], [])
                     except RuntimeError as exception:
-                        errors.append(
+                        error_messages.append(
                             f"{filename:s}: {formatter.data_type:s}: {exception!s}"
                         )
 
-        if errors:
+        if error_messages:
             self.fail(
-                f"{len(errors):d} invalid format string pieces:\n" + "\n".join(errors)
+                f"{len(error_messages):d} invalid format string pieces:\n"
+                + "\n".join(error_messages)
             )
 
 
