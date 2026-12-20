@@ -221,6 +221,40 @@ class TLNOutputModuleTest(test_lib.OutputModuleTestCase):
         self.assertEqual(event_body, expected_event_body)
         self.assertEqual(event_body.count("|"), 4)
 
+    def testWriteFieldValuesWithMultipleEvents(self):
+        """Tests the WriteFieldValues function with multiple events."""
+        test_file_object = io.StringIO()
+
+        output_mediator = self._CreateOutputMediator()
+
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = tln.TLNOutputModule()
+        output_module._file_object = test_file_object
+
+        # Events must remain in chronological order when the number of digits
+        # of the POSIX timestamp changes.
+        for timestamp in (8, 9, 10, 11):
+            event_values = dict(self._TEST_EVENTS[0])
+            event_values["timestamp"] = timestamp * 1000000
+
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(event_values)
+            )
+
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_module.WriteFooter()
+
+        event_body = test_file_object.getvalue()
+        time_values = [line.split("|")[0] for line in event_body.splitlines()]
+        self.assertEqual(time_values, ["8", "9", "10", "11"])
+
 
 class L2TTLNOutputModuleTest(test_lib.OutputModuleTestCase):
     """Tests for the log2timeline TLN output module."""

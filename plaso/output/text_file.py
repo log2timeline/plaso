@@ -219,6 +219,7 @@ class SortedTextFileOutputModule(TextFileOutputModule):
             or self._sorted_strings_heap.IsFull()
         ):
             self._FlushSortedStringsHeap()
+            self._last_primary_sort_key = primary_sort_key
 
         output_text = self._GetString(output_mediator, field_values)
         if output_text:
