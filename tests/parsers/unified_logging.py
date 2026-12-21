@@ -4,7 +4,9 @@
 import collections
 import io
 import os
+import struct
 import unittest
+from unittest import mock
 import uuid
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -4668,6 +4670,719 @@ class UnifiedLoggingParserTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetFormatSpecification(self):
+        """Tests the GetFormatSpecification function."""
+        format_specification = (
+            unified_logging.UnifiedLoggingParser.GetFormatSpecification()
+        )
+        self.assertIsNotNone(format_specification)
+
+    def testParseFileEntryInvalidFile(self):
+        """Tests ParseFileEntry raises WrongParser on invalid tracev3 file."""
+        parser = unified_logging.UnifiedLoggingParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        mock_file_system = mock.MagicMock()
+        mock_file_system.SplitPath.return_value = [
+            "var",
+            "db",
+            "diagnostics",
+            "Persist",
+            "bad.tracev3",
+        ]
+        mock_file_system.JoinPath.return_value = "/timesync"
+        mock_file_system.FileEntryExistsByPathSpec.return_value = False
+
+        mock_file_entry = mock.MagicMock()
+        mock_file_entry.type_indicator = dfvfs_definitions.TYPE_INDICATOR_OS
+        mock_file_entry.path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/bad.tracev3"
+        )
+        mock_file_entry.GetFileSystem.return_value = mock_file_system
+        mock_file_entry.GetFileObject.return_value = io.BytesIO(b"bad")
+
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileEntry(parser_mediator, mock_file_entry)
+
+
+class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
+    """Tests for edge cases and error paths in unified_logging."""
+
+    # pylint: disable=protected-access
+
+    def testStringFormatterAndDecodersEdgeCases(self):
+        """Tests StringFormatter and format string decoders edge cases."""
+        formatter = unified_logging.StringFormatter()
+        self.assertEqual(formatter.FormatString([]), "")
+        self.assertEqual(formatter.GetDecoderNamesByIndex(0), [])
+        self.assertIsNone(formatter.GetFormatStringOperator(0))
+
+        formatter.ParseFormatString("%d")
+        self.assertEqual(formatter.FormatString([]), "<decode: missing data>")
+
+        self.assertEqual(
+            unified_logging.ErrorCodeFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.ExtendedErrorCodeFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.FileModeFormatStringDecoder().FormatValue(
+                b"\xff\x01\x00\x00"
+            ),
+            "-rwxrwxrwx",
+        )
+
+        fp_decoder = unified_logging.FloatingPointFormatStringDecoder()
+        self.assertEqual(fp_decoder.FormatValue(b"\x01"), "<decode: unsupported value>")
+        self.assertEqual(fp_decoder.FormatValue(b"\xa4\x70\x45\x41"), "12.340000")
+
+        self.assertEqual(
+            unified_logging.IPv4FormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.IPv6FormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        loc_client_decoder = (
+            unified_logging.LocationClientManagerStateFormatStringDecoder()
+        )
+        self.assertEqual(
+            loc_client_decoder.FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        loc_mgr_decoder = (
+            unified_logging.LocationLocationManagerStateFormatStringDecoder()
+        )
+        self.assertEqual(
+            loc_mgr_decoder.FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.LocationEscapeOnlyFormatStringDecoder().FormatValue(
+                b"\xff"
+            ),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.LocationSQLiteResultFormatStringDecoder().FormatValue(
+                b"\x01"
+            ),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.MDNSDNSCountersFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.MDNSDNSHeaderFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.MDNSDNSIdentifierAndFlagsFormatStringDecoder().FormatValue(
+                b"\x01"
+            ),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.MDNSProtocolFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.MDNSReasonFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.MDNSResourceRecordTypeFormatStringDecoder().FormatValue(
+                b"\x01"
+            ),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.OpenDirectoryErrorFormatStringDecoder().FormatValue(
+                b"\x01"
+            ),
+            "<decode: unsupported value>",
+        )
+
+        od_mbr = unified_logging.OpenDirectoryMembershipDetailsFormatStringDecoder()
+        self.assertEqual(od_mbr.FormatValue(b""), "<decode: unsupported value>")
+        self.assertEqual(od_mbr.FormatValue(b"\xff"), "ERROR: unsupported type: 0xff")
+
+        od_mbr_type = unified_logging.OpenDirectoryMembershipTypeFormatStringDecoder()
+        self.assertEqual(
+            od_mbr_type.FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+
+        signed_decoder = unified_logging.SignedIntegerFormatStringDecoder()
+        self.assertEqual(
+            signed_decoder.FormatValue(b"\x01\x02\x03"),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(signed_decoder.FormatValue(b"\x01\x00\x00\x00"), "1")
+
+        # Helper falsy operator for fallback branches in signpost decoders.
+        class _FalsyOperator:
+            def __init__(self, specifier):
+                self.specifier = specifier
+
+            def __bool__(self):
+                return False
+
+        for decoder in (
+            unified_logging.SignpostDescriptionAttributeFormatStringDecoder(),
+            unified_logging.SignpostTelemetryNumberFormatStringDecoder(number=1),
+        ):
+            self.assertEqual(decoder._GetStringValue(b""), "")
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"\x01",
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="f"
+                    ),
+                ),
+                "<decode: unsupported value>",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    struct.pack("<f", 1.5),
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="f"
+                    ),
+                ),
+                "1.5",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    struct.pack("<d", 2.5),
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="f"
+                    ),
+                ),
+                "2.5",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"\x01\x02\x03",
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="u"
+                    ),
+                ),
+                "<decode: unsupported value>",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"\x05\x00\x00\x00", format_string_operator=_FalsyOperator("u")
+                ),
+                "5",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"\x01\x02\x03",
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="d"
+                    ),
+                ),
+                "<decode: unsupported value>",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"\x05\x00\x00\x00", format_string_operator=_FalsyOperator("d")
+                ),
+                "5",
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"hello",
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="s"
+                    ),
+                ),
+                "hello",
+            )
+            self.assertEqual(decoder._GetStringValue(b"hello"), "hello")
+            self.assertEqual(
+                decoder._GetStringValue(b"\xff"), "<decode: unsupported value>"
+            )
+            self.assertEqual(
+                decoder._GetStringValue(
+                    b"x",
+                    format_string_operator=unified_logging.FormatStringOperator(
+                        specifier="P"
+                    ),
+                ),
+                "<decode: unsupported value>",
+            )
+
+        self.assertEqual(
+            unified_logging.SignpostDescriptionTimeFormatStringDecoder().FormatValue(
+                b"\x01"
+            ),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.SignpostTelemetryStringFormatStringDecoder().FormatValue(
+                b"\xff"
+            ),
+            "<decode: unsupported value>",
+        )
+        self.assertEqual(
+            unified_logging.SocketAddressFormatStringDecoder().FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+
+        str_decoder = unified_logging.StringFormatStringDecoder()
+        self.assertEqual(
+            str_decoder.FormatValue(b"\xff"), "<decode: unsupported value>"
+        )
+        self.assertEqual(str_decoder.FormatValue(b"abc"), "abc")
+
+        uint_decoder = unified_logging.UnsignedIntegerFormatStringDecoder()
+        self.assertEqual(
+            uint_decoder.FormatValue(b"\x01\x02\x03"), "<decode: unsupported value>"
+        )
+        self.assertEqual(uint_decoder.FormatValue(b"\x01\x00\x00\x00"), "1")
+
+        sid_decoder = unified_logging.WindowsNTSecurityIdentifierFormatStringDecoder()
+        self.assertEqual(
+            sid_decoder.FormatValue(b"\x01"),
+            "<decode: unsupported value>",
+        )
+
+    def testBaseFileDSCAndUUIDTextEdgeCases(self):
+        """Tests BaseUnifiedLoggingFile, DSCFile, Timesync, and UUIDText edge cases."""
+        dsc_file = unified_logging.DSCFile()
+
+        # Close before Open raises OSError.
+        with self.assertRaises(OSError):
+            dsc_file.Close()
+
+        # Open twice raises OSError.
+        valid_dsc_header = b"hcsd" + struct.pack("<HHII", 1, 0, 0, 0)
+        mock_file_entry = mock.MagicMock()
+        mock_file_entry.GetFileObject.return_value = io.BytesIO(valid_dsc_header)
+        dsc_file.Open(mock_file_entry)
+        with self.assertRaises(OSError):
+            dsc_file.Open(mock_file_entry)
+        dsc_file.Close()
+
+        # DSCFile._ReadFileHeader wrong signature (mocked) and unsupported version.
+        bad_sig_header = mock.MagicMock(
+            signature=b"XXXX", major_format_version=1, minor_format_version=0
+        )
+        with mock.patch.object(
+            dsc_file, "_ReadStructureFromFileObject", return_value=(bad_sig_header, 16)
+        ):
+            with self.assertRaises(errors.ParseError):
+                dsc_file._ReadFileHeader(io.BytesIO(b""))
+
+        bad_ver_dsc = b"hcsd" + struct.pack("<HHII", 3, 0, 0, 0)
+        with self.assertRaises(errors.ParseError):
+            dsc_file._ReadFileHeader(io.BytesIO(bad_ver_dsc))
+
+        # DSCFile._ReadRangeDescriptors and _ReadUUIDDescriptors unsupported version.
+        with self.assertRaises(errors.ParseError):
+            list(dsc_file._ReadRangeDescriptors(io.BytesIO(b""), 0, 3, 1))
+
+        with self.assertRaises(errors.ParseError):
+            list(dsc_file._ReadUUIDDescriptors(io.BytesIO(b""), 0, 3, 1))
+
+        # TimesyncDatabaseFile._ReadRecord unsupported signature.
+        timesync_file = unified_logging.TimesyncDatabaseFile()
+        with self.assertRaises(errors.ParseError):
+            timesync_file._ReadRecord(io.BytesIO(b"XX"), 0)
+
+        # UUIDTextFile._ReadFileHeader unsupported version and GetString miss.
+        uuidtext_file = unified_logging.UUIDTextFile()
+        bad_uuidtext = b"\x99\x88\x77\x66" + struct.pack("<III", 9, 9, 0)
+        with self.assertRaises(errors.ParseError):
+            uuidtext_file._ReadFileHeader(io.BytesIO(bad_uuidtext))
+
+        self.assertIsNone(uuidtext_file.GetString(0x1000))
+
+    def testTraceV3FileHelperAndChunkEdgeCases(self):
+        """Tests TraceV3File helper methods, caches, and chunk/firehose error paths."""
+        tracev3_file = unified_logging.TraceV3File()
+
+        # _BuildCatalogProcessInformationEntries duplicate proc_id.
+        proc_entry = mock.MagicMock(
+            main_uuid_index=-1, dsc_uuid_index=-1, proc_id_upper=1, proc_id_lower=2
+        )
+        dup_catalog = mock.MagicMock(
+            sub_system_strings=[],
+            uuids=[],
+            process_information_entries=[proc_entry, proc_entry],
+        )
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._BuildCatalogProcessInformationEntries(dup_catalog)
+
+        # _DecodeValue missing formatter and missing decoder.
+        self.assertEqual(
+            tracev3_file._DecodeValue(None, 0, b""),
+            "<decode: missing string formatter>",
+        )
+        empty_formatter = unified_logging.StringFormatter()
+        self.assertEqual(
+            tracev3_file._DecodeValue(empty_formatter, 0, b""),
+            "<decode: missing decoder>",
+        )
+
+        # _GetDataItemsAndValuesData missing oversize chunk.
+        tp_ref = mock.MagicMock(data_reference=0x1234)
+        self.assertEqual(
+            tracev3_file._GetDataItemsAndValuesData("1@2", tp_ref, b"v", b"p", {}),
+            (None, b"v", b"p"),
+        )
+
+        # _OpenDSCFile / _OpenTimesyncDatabaseFile / _OpenUUIDTextFile without paths.
+        self.assertIsNone(tracev3_file._OpenDSCFile("00" * 16))
+        self.assertIsNone(tracev3_file._OpenTimesyncDatabaseFile(None))
+        self.assertIsNone(tracev3_file._OpenUUIDTextFile("00" * 16))
+
+        # _OpenDSCFile when file entry does not exist.
+        mock_fs = mock.MagicMock()
+        mock_fs.JoinPath.return_value = "/uuidtext/dsc/abc"
+        mock_fs.GetFileEntryByPathSpec.return_value = None
+        tracev3_file._file_system = mock_fs
+        tracev3_file._uuidtext_path = "/uuidtext"
+        tracev3_file._file_entry = mock.MagicMock(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.tracev3"
+            ),
+        )
+        self.assertIsNone(tracev3_file._OpenDSCFile("AA" * 16))
+        self.assertIsNone(tracev3_file._OpenUUIDTextFile("AA" * 16))
+
+        # Cache eviction in _GetDSCFile and _GetUUIDTextFile.
+        old_dsc = mock.MagicMock()
+        new_dsc = mock.MagicMock()
+        tracev3_file._cached_dsc_files["OLD"] = old_dsc
+        with (
+            mock.patch.object(tracev3_file, "_MAXIMUM_CACHED_FILES", 1),
+            mock.patch.object(tracev3_file, "_OpenDSCFile", return_value=new_dsc),
+        ):
+            self.assertIs(tracev3_file._GetDSCFile("NEW"), new_dsc)
+        old_dsc.Close.assert_called_once()
+
+        old_uuid = mock.MagicMock()
+        new_uuid = mock.MagicMock()
+        tracev3_file._cached_uuidtext_files["OLD"] = old_uuid
+        with (
+            mock.patch.object(tracev3_file, "_MAXIMUM_CACHED_FILES", 1),
+            mock.patch.object(tracev3_file, "_OpenUUIDTextFile", return_value=new_uuid),
+        ):
+            self.assertIs(tracev3_file._GetUUIDTextFile("NEW"), new_uuid)
+        old_uuid.Close.assert_called_once()
+
+        # _GetImageValues edge cases.
+        bad_flags_tp = mock.MagicMock(flags=0x0000)
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._GetImageValues(mock.MagicMock(), bad_flags_tp, None, 0, False)
+
+        # flags 0x0008 with no matching uuid_entry returns None.
+        tp_08 = mock.MagicMock(flags=0x0008)
+        proc_no_uuid = mock.MagicMock(uuid_entries=[])
+        tp_data = mock.MagicMock(load_address_upper=0, load_address_lower=0x100)
+        self.assertIsNone(
+            tracev3_file._GetImageValues(proc_no_uuid, tp_08, tp_data, 0, False)
+        )
+
+        # flags 0x0002 with main_uuid=None raises ParseError.
+        tp_02 = mock.MagicMock(flags=0x0002)
+        proc_none = mock.MagicMock(main_uuid=None)
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._GetImageValues(proc_none, tp_02, tp_data, 0, False)
+
+        # flags 0x0002 with uuidtext_file.GetString returning None sets text_offset.
+        test_uuid = uuid.UUID("11111111-2222-3333-4444-555555555555")
+        proc_with_uuid = mock.MagicMock(main_uuid=test_uuid, dsc_uuid=test_uuid)
+        mock_ut = mock.MagicMock()
+        mock_ut.GetImagePath.return_value = "/bin/test"
+        mock_ut.GetString.return_value = None
+        tp_large = mock.MagicMock(large_offset_data=2, large_shared_cache_data=10)
+        with mock.patch.object(tracev3_file, "_GetUUIDTextFile", return_value=mock_ut):
+            img_vals = tracev3_file._GetImageValues(
+                proc_with_uuid, tp_02, tp_large, 0x10, False
+            )
+            self.assertEqual(img_vals.text_offset, 2 << 31)
+
+        # flags 0x0004 (DSC) with mismatched large_offset_data and cache eviction.
+        tp_04 = mock.MagicMock(flags=0x0004)
+        with (
+            mock.patch.object(tracev3_file, "_MAXIMUM_CACHED_IMAGE_VALUES", 1),
+            mock.patch.object(tracev3_file, "_GetDSCFile", return_value=None),
+        ):
+            img_vals = tracev3_file._GetImageValues(
+                proc_with_uuid, tp_04, tp_large, 0x20, False
+            )
+            self.assertEqual(img_vals.path, "")
+            self.assertEqual(img_vals.text_offset, 0)
+
+        # _ReadChunkSet: bv4- block, invalid start marker, invalid end marker.
+        chunk_hdr = mock.MagicMock(chunk_data_size=12)
+        bv4_uncompressed = b"bv4-" + struct.pack("<I", 0) + b"bv4$"
+        entries = list(
+            tracev3_file._ReadChunkSet(io.BytesIO(bv4_uncompressed), 0, chunk_hdr, {})
+        )
+        self.assertEqual(entries, [])
+
+        bad_start = b"XXXX" + struct.pack("<II", 0, 0)
+        with self.assertRaises(errors.ParseError):
+            list(tracev3_file._ReadChunkSet(io.BytesIO(bad_start), 0, chunk_hdr, {}))
+
+        bad_end = b"bv4-" + struct.pack("<I", 0) + b"XXXX"
+        with self.assertRaises(errors.ParseError):
+            list(tracev3_file._ReadChunkSet(io.BytesIO(bad_end), 0, chunk_hdr, {}))
+
+        # _ReadDataItems unsupported value_type.
+        bad_item = mock.MagicMock(value_type=0x99)
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._ReadDataItems([bad_item], b"", b"", 0, None)
+
+        # _ReadFirehoseTracepointSignpostData unsupported flags.
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._ReadFirehoseTracepointSignpostData(0x0010, b"", 0)
+
+        # _ReadFirehoseTracepointTraceValuesData: 0 values and unsupported size.
+        self.assertEqual(
+            tracev3_file._ReadFirehoseTracepointTraceValuesData(
+                mock.MagicMock(number_of_values=0), b"", None
+            ),
+            [],
+        )
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._ReadFirehoseTracepointTraceValuesData(
+                mock.MagicMock(number_of_values=1), b"\x00\x00\x00\x03\x01", None
+            )
+
+        # _ReadHeaderChunk unsupported flags (flags & 1 == 0).
+        bad_hdr_chunk = (
+            struct.pack("<IIQiIIiII", 1, 1, 0, 0, 0, 0, 0, 0, 0)
+            + struct.pack("<IIQ", 0x6100, 8, 0)
+            + struct.pack("<IIII", 0x6101, 56, 0, 0)
+            + (b"\x00" * 48)
+            + struct.pack("<II", 0x6102, 24)
+            + (b"\x00" * 16)
+            + struct.pack("<II", 0, 0)
+            + struct.pack("<II", 0x6103, 48)
+            + (b"\x00" * 48)
+        )
+        with self.assertRaises(errors.ParseError):
+            tracev3_file._ReadHeaderChunk(io.BytesIO(bad_hdr_chunk), 0)
+
+    def testTraceV3FileFirehoseTimesyncAndReadFileObject(self):
+        """Tests firehose, timesync, ReadFileObject, and ReadLogEntries edge cases."""
+        tracev3_file = unified_logging.TraceV3File()
+
+        def _MakeFirehoseChunk(proc_upper, proc_lower, tracepoint_bytes):
+            pub_size = 32 + len(tracepoint_bytes)
+            header = struct.pack(
+                "<QIBBHHHHBBQ",
+                proc_upper,
+                proc_lower,
+                0,
+                0,
+                0,
+                pub_size,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+            return header + tracepoint_bytes
+
+        def _MakeTracepoint(record_type, log_type, flags, payload):
+            tp = struct.pack("<BBHIQIH", record_type, log_type, flags, 0, 1, 0, 0)
+            # Replace last H with len(payload) plus 2-byte continuous_time_upper=0
+            tp = struct.pack(
+                "<BBHIQIHH", record_type, log_type, flags, 0, 1, 0, 0, len(payload)
+            )
+            pad = (8 - (len(payload) % 8)) % 8
+            return tp + payload + (b"\x00" * pad)
+
+        # Missing process information entry.
+        chunk_missing = _MakeFirehoseChunk(9, 9, b"")
+        with self.assertRaises(errors.ParseError):
+            list(tracev3_file._ReadFirehoseChunkData(chunk_missing, 0, {}))
+
+        # Register process info entry 1@2.
+        proc_entry = mock.MagicMock(
+            main_uuid=None,
+            dsc_uuid=None,
+            uuid_entries=[],
+            sub_system_entries=[],
+            process_identifier=42,
+        )
+        tracev3_file._catalog_process_information_entries = {"1@2": proc_entry}
+
+        # Unsupported record_type (0x05).
+        with self.assertRaises(errors.ParseError):
+            list(
+                tracev3_file._ReadFirehoseChunkData(
+                    _MakeFirehoseChunk(1, 2, _MakeTracepoint(0x05, 0, 0, b"")), 0, {}
+                )
+            )
+
+        # RECORD_TYPE_UNUSED (0x00) is skipped.
+        self.assertEqual(
+            list(
+                tracev3_file._ReadFirehoseChunkData(
+                    _MakeFirehoseChunk(1, 2, _MakeTracepoint(0x00, 0, 0, b"")), 0, {}
+                )
+            ),
+            [],
+        )
+
+        # Unsupported log_type for ACTIVITY, TRACE, LOG, SIGNPOST, LOSS.
+        for rec_type, bad_log_type in (
+            (0x02, 0x02),
+            (0x03, 0x01),
+            (0x04, 0x99),
+            (0x06, 0x99),
+            (0x07, 0x01),
+        ):
+            with self.assertRaises(errors.ParseError):
+                list(
+                    tracev3_file._ReadFirehoseChunkData(
+                        _MakeFirehoseChunk(
+                            1, 2, _MakeTracepoint(rec_type, bad_log_type, 0, b"")
+                        ),
+                        0,
+                        {},
+                    )
+                )
+
+        # Valid TRACE record with image_values=None hits trace values + missing compose.
+        # Payload: load_address_lower(4 bytes) + number_of_values=0 (last byte).
+        trace_payload = struct.pack("<I", 0x10) + b"\x00"
+        with mock.patch.object(tracev3_file, "_GetImageValues", return_value=None):
+            entries = list(
+                tracev3_file._ReadFirehoseChunkData(
+                    _MakeFirehoseChunk(
+                        1, 2, _MakeTracepoint(0x03, 0x00, 0x0002, trace_payload)
+                    ),
+                    0,
+                    {},
+                )
+            )
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(
+                entries[0].event_message,
+                "<compose failure [missing precomposed log]>",
+            )
+
+        # Valid SIGNPOST record with name_string_reference=0 hits name_string=None.
+        # Signpost with flags=0x0002: load_address_lower(4) + signpost_id(8) +
+        # unknown1(1) + number_of_data_items(1) = 14 bytes.
+        signpost_payload = struct.pack("<IQBB", 0x10, 123, 0, 0)
+        with mock.patch.object(tracev3_file, "_GetImageValues", return_value=None):
+            entries = list(
+                tracev3_file._ReadFirehoseChunkData(
+                    _MakeFirehoseChunk(
+                        1, 2, _MakeTracepoint(0x06, 0x40, 0x0002, signpost_payload)
+                    ),
+                    0,
+                    {},
+                )
+            )
+            self.assertEqual(len(entries), 1)
+            self.assertIsNone(entries[0].signpost_name)
+
+        # _ReadTimesyncRecords edge cases.
+        tracev3_file._timesync_path = None
+        tracev3_file._ReadTimesyncRecords("boot-1")
+
+        mock_fs = mock.MagicMock()
+        mock_fs.GetFileEntryByPathSpec.return_value = None
+        tracev3_file._file_system = mock_fs
+        tracev3_file._timesync_path = "/timesync"
+        tracev3_file._file_entry = mock.MagicMock(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.tracev3"
+            ),
+        )
+        tracev3_file._ReadTimesyncRecords("boot-1")
+
+        # Directory with non-timesync file, matching boot record + second boot record,
+        # and extra sub_file_entry to hit break on line 4368 and line 4381.
+        non_ts = mock.MagicMock()
+        non_ts.name = "readme.txt"
+        ts1 = mock.MagicMock()
+        ts1.name = "00000001.timesync"
+        ts2 = mock.MagicMock()
+        ts2.name = "00000002.timesync"
+        dir_entry = mock.MagicMock(sub_file_entries=[non_ts, ts1, ts2])
+        mock_fs.GetFileEntryByPathSpec.return_value = dir_entry
+
+        boot1 = mock.MagicMock(
+            boot_identifier="boot-1", timebase_numerator=1, timebase_denominator=1
+        )
+        boot2 = mock.MagicMock(boot_identifier="boot-2")
+        mock_ts_file = mock.MagicMock()
+        mock_ts_file.ReadRecords.return_value = [boot1, boot2]
+        with mock.patch.object(
+            tracev3_file, "_OpenTimesyncDatabaseFile", return_value=mock_ts_file
+        ):
+            tracev3_file._ReadTimesyncRecords("boot-1")
+        self.assertIs(tracev3_file._timesync_boot_record, boot1)
+
+        # ReadFileObject on a .logarchive path with unaligned header chunk_data_size.
+        valid_hdr_chunk = (
+            struct.pack("<IIQiIIiII", 1, 1, 0, 0, 0, 0, 0, 0, 1)
+            + struct.pack("<IIQ", 0x6100, 8, 0)
+            + struct.pack("<IIII", 0x6101, 56, 0, 0)
+            + (b"\x00" * 48)
+            + struct.pack("<II", 0x6102, 24)
+            + (b"\x00" * 16)
+            + struct.pack("<II", 0, 0)
+            + struct.pack("<II", 0x6103, 48)
+            + (b"\x00" * 48)
+        )
+        # Unaligned chunk_data_size exercises 8-byte alignment logic.
+        hdr_chunk_header = struct.pack("<IIQ", 0x1000, 0x11, len(valid_hdr_chunk) + 1)
+        file_bytes = hdr_chunk_header + valid_hdr_chunk + b"\x00" * 8
+
+        logarchive_fs = mock.MagicMock()
+        logarchive_fs.SplitPath.return_value = [
+            "test.logarchive",
+            "Persist",
+            "0001.tracev3",
+        ]
+        logarchive_fs.JoinPath.side_effect = lambda segs: "/" + "/".join(segs)
+        logarchive_fs.FileEntryExistsByPathSpec.return_value = True
+        logarchive_fs.GetFileEntryByPathSpec.return_value = None
+
+        la_trace = unified_logging.TraceV3File(file_system=logarchive_fs)
+        la_entry = mock.MagicMock(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS,
+                location="/test.logarchive/Persist/0001.tracev3",
+            ),
+            size=len(file_bytes),
+        )
+        la_entry.GetFileObject.return_value = io.BytesIO(file_bytes)
+        la_trace.Open(la_entry)
+        self.assertEqual(la_trace._uuidtext_path, "/test.logarchive")
+        la_trace.Close()
+
+        # ReadLogEntries unsupported chunk_tag raises ParseError.
+        bad_chunk_header = struct.pack("<IIQ", 0x9999, 0, 0)
+        la_trace._file_object = io.BytesIO(bad_chunk_header)
+        la_trace._file_entry = mock.MagicMock(size=len(bad_chunk_header))
+        la_trace._timesync_boot_record = None
+        la_trace._timesync_sync_records = []
+        with self.assertRaises(errors.ParseError):
+            list(la_trace.ReadLogEntries())
 
 
 if __name__ == "__main__":

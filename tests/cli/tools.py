@@ -8,6 +8,10 @@ import sys
 import unittest
 from unittest import mock
 
+import pytz
+
+import plaso
+
 from plaso.cli import tools
 from plaso.lib import errors
 
@@ -24,7 +28,7 @@ usage: tool_test.py [-h] [--troubles] [-V]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --troubles     Show troubleshooting information.
   -V, --version  Show the version information.
   -h, --help     Show this help message and exit.
@@ -35,7 +39,7 @@ usage: tool_test.py [-d] [-q] [-u]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   -d, --debug       Enable debug output.
   -q, --quiet       Disable informational output.
   -u, --unattended  Enable unattended mode and do not ask the user for
@@ -53,6 +57,60 @@ Test argument parser.
                         Timezone : UTC Offset
 --------------------------------------------------------------------------------
 """
+
+    def testInitializeEncodingFallbacks(self):
+        """Tests __init__ preferred encoding fallback paths."""
+        with mock.patch("locale.getpreferredencoding", return_value=""):
+            test_tool = tools.CLITool()
+            self.assertEqual(test_tool.preferred_encoding, "utf-8")
+
+        with mock.patch("locale.getpreferredencoding", return_value=b"utf-8"):
+            test_tool = tools.CLITool()
+            self.assertEqual(test_tool.preferred_encoding, "utf-8")
+
+    def testEnforceProcessMemoryLimit(self):
+        """Tests the _EnforceProcessMemoryLimit function."""
+        test_tool = tools.CLITool()
+
+        mock_resource = mock.MagicMock()
+        mock_resource.RLIM_INFINITY = -1
+        mock_resource.RLIMIT_DATA = 2
+        mock_resource.getrlimit.return_value = (1024, 1024)
+
+        with mock.patch.object(tools, "resource", mock_resource):
+            test_tool._EnforceProcessMemoryLimit(0)
+            mock_resource.setrlimit.assert_called_with(2, (-1, -1))
+
+            mock_resource.setrlimit.side_effect = ValueError("cannot lower limit")
+            with self.assertLogs("cli", level="WARNING") as log_context:
+                test_tool._EnforceProcessMemoryLimit(None)
+            self.assertTrue(
+                any("Unable to set memory limit" in msg for msg in log_context.output)
+            )
+
+    def testGetPathSpecificationString(self):
+        """Tests the _GetPathSpecificationString function."""
+        test_tool = tools.CLITool()
+        self.assertEqual(test_tool._GetPathSpecificationString(None), "N/A")
+
+    def testPrintAndWaitUserWarning(self):
+        """Tests _PrintUserWarning and _WaitUserWarning functions."""
+        test_tool = tools.CLITool()
+
+        stderr_buffer = io.StringIO()
+        with mock.patch("sys.stderr", stderr_buffer):
+            test_tool._PrintUserWarning("something went wrong")
+        self.assertTrue(test_tool._has_user_warning)
+        self.assertIn("WARNING: something went wrong", stderr_buffer.getvalue())
+
+        stdout_buffer = io.StringIO()
+        with (
+            mock.patch("sys.stdout", stdout_buffer),
+            mock.patch("plaso.cli.tools.time.sleep") as mock_sleep,
+        ):
+            test_tool._WaitUserWarning()
+        mock_sleep.assert_called_once_with(15)
+        self.assertIn("Waiting for 15 second", stdout_buffer.getvalue())
 
     def testEncodeString(self):
         """Tests the _EncodeString function."""
@@ -136,6 +194,19 @@ Test argument parser.
 
         cli_tool.CheckOutDated()
 
+        stderr_buffer = io.StringIO()
+        with (
+            mock.patch.object(plaso, "__version__", "20200101"),
+            mock.patch("sys.stderr", stderr_buffer),
+            self.assertLogs("cli", level="WARNING") as log_context,
+        ):
+            cli_tool.CheckOutDated()
+        self.assertTrue(cli_tool._has_user_warning)
+        self.assertIn("more than 6 months old", stderr_buffer.getvalue())
+        self.assertTrue(
+            any("more than 6 months old" in msg for msg in log_context.output)
+        )
+
     def testGetCommandLineArguments(self):
         """Tests the GetCommandLineArguments function."""
         cli_tool = tools.CLITool()
@@ -143,6 +214,24 @@ Test argument parser.
 
         command_line_arguments = cli_tool.GetCommandLineArguments()
         self.assertIsNotNone(command_line_arguments)
+
+        with mock.patch.object(sys, "argv", []):
+            self.assertEqual(cli_tool.GetCommandLineArguments(), "")
+
+        mock_stdin = mock.MagicMock(encoding=None)
+        with (
+            mock.patch.object(sys, "argv", [b"tool", b"arg"]),
+            mock.patch.object(sys, "stdin", mock_stdin),
+        ):
+            self.assertEqual(cli_tool.GetCommandLineArguments(), "tool arg")
+
+        with (
+            mock.patch.object(sys, "argv", [b"tool", b"\xff\xfe"]),
+            mock.patch.object(sys, "stdin", mock_stdin),
+            self.assertLogs("cli", level="ERROR"),
+        ):
+            result = cli_tool.GetCommandLineArguments()
+            self.assertEqual(result, "tool \\xff\\xfe")
 
     def testListTimeZones(self):
         """Tests the ListTimeZones function."""
@@ -153,6 +242,23 @@ Test argument parser.
 
         string = output_writer.ReadOutput()
         self.assertTrue(string[:4], self._EXPECTED_TIME_ZONE_OPTIONS)
+
+        orig_timezone = pytz.timezone
+
+        def _FlakyTimezone(name):
+            if name == "UTC":
+                raise AssertionError("bad zone")
+            return orig_timezone(name)
+
+        with (
+            mock.patch.object(pytz, "all_timezones", ["UTC", "US/Eastern"]),
+            mock.patch.object(pytz, "timezone", side_effect=_FlakyTimezone),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
+            cli_tool.ListTimeZones()
+        self.assertTrue(
+            any("Unable to determine information" in msg for msg in log_context.output)
+        )
 
     def testParseNumericOption(self):
         """Tests the ParseNumericOption function."""
@@ -229,6 +335,19 @@ Test argument parser.
 
             with self.assertRaises(errors.BadConfigOption):
                 cli_tool.ParseStringOption(options, "test")
+
+        # Test bytes value when sys.stdin.encoding is None.
+        mock_stdin = mock.MagicMock(encoding=None)
+        options = test_lib.TestOptions()
+        options.test = b"hello"
+        with mock.patch.object(sys, "stdin", mock_stdin):
+            self.assertEqual(cli_tool.ParseStringOption(options, "test"), "hello")
+
+        # Test non-string / non-bytes option raises BadConfigOption.
+        options = test_lib.TestOptions()
+        options.test = 12345
+        with self.assertRaises(errors.BadConfigOption):
+            cli_tool.ParseStringOption(options, "test")
 
     def testPrintSeparatorLine(self):
         """Tests the PrintSeparatorLine function."""
@@ -345,6 +464,16 @@ class StdinInputReaderTest(unittest.TestCase):
         """Tests the __init__ function."""
         input_reader = tools.StdinInputReader()
         self.assertIsNotNone(input_reader)
+
+    def testRead(self):
+        """Tests the Read function."""
+        with (
+            mock.patch.object(sys, "stdin", io.StringIO("line1\n")),
+            mock.patch("sys.stdout.flush") as mock_flush,
+        ):
+            input_reader = tools.StdinInputReader()
+            self.assertEqual(input_reader.Read(), "line1\n")
+        mock_flush.assert_called_once()
 
 
 class FileObjectOutputWriterTest(unittest.TestCase):

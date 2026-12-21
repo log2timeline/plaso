@@ -4,6 +4,7 @@
 import unittest
 
 from plaso.parsers.plist_plugins import ios_siminfo
+
 from tests.parsers.plist_plugins import test_lib
 
 

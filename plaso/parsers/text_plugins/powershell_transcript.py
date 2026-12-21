@@ -1,8 +1,8 @@
 """Text parser plugin for PowerShell transcript log files."""
 
 import copy
-import pyparsing
 
+import pyparsing
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events

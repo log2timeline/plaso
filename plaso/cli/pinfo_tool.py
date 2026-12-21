@@ -14,8 +14,8 @@ from plaso.cli import tools
 from plaso.cli import views
 from plaso.cli.helpers import manager as helpers_manager
 from plaso.containers import counts
-from plaso.containers import events
 from plaso.containers import event_sources
+from plaso.containers import events
 from plaso.containers import reports
 from plaso.containers import warnings
 from plaso.engine import path_helper

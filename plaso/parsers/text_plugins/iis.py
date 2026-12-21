@@ -29,11 +29,11 @@ class IISEventData(events.EventData):
       received_bytes (str): Number of bytes received and processed by the server.
       requested_uri_stem (str): File requested, such as index.php or Default.htm
       s_computername (str): Name of the server that generated the logged activity.
+      s_sitename (str): Service name and instance number that was running on the client.
       sc_substatus (str):  HTTP substatus error code that was returned by the server.
       sc_win32_status (str): Windows status code of the server.
       sent_bytes (str): Number of bytes sent by the server.
       source_ip (str): IP address of the client that made the request.
-      s_sitename (str): Service name and instance number that was running on the client.
       time_taken (str): Time taken, in milliseconds, to process the request.
       user_agent (str): User agent that was used.
     """

@@ -137,7 +137,7 @@ class OperatingSystemArtifact(ArtifactAttributeContainer):
 
     @property
     def version_tuple(self):
-        """Tuple[int]: version tuple or None if version is not set or invalid."""
+        """tuple[int]: version tuple or None if version is not set or invalid."""
         try:
             # pylint: disable=consider-using-generator
             return tuple([int(digit, 10) for digit in self.version.split(".")])

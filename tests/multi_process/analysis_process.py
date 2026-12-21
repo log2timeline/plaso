@@ -2,13 +2,18 @@
 """Tests for the multi-processing analysis process."""
 
 import os
+import threading
 import time
 import unittest
+from unittest import mock
 
 from plaso.analysis import interface as analysis_interface
 from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import events
 from plaso.engine import configurations
+from plaso.engine import process_info
+from plaso.lib import definitions
+from plaso.lib import errors
 from plaso.multi_process import analysis_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
@@ -224,6 +229,130 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
                 None, None, configuration, [], name="TestAnalysis"
             )
             test_process.SignalAbort()
+            self.assertTrue(test_process._abort)
+
+            # Test SignalAbort with wait event and mediator set.
+            wait_event = threading.Event()
+            test_mediator = analysis_mediator.AnalysisMediator()
+            test_process._foreman_status_wait_event = wait_event
+            test_process._analysis_mediator = test_mediator
+            test_process.SignalAbort()
+            self.assertTrue(wait_event.is_set())
+            self.assertTrue(test_mediator._abort)
+
+    def testGetStatusWithProcessInfoProfilerAndCompletion(self):
+        """Tests _GetStatus with process info, memory profiler, and completion."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+
+            test_process = analysis_process.AnalysisProcess(
+                None, None, configuration, [], name="TestAnalysis"
+            )
+            test_process._process_information = process_info.ProcessInfo(os.getpid())
+            test_process._memory_profiler = mock.MagicMock()
+            test_process._foreman_status_wait_event = threading.Event()
+            test_process._status = definitions.STATUS_INDICATOR_COMPLETED
+
+            status_attributes = test_process._GetStatus()
+
+            self.assertEqual(
+                status_attributes["processing_status"],
+                definitions.STATUS_INDICATOR_COMPLETED,
+            )
+            test_process._memory_profiler.Sample.assert_called_once()
+            self.assertTrue(test_process._foreman_status_wait_event.is_set())
+
+    def testMainDirect(self):
+        """Tests _Main directly in-process for normal, empty, and error paths."""
+        event_triple = events.EventTriple()
+        event_triple.event = events.EventObject()
+        event_triple.event_data = events.EventData()
+        event_triple.event_data_stream = events.EventDataStream()
+
+        # 1. Normal execution with profilers, one event triple, then QueueAbort.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.profiling.directory = temp_directory
+            configuration.profiling.profilers = set(
+                ["memory", "serializers", "storage"]
+            )
+
+            fake_queue = mock.MagicMock()
+            fake_queue.PopItem.side_effect = [
+                event_triple,
+                plaso_queue.QueueAbort(),
+            ]
+
+            analysis_plugin = TestAnalysisPlugin()
+            test_process = analysis_process.AnalysisProcess(
+                fake_queue, analysis_plugin, configuration, [], name="TestAnalysis"
+            )
+            test_process._pid = os.getpid()
+            with mock.patch.object(test_process, "_FOREMAN_STATUS_WAIT", 0.001):
+                test_process._Main()
+
+            self.assertEqual(test_process._number_of_consumed_events, 1)
+            self.assertEqual(
+                test_process._status, definitions.STATUS_INDICATOR_COMPLETED
+            )
+            fake_queue.Close.assert_called_once_with(abort=False)
+
+        # 2. QueueEmpty, OSError on finalize, and QueueAlreadyClosed on Close.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+
+            fake_queue = mock.MagicMock()
+            fake_queue.PopItem.side_effect = errors.QueueEmpty()
+            fake_queue.Close.side_effect = errors.QueueAlreadyClosed()
+
+            analysis_plugin = TestAnalysisPlugin()
+            test_process = analysis_process.AnalysisProcess(
+                fake_queue, analysis_plugin, configuration, [], name="TestAnalysis"
+            )
+            test_process._pid = os.getpid()
+
+            with (
+                mock.patch.object(test_process, "_FOREMAN_STATUS_WAIT", 0.001),
+                mock.patch.object(
+                    test_process,
+                    "_FinalizeTaskStorageWriter",
+                    side_effect=OSError("finalize failed"),
+                ),
+            ):
+                test_process._Main()
+
+            self.assertEqual(
+                test_process._status, definitions.STATUS_INDICATOR_COMPLETED
+            )
+
+        # 3. Unhandled exception in loop -> abort path.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+
+            fake_queue = mock.MagicMock()
+            fake_queue.PopItem.side_effect = RuntimeError("unexpected boom")
+
+            analysis_plugin = TestAnalysisPlugin()
+            test_process = analysis_process.AnalysisProcess(
+                fake_queue, analysis_plugin, configuration, [], name="TestAnalysis"
+            )
+            test_process._pid = os.getpid()
+            with mock.patch.object(test_process, "_FOREMAN_STATUS_WAIT", 0.001):
+                test_process._Main()
+
+            self.assertTrue(test_process._abort)
+            self.assertEqual(test_process._status, definitions.STATUS_INDICATOR_ABORTED)
+            fake_queue.Close.assert_called_once_with(abort=True)
 
 
 if __name__ == "__main__":

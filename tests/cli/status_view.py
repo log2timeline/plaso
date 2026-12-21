@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the status view."""
 
+import os
 import sys
 import unittest
 
@@ -15,6 +16,7 @@ from plaso.cli import status_view
 from plaso.cli import views
 from plaso.engine import processing_status
 
+from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
@@ -222,6 +224,43 @@ class StatusViewTest(test_lib.CLIToolTestCase):
 
             output = output_writer.ReadOutput()
             self.assertEqual(output, "")
+
+        # Test Windows win32console initialization and _ClearScreen fallback.
+        mock_kernel32 = mock.MagicMock()
+        mock_kernel32.GetStdHandle.return_value = 7
+        mock_kernel32.SetConsoleMode.return_value = 1
+        mock_windll = mock.MagicMock(kernel32=mock_kernel32)
+
+        mock_size = mock.MagicMock(X=80, Y=25)
+        mock_screen_buffer = mock.MagicMock()
+        mock_screen_buffer.GetConsoleScreenBufferInfo.return_value = {
+            "Attributes": 7,
+            "Size": mock_size,
+        }
+        mock_win32console = mock.MagicMock()
+        mock_win32console.PyCOORDType.return_value = (0, 0)
+        mock_win32console.GetStdHandle.return_value = mock_screen_buffer
+        mock_win32api = mock.MagicMock(STD_OUTPUT_HANDLE=-11)
+
+        with (
+            mock.patch("plaso.cli.status_view.sys.platform", "win32"),
+            mock.patch.object(status_view, "win32console", mock_win32console),
+            mock.patch.object(status_view, "win32api", mock_win32api, create=True),
+            mock.patch.object(status_view.ctypes, "windll", mock_windll, create=True),
+        ):
+            win_view = status_view.StatusView(output_writer, "test_tool")
+            self.assertTrue(win_view._have_ansi_support)
+
+            win_view._have_ansi_support = False
+            win_view._ClearScreen()
+
+        mock_screen_buffer.FillConsoleOutputCharacter.assert_called_once_with(
+            " ", 2000, (0, 0)
+        )
+        mock_screen_buffer.FillConsoleOutputAttribute.assert_called_once_with(
+            7, 2000, (0, 0)
+        )
+        mock_screen_buffer.SetConsoleCursorPosition.assert_called_once_with((0, 0))
 
     def testFormatSizeInUnitsOf1024(self):
         """Tests the _FormatSizeInUnitsOf1024 function."""
@@ -829,6 +868,68 @@ class StatusViewTest(test_lib.CLIToolTestCase):
 
         test_view.SetStorageFileInformation("/test/storage.plaso")
         self.assertEqual(test_view._storage_file_path, "/test/storage.plaso")
+
+    def testPrintStatusUpdateFileModes(self):
+        """Tests _PrintAnalysisStatusUpdateFile and _PrintExtractionStatusUpdateFile."""
+        output_writer = test_lib.TestOutputWriter()
+        test_view = status_view.StatusView(output_writer, "test_tool")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            status_file_path = os.path.join(temp_directory, "status.info")
+            test_view.SetStatusFile(status_file_path)
+
+            process_status = processing_status.ProcessingStatus()
+            process_status.UpdateEventsStatus(self._CreateEventsStatus())
+            test_view._PrintAnalysisStatusUpdateFile(process_status)
+
+            with open(status_file_path, "r", encoding="utf-8") as file_object:
+                content = file_object.read()
+            self.assertEqual(
+                content,
+                "Events: Filtered: 1 In time slice: 2 Duplicates: 3 "
+                "MACB grouped: 4 Total: 10\n",
+            )
+
+            tasks_status = processing_status.TasksStatus()
+            tasks_status.number_of_queued_tasks = 1
+            tasks_status.number_of_tasks_processing = 2
+            tasks_status.number_of_tasks_pending_merge = 3
+            tasks_status.number_of_abandoned_tasks = 4
+            tasks_status.total_number_of_tasks = 10
+            process_status.UpdateTasksStatus(tasks_status)
+            test_view._PrintExtractionStatusUpdateFile(process_status)
+
+            with open(status_file_path, "r", encoding="utf-8") as file_object:
+                content = file_object.read()
+            self.assertEqual(
+                content,
+                "Tasks: Queued: 1 Processing: 2 Merging: 3 Abandoned: 4 Total: 10\n",
+            )
+
+    def testWindowModeStdoutAndAborted(self):
+        """Tests stdout clear/flush and aborted message in window mode."""
+        output_writer = test_lib.TestOutputWriter()
+        test_view = status_view.StatusView(output_writer, "test_tool")
+        test_view.SetStorageFileInformation("/test/storage.plaso")
+        test_view.SetSourceInformation(
+            "/test/source/path", dfvfs_definitions.SOURCE_TYPE_DIRECTORY
+        )
+        test_view._stdout_output_writer = True
+
+        process_status = self._CreateProcessingStatus()
+        process_status.aborted = True
+
+        with (
+            mock.patch.object(test_view, "_ClearScreen") as mock_clear,
+            mock.patch("sys.stdout.flush") as mock_flush,
+        ):
+            test_view._PrintAnalysisStatusUpdateWindow(process_status)
+            test_view._PrintExtractionStatusUpdateWindow(process_status)
+
+        self.assertEqual(mock_clear.call_count, 2)
+        self.assertEqual(mock_flush.call_count, 2)
+        output = output_writer.ReadOutput()
+        self.assertIn("Processing aborted - waiting for clean up.", output)
 
 
 if __name__ == "__main__":

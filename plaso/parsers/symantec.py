@@ -24,8 +24,8 @@ class SymantecEventData(events.EventData):
       cleaninfo (str): clean information.
       client_group (str): client group.
       compressed (str): compressed.
-      definfo (str): definfo.
       def_sequence_number (str): def sequence number.
+      definfo (str): definfo.
       deleteinfo (str): delete information.
       depth (str): depth.
       description (str): description.
@@ -46,14 +46,14 @@ class SymantecEventData(events.EventData):
       license_feature_version (str): license feature version.
       license_fulfillment_identifier (str): license fulfillment identifier.
       license_lifecycle (str): license lifecycle.
-      license_seats_delta (str): license seats delta.
       license_seats (str): license seats.
+      license_seats_delta (str): license seats delta.
       license_seats_total (str): license seats total.
       license_serial_number (str): license serial number.
       license_start_date (str): license start date.
+      log_session_identifier (str): log session identifier (GUID).
       logger (str): logger.
       login_domain (str): login domain.
-      log_session_identifier (str): log session identifier (GUID).
       mac_address (str): MAC address.
       new_ext (str): new ext.
       ntdomain (str): ntdomain.
@@ -70,8 +70,8 @@ class SymantecEventData(events.EventData):
       vbin_identifier (str): vbin identifier.
       vbin_session_identifier (str): vbin session identifier.
       version (str): version.
-      virus_identifier (str): virus identifier.
       virus (str): virus.
+      virus_identifier (str): virus identifier.
       virustype (str): virustype.
     """
 

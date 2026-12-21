@@ -18,13 +18,13 @@ class TrieNode:
       path_separator (str): Path separator used in the Trie, default is '/'.
     """
 
-    def __init__(self, path_separator="/", is_root=False):
+    def __init__(self, is_root=False, path_separator="/"):
         """Initializes a trie node object.
 
         Args:
+          is_root (Optional[bool]): True if this node is the root node.
           path_separator (Optional[str]): the path separator used in paths stored
               in the Trie, default is '/'.
-          is_root (Optional[bool]): True if this node is the root node.
         """
         super().__init__()
         self.artifacts_names = []
@@ -81,7 +81,9 @@ class ArtifactsTrie:
                 current_node.path_separator = path_separator
 
             if path_segment not in current_node.children:
-                current_node.children[path_segment] = TrieNode(path_separator)
+                current_node.children[path_segment] = TrieNode(
+                    path_separator=path_separator
+                )
             current_node = current_node.children[path_segment]
         current_node.artifacts_names.append(artifact_name)
 

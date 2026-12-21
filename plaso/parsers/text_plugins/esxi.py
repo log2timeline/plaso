@@ -64,9 +64,9 @@ class ESXiLogTextPlugin(interface.TextPluginWithLineContinuation):
     # Remote syslog line, for example:
     # <166>2019-05-21T19:27:32.479Z esxi.example Hostd: info hostd[123] ...
     _REMOTE_SYSLOG_LINE = pyparsing.Regex(
-        rf"^<(?P<syslog_priority>\d+)>(?P<date_time>{_DATE_TIME}) "
+        rf"^<(?P<syslog_priority>\d+)>(?P<date_time>{_DATE_TIME:s}) "
         rf"(?P<hostname>\S+) (?P<relay_component>\w+): "
-        rf"(?P<severity>{_SEVERITY}) (?P<component>{_COMPONENTS})"
+        rf"(?P<severity>{_SEVERITY:s}) (?P<component>{_COMPONENTS:s})"
         r"(?:\[(?P<process_identifier>\d+)\])?[ :]\s*(?P<message_body>.*)$",
         flags=re.IGNORECASE | re.MULTILINE,
     ) + pyparsing.Suppress(pyparsing.LineEnd())
@@ -74,8 +74,8 @@ class ESXiLogTextPlugin(interface.TextPluginWithLineContinuation):
     # Userworld line with severity, for example:
     # 2021-01-04T16:02:17.168Z info hostd[123] ...
     _USERWORLD_LINE = pyparsing.Regex(
-        rf"^(?P<date_time>{_DATE_TIME}) (?P<severity>{_SEVERITY}) "
-        rf"(?P<component>{_COMPONENTS})"
+        rf"^(?P<date_time>{_DATE_TIME:s}) (?P<severity>{_SEVERITY:s}) "
+        rf"(?P<component>{_COMPONENTS:s})"
         r"(?:\[(?P<process_identifier>\d+)\])?[ :]\s*(?P<message_body>.*)$",
         flags=re.IGNORECASE | re.MULTILINE,
     ) + pyparsing.Suppress(pyparsing.LineEnd())
@@ -83,15 +83,15 @@ class ESXiLogTextPlugin(interface.TextPluginWithLineContinuation):
     # VMkernel and similar component line, for example:
     # 2024-03-12T07:48:40.079Z In(182) vmkernel: ...
     _KERNEL_LINE = pyparsing.Regex(
-        rf"^(?P<date_time>{_DATE_TIME}) (?P<severity>{_SEVERITY}) "
-        rf"(?P<component>{_COMPONENTS}):\s*(?P<message_body>.*)$",
+        rf"^(?P<date_time>{_DATE_TIME:s}) (?P<severity>{_SEVERITY:s}) "
+        rf"(?P<component>{_COMPONENTS:s}):\s*(?P<message_body>.*)$",
         flags=re.IGNORECASE | re.MULTILINE,
     ) + pyparsing.Suppress(pyparsing.LineEnd())
 
     # Shell line without severity, for example:
     # 2024-12-12T01:44:43.728Z shell[123]: [root]: ls -la
     _SHELL_LINE = pyparsing.Regex(
-        rf"^(?P<date_time>{_DATE_TIME}) (?P<component>shell)"
+        rf"^(?P<date_time>{_DATE_TIME:s}) (?P<component>shell)"
         r"\[(?P<process_identifier>\d+)\]:\s*(?P<message_body>.*)$",
         flags=re.IGNORECASE | re.MULTILINE,
     ) + pyparsing.Suppress(pyparsing.LineEnd())

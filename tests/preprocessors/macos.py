@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Tests for the MacOS preprocessor plugins."""
 
+import io
 import unittest
+from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.path import fake_path_spec
 
+from plaso.lib import errors
+from plaso.lib import plist
 from plaso.preprocessors import macos
+from plaso.preprocessors import mediator
 
 from tests.preprocessors import test_lib
 
@@ -58,6 +63,46 @@ class MacOSHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
         )
         self.assertEqual(test_mediator.hostname.name, "Plaso's Mac mini")
 
+    def testParseFileDataErrors(self):
+        """Tests PlistFileArtifactPreprocessorPlugin._ParseFileData error paths."""
+        # pylint: disable=protected-access
+        plugin = macos.MacOSHostnamePlugin()
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = mediator.PreprocessMediator(storage_writer)
+
+        # OSError while reading plist.
+        with mock.patch.object(
+            plist.PlistFile, "Read", side_effect=OSError("io error")
+        ):
+            with self.assertRaises(errors.PreProcessFail):
+                plugin._ParseFileData(test_mediator, io.BytesIO(b""))
+
+        # Empty plist (missing root_key).
+        empty_plist = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><dict/></plist>\n'
+        )
+        with self.assertRaises(errors.PreProcessFail):
+            plugin._ParseFileData(test_mediator, io.BytesIO(empty_plist))
+
+        # Plist without matching keys.
+        unrelated_plist = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><dict>'
+            b"<key>OtherKey</key><string>val</string>"
+            b"</dict></plist>\n"
+        )
+        with self.assertRaises(errors.PreProcessFail):
+            plugin._ParseFileData(test_mediator, io.BytesIO(unrelated_plist))
+
+        # Matching key whose value is None.
+        def _FakeRead(plist_file_self, _file_object):
+            plist_file_self.root_key = {"ComputerName": None}
+
+        with mock.patch.object(plist.PlistFile, "Read", _FakeRead):
+            with self.assertRaises(errors.PreProcessFail):
+                plugin._ParseFileData(test_mediator, io.BytesIO(b""))
+
 
 class MacOSKeyboardLayoutPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
     """Tests for the MacOS keyboard layout plugin."""
@@ -79,6 +124,16 @@ class MacOSKeyboardLayoutPluginTest(test_lib.ArtifactPreprocessorPluginTestCase)
         )
         keyboard_layout = test_mediator.GetValue("keyboard_layout")
         self.assertEqual(keyboard_layout, "US")
+
+        # List/tuple value uses the first element.
+        # pylint: disable=protected-access
+        fresh_mediator = mediator.PreprocessMediator(None)
+        plugin._ParsePlistKeyValue(
+            fresh_mediator,
+            "AppleCurrentKeyboardLayoutInputSourceID",
+            ["com.apple.keylayout.British"],
+        )
+        self.assertEqual(fresh_mediator.GetValue("keyboard_layout"), "British")
 
 
 class MacOSSystemVersionPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
@@ -165,6 +220,20 @@ class MacOSTimeZonePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
 
         self.assertIsNone(test_mediator.time_zone)
 
+    def testParseFileEntryNotSymbolicLink(self):
+        """Tests _ParseFileEntry raises PreProcessFail for a regular file."""
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/private/etc/localtime", b"not a link")
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+
+        storage_writer = self._CreateTestStorageWriter()
+        plugin = macos.MacOSTimeZonePlugin()
+
+        with self.assertRaises(errors.PreProcessFail):
+            self._RunPreprocessorPluginOnFileSystem(
+                file_system_builder.file_system, mount_point, storage_writer, plugin
+            )
+
 
 class MacOSUserAccountsPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
     """Tests for the MacOS user accounts plugin."""
@@ -226,6 +295,52 @@ class MacOSUserAccountsPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
             "preprocessing_warning"
         )
         self.assertEqual(number_of_warnings, 1)
+
+    def testRunMissingFieldsAndDuplicateUser(self):
+        """Tests missing name/uid warning and duplicate user account warning."""
+        missing_fields_plist = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><dict>'
+            b"<key>realname</key><array><string>Only Realname</string></array>"
+            b"</dict></plist>\n"
+        )
+        valid_user_plist = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><dict>'
+            b"<key>name</key><array><string>alice</string></array>"
+            b"<key>uid</key><array><string>501</string></array>"
+            b"</dict></plist>\n"
+        )
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(
+            "/private/var/db/dslocal/nodes/Default/users/missing.plist",
+            missing_fields_plist,
+        )
+        file_system_builder.AddFile(
+            "/private/var/db/dslocal/nodes/Default/users/alice.plist",
+            valid_user_plist,
+        )
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+
+        storage_writer = self._CreateTestStorageWriter()
+        plugin = macos.MacOSUserAccountsPlugin()
+        with mock.patch.object(
+            mediator.PreprocessMediator, "AddUserAccount", side_effect=KeyError("dup")
+        ):
+            self._RunPreprocessorPluginOnFileSystem(
+                file_system_builder.file_system, mount_point, storage_writer, plugin
+            )
+
+        warnings = list(storage_writer.GetAttributeContainers("preprocessing_warning"))
+        self.assertEqual(len(warnings), 2)
+        warning_messages = [warning.message for warning in warnings]
+        self.assertTrue(
+            any("Missing name or user identifier" in msg for msg in warning_messages)
+        )
+        self.assertTrue(
+            any("Unable to add user account: alice" in msg for msg in warning_messages)
+        )
 
 
 if __name__ == "__main__":

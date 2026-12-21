@@ -3,14 +3,25 @@
 
 import sys
 import unittest
+from unittest import mock
 
 try:
     import resource
 except ImportError:
     resource = None
 
+from dfvfs.analyzer import analyzer as dfvfs_analyzer
+from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
+from dfvfs.path import factory as path_spec_factory
+
 from plaso.cli import extraction_tool
+from plaso.containers import artifacts
+from plaso.containers import sessions
+from plaso.engine import processing_status
+from plaso.lib import definitions
 from plaso.lib import errors
+from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
@@ -30,7 +41,7 @@ usage: extraction_tool_test.py [--buffer_size BUFFER_SIZE]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --buffer_size, --buffer-size, --bs BUFFER_SIZE
                         The buffer size for the output (defaults to 196MiB).
   --queue_size, --queue-size QUEUE_SIZE
@@ -44,7 +55,7 @@ usage: extraction_tool_test.py [--buffer_size BUFFER_SIZE]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --buffer_size BUFFER_SIZE, --buffer-size BUFFER_SIZE, --bs BUFFER_SIZE
                         The buffer size for the output (defaults to 196MiB).
   --queue_size QUEUE_SIZE, --queue-size QUEUE_SIZE
@@ -63,7 +74,7 @@ usage: extraction_tool_test.py [--single_process]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --single_process, --single-process
                         Indicate that the tool should run in a single process.
   --temporary_directory, --temporary-directory DIRECTORY
@@ -98,7 +109,7 @@ usage: extraction_tool_test.py [--single_process]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --single_process, --single-process
                         Indicate that the tool should run in a single process.
   --temporary_directory DIRECTORY, --temporary-directory DIRECTORY
@@ -135,7 +146,7 @@ usage: extraction_tool_test.py [--single_process]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --process_memory_limit, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -179,7 +190,7 @@ usage: extraction_tool_test.py [--single_process]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --process_memory_limit SIZE, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -220,7 +231,7 @@ usage: extraction_tool_test.py [--codepage CODEPAGE] [--language LANGUAGE_TAG]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --codepage CODEPAGE   The preferred codepage, which is used for decoding
                         single-byte or multi-byte character extracted strings.
   --language LANGUAGE_TAG
@@ -250,7 +261,7 @@ usage: extraction_tool_test.py [--codepage CODEPAGE] [--language LANGUAGE_TAG]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --codepage CODEPAGE   The preferred codepage, which is used for decoding
                         single-byte or multi-byte character extracted strings.
   --language LANGUAGE_TAG
@@ -462,6 +473,344 @@ Test argument parser.
 
         expected_line = "winreg_default : Parser for Windows Registry data."
         self.assertIn(expected_line, lines)
+
+        # Test ListParsersAndPlugins when _presets_file is set.
+        test_tool._presets_file = presets_file
+        test_tool.ListParsersAndPlugins()
+        output = output_writer.ReadOutput()
+        self.assertIn("Parser presets (", output)
+
+    def testCheckStorageFile(self):
+        """Tests the _CheckStorageFile function."""
+        test_tool = extraction_tool.ExtractionTool()
+
+        with mock.patch("os.access", return_value=True):
+            test_tool._CheckStorageFile("relative_storage.plaso")
+
+        with mock.patch("os.access", return_value=False):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile("relative_storage.plaso")
+
+    def testGenerateStorageFileNameMissingSource(self):
+        """Tests _GenerateStorageFileName without source path."""
+        test_tool = extraction_tool.ExtractionTool()
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._GenerateStorageFileName()
+
+    def testGetExpandedParserFilterExpression(self):
+        """Tests the _GetExpandedParserFilterExpression function."""
+        test_tool = extraction_tool.ExtractionTool()
+        test_tool._data_location = shared_test_lib.DATA_PATH
+        test_tool._ReadParserPresetsFromFile()
+
+        system_configuration = artifacts.SystemConfigurationArtifact()
+        system_configuration.operating_system = (
+            definitions.OPERATING_SYSTEM_FAMILY_LINUX
+        )
+
+        expanded = test_tool._GetExpandedParserFilterExpression(system_configuration)
+        self.assertIn("syslog", expanded)
+        self.assertIsNotNone(test_tool._parser_filter_expression)
+
+        # Invalid parser name raises BadConfigOption.
+        test_tool._parser_filter_expression = "bogus_parser_name"
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._GetExpandedParserFilterExpression(None)
+
+        # RuntimeError from ExpandPresets raises BadConfigOption.
+        test_tool._parser_filter_expression = "filestat"
+        with mock.patch(
+            "plaso.filters.parser_filter.ParserFilterExpressionHelper.ExpandPresets",
+            side_effect=RuntimeError("preset failure"),
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._GetExpandedParserFilterExpression(None)
+
+    def testParseExtractionPerformanceAndProcessingOptions(self):
+        """Tests error and branch paths in extraction/performance/processing options."""
+        test_tool = extraction_tool.ExtractionTool()
+
+        # Unknown timezone in _ParseExtractionOptions.
+        options = test_lib.TestOptions()
+        options.timezone = "Bogus/Zone"
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._ParseExtractionOptions(options)
+
+        # _ParsePerformanceOptions with M suffix, integer string, and invalid value.
+        options = test_lib.TestOptions()
+        options.buffer_size = "10m"
+        test_tool._ParsePerformanceOptions(options)
+        self.assertEqual(test_tool._buffer_size, 10 * 1024 * 1024)
+
+        options.buffer_size = "2048"
+        test_tool._ParsePerformanceOptions(options)
+        self.assertEqual(test_tool._buffer_size, 2048)
+
+        options.buffer_size = "invalid"
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._ParsePerformanceOptions(options)
+
+        # _ParseProcessingOptions with all vfs_back_end values.
+        saved_backends = (
+            dfvfs_definitions.PREFERRED_EXT_BACK_END,
+            dfvfs_definitions.PREFERRED_FAT_BACK_END,
+            dfvfs_definitions.PREFERRED_GPT_BACK_END,
+            dfvfs_definitions.PREFERRED_HFS_BACK_END,
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END,
+        )
+        try:
+            for backend in ("fsext", "fsfat", "fshfs", "fsntfs", "tsk", "vsgpt"):
+                options = test_lib.TestOptions()
+                options.vfs_back_end = backend
+                test_tool._ParseProcessingOptions(options)
+                self.assertEqual(test_tool._vfs_back_end, backend)
+        finally:
+            (
+                dfvfs_definitions.PREFERRED_EXT_BACK_END,
+                dfvfs_definitions.PREFERRED_FAT_BACK_END,
+                dfvfs_definitions.PREFERRED_GPT_BACK_END,
+                dfvfs_definitions.PREFERRED_HFS_BACK_END,
+                dfvfs_definitions.PREFERRED_NTFS_BACK_END,
+            ) = saved_backends
+
+    def testProcessSourceEdgeCases(self):
+        """Tests _ProcessSource edge cases with a mocked engine."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = extraction_tool.ExtractionTool(output_writer=output_writer)
+        test_tool._data_location = shared_test_lib.DATA_PATH
+        test_tool._ReadParserPresetsFromFile()
+        test_tool._single_process_mode = True
+        test_tool._source_path = "/tmp/test"
+        test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_DIRECTORY
+        test_tool._parser_filter_expression = "winevt"
+        test_tool._extract_winevt_resources = True
+
+        sys_config = artifacts.SystemConfigurationArtifact()
+        mock_engine = mock.MagicMock()
+        mock_engine.PreprocessSource.return_value = [sys_config]
+        mock_engine.knowledge_base.GetEnvironmentVariables.return_value = []
+        expected_status = processing_status.ProcessingStatus()
+        expected_status.aborted = False
+        mock_engine.ProcessSource.return_value = expected_status
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            session = sessions.Session()
+            with (
+                mock.patch.object(
+                    test_tool, "_CreateExtractionEngine", return_value=mock_engine
+                ),
+                self.assertLogs("cli", level="WARNING") as log_context,
+            ):
+                result = test_tool._ProcessSource(session, storage_writer)
+            self.assertIs(result, expected_status)
+            self.assertFalse(test_tool._extract_winevt_resources)
+            mock_engine.BuildArtifactsRegistry.assert_called_once()
+            self.assertTrue(
+                any("Portable Executable" in msg for msg in log_context.output)
+            )
+        finally:
+            storage_writer.Close()
+
+        # Test PreprocessSource OSError and BuildCollectionFilters InvalidFilter.
+        mock_engine = mock.MagicMock()
+        mock_engine.PreprocessSource.side_effect = OSError("preprocess error")
+        mock_engine.knowledge_base.GetEnvironmentVariables.return_value = []
+        mock_engine.BuildCollectionFilters.side_effect = errors.InvalidFilter(
+            "bad filter"
+        )
+
+        test_tool._parser_filter_expression = "filestat"
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            session = sessions.Session()
+            with (
+                mock.patch.object(
+                    test_tool, "_CreateExtractionEngine", return_value=mock_engine
+                ),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                with self.assertRaises(errors.BadConfigOption):
+                    test_tool._ProcessSource(session, storage_writer)
+        finally:
+            storage_writer.Close()
+
+        # Test single file with single parser sets force_parser=True.
+        test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_FILE
+        test_tool._parser_filter_expression = "filestat"
+        mock_engine = mock.MagicMock()
+        mock_engine.knowledge_base.GetEnvironmentVariables.return_value = []
+        mock_engine.ProcessSource.return_value = expected_status
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            session = sessions.Session()
+            with mock.patch.object(
+                test_tool, "_CreateExtractionEngine", return_value=mock_engine
+            ):
+                test_tool._ProcessSource(session, storage_writer)
+            config_arg = mock_engine.ProcessSource.call_args.args[2]
+            self.assertTrue(config_arg.force_parser)
+        finally:
+            storage_writer.Close()
+
+    def testReadParserPresetsMalformed(self):
+        """Tests _ReadParserPresetsFromFile with malformed presets file."""
+        test_tool = extraction_tool.ExtractionTool()
+        test_tool._data_location = shared_test_lib.DATA_PATH
+        with mock.patch.object(
+            test_tool._presets_manager,
+            "ReadFromFile",
+            side_effect=errors.MalformedPresetError("bad preset"),
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ReadParserPresetsFromFile()
+
+    def testScanSourceForArchive(self):
+        """Tests the _ScanSourceForArchive function."""
+        test_tool = extraction_tool.ExtractionTool()
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp/archive"
+        )
+
+        # Compressed stream OSError and archive OSError -> None.
+        with (
+            mock.patch.object(
+                dfvfs_analyzer.Analyzer,
+                "GetCompressedStreamTypeIndicators",
+                side_effect=OSError("io error"),
+            ),
+            mock.patch.object(
+                dfvfs_analyzer.Analyzer,
+                "GetArchiveTypeIndicators",
+                side_effect=OSError("io error"),
+            ),
+        ):
+            self.assertIsNone(test_tool._ScanSourceForArchive(path_spec))
+
+        # Multiple compressed stream indicators -> False.
+        with mock.patch.object(
+            dfvfs_analyzer.Analyzer,
+            "GetCompressedStreamTypeIndicators",
+            return_value=[
+                dfvfs_definitions.TYPE_INDICATOR_GZIP,
+                dfvfs_definitions.TYPE_INDICATOR_BZIP2,
+            ],
+        ):
+            self.assertFalse(test_tool._ScanSourceForArchive(path_spec))
+
+        # BZIP2, GZIP, XZ compressed streams with TAR archive inside.
+        for comp_indicator in (
+            dfvfs_definitions.TYPE_INDICATOR_BZIP2,
+            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+            dfvfs_definitions.TYPE_INDICATOR_XZ,
+        ):
+            with (
+                mock.patch.object(
+                    dfvfs_analyzer.Analyzer,
+                    "GetCompressedStreamTypeIndicators",
+                    return_value=[comp_indicator],
+                ),
+                mock.patch.object(
+                    dfvfs_analyzer.Analyzer,
+                    "GetArchiveTypeIndicators",
+                    return_value=[dfvfs_definitions.TYPE_INDICATOR_TAR],
+                ),
+            ):
+                archive_spec = test_tool._ScanSourceForArchive(path_spec)
+                self.assertIsNotNone(archive_spec)
+                self.assertEqual(
+                    archive_spec.type_indicator, dfvfs_definitions.TYPE_INDICATOR_TAR
+                )
+
+    def testExtractEventsFromSourcesErrorAndArchivePaths(self):
+        """Tests ExtractEventsFromSources error and archive handling paths."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = extraction_tool.ExtractionTool(output_writer=output_writer)
+        test_tool._source_path = "/tmp/source.tar.gz"
+        test_tool._storage_file_path = "storage.plaso"
+        test_tool._status_view_mode = "none"
+
+        # UserAbort from ScanSource.
+        with (
+            mock.patch.object(test_tool, "_CheckStorageFile"),
+            mock.patch.object(
+                test_tool, "ScanSource", side_effect=dfvfs_errors.UserAbort("aborted")
+            ),
+        ):
+            with self.assertRaises(errors.UserAbort):
+                test_tool.ExtractEventsFromSources()
+
+        # Archive detected + unsupported storage format.
+        archive_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp/source.tar.gz"
+        )
+        test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_FILE
+        test_tool._file_system_path_specs = [archive_spec]
+
+        with (
+            mock.patch.object(test_tool, "_CheckStorageFile"),
+            mock.patch.object(test_tool, "ScanSource"),
+            mock.patch.object(
+                test_tool, "_ScanSourceForArchive", return_value=archive_spec
+            ),
+            mock.patch(
+                "plaso.storage.factory.StorageFactory.CreateStorageWriter",
+                return_value=None,
+            ),
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ExtractEventsFromSources()
+        self.assertEqual(test_tool._source_type, definitions.SOURCE_TYPE_ARCHIVE)
+
+        # storage_writer.Open raises OSError.
+        mock_writer = mock.MagicMock()
+        mock_writer.Open.side_effect = OSError("open failed")
+        with (
+            mock.patch.object(test_tool, "_CheckStorageFile"),
+            mock.patch.object(test_tool, "ScanSource"),
+            mock.patch(
+                "plaso.storage.factory.StorageFactory.CreateStorageWriter",
+                return_value=mock_writer,
+            ),
+        ):
+            with self.assertRaisesRegex(OSError, "Unable to open storage"):
+                test_tool.ExtractEventsFromSources()
+
+        # _ProcessSource raises OSError.
+        mock_writer = mock.MagicMock()
+        mock_writer.GetNumberOfAttributeContainers.return_value = 0
+        with (
+            mock.patch.object(test_tool, "_CheckStorageFile"),
+            mock.patch.object(test_tool, "ScanSource"),
+            mock.patch(
+                "plaso.storage.factory.StorageFactory.CreateStorageWriter",
+                return_value=mock_writer,
+            ),
+            mock.patch.object(
+                test_tool, "_ProcessSource", side_effect=OSError("write failed")
+            ),
+        ):
+            with self.assertRaisesRegex(OSError, "Unable to write to storage"):
+                test_tool.ExtractEventsFromSources()
+        mock_writer.Close.assert_called_once()
+
+    def testListArchiveTypesAndLanguageTags(self):
+        """Tests ListArchiveTypes and ListLanguageTags functions."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = extraction_tool.ExtractionTool(output_writer=output_writer)
+
+        test_tool.ListArchiveTypes()
+        output = output_writer.ReadOutput()
+        self.assertIn("Archive and storage media image types", output)
+        self.assertIn("zip", output)
+
+        test_tool.ListLanguageTags()
+        output = output_writer.ReadOutput()
+        self.assertIn("Language tags", output)
+        self.assertIn("en : English", output)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from acstore.containers import interface as containers_interface
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import posix_time as dfdatetime_posix_time
 
-from dfvfs.serializer.json_serializer import JsonPathSpecSerializer
+from dfvfs.serializer import json_serializer
 
 try:
     import opensearchpy
@@ -314,12 +314,12 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 if item_errors:
                     first_error = item_errors[0]
                     if isinstance(first_error, dict):
-                        first_error = (
-                            f"{first_error.get('type', None)!s}: "
-                            f"{first_error.get('reason', None)!s}"
-                        )
+                        error_type = first_error.get("type", None)
+                        error_reason = first_error.get("reason", None)
+                        first_error = f"{error_type!s}: {error_reason!s}"
+                    number_of_errors = len(item_errors)
                     logger.warning(
-                        f"Unable to insert {len(item_errors):d} of "
+                        f"Unable to insert {number_of_errors:d} of "
                         f"{self._number_of_buffered_events:d} events into OpenSearch "
                         f"with first error: {first_error!s}"
                     )
@@ -425,8 +425,10 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         for attribute_name, attribute_value in event_values.items():
             if attribute_name == "path_spec":
                 try:
-                    field_value = JsonPathSpecSerializer.WriteSerialized(
-                        attribute_value
+                    field_value = (
+                        json_serializer.JsonPathSpecSerializer.WriteSerialized(
+                            attribute_value
+                        )
                     )
                 except TypeError:
                     continue

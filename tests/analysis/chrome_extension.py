@@ -4,6 +4,9 @@
 import collections
 import os
 import unittest
+from unittest import mock
+
+import requests
 
 from plaso.analysis import chrome_extension
 from plaso.containers import artifacts
@@ -116,6 +119,132 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
         for path in self._WINDOWS_PATHS:
             path_segment_separator = plugin._GetPathSegmentSeparator(path)
             self.assertEqual(path_segment_separator, "\\")
+
+        # Relative paths without leading slash or drive prefix.
+        self.assertEqual(plugin._GetPathSegmentSeparator("a\\b\\c/d"), "\\")
+        self.assertEqual(plugin._GetPathSegmentSeparator("a/b/c\\d"), "/")
+        self.assertEqual(plugin._GetPathSegmentSeparator("plain"), "/")
+
+    def testGetChromeWebStorePage(self):
+        """Tests the _GetChromeWebStorePage function."""
+        plugin = chrome_extension.ChromeExtensionPlugin()
+
+        fake_response = mock.MagicMock()
+        fake_response.text = "<title>Chrome Web Store - Test Extension</title>"
+        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+            page = plugin._GetChromeWebStorePage("abcdefghijklmnop")
+
+        self.assertEqual(page, "<title>Chrome Web Store - Test Extension</title>")
+        mock_get.assert_called_once()
+
+        with mock.patch(
+            "requests.get", side_effect=requests.ConnectionError("offline")
+        ):
+            with self.assertLogs("analysis", level="WARNING"):
+                page = plugin._GetChromeWebStorePage("abcdefghijklmnop")
+        self.assertIsNone(page)
+
+        with mock.patch("requests.get", side_effect=requests.HTTPError("404")):
+            with self.assertLogs("analysis", level="WARNING"):
+                page = plugin._GetChromeWebStorePage("abcdefghijklmnop")
+        self.assertIsNone(page)
+
+    def testGetTitleFromChromeWebStore(self):
+        """Tests the _GetTitleFromChromeWebStore function."""
+        plugin = chrome_extension.ChromeExtensionPlugin()
+
+        # Prefix format: "Chrome Web Store - <name>".
+        with mock.patch.object(
+            plugin,
+            "_GetChromeWebStorePage",
+            return_value="<html><title>Chrome Web Store - My Ext</title></html>\nbody",
+        ) as mock_get_page:
+            title = plugin._GetTitleFromChromeWebStore("ext_prefix")
+            self.assertEqual(title, "My Ext")
+            # Second call uses cached value without fetching again.
+            cached_title = plugin._GetTitleFromChromeWebStore("ext_prefix")
+            self.assertEqual(cached_title, "My Ext")
+            mock_get_page.assert_called_once()
+
+        # Suffix format: "<name> - Chrome Web Store".
+        with mock.patch.object(
+            plugin,
+            "_GetChromeWebStorePage",
+            return_value="<html><title>Another Ext - Chrome Web Store</title></html>",
+        ):
+            self.assertEqual(
+                plugin._GetTitleFromChromeWebStore("ext_suffix"), "Another Ext"
+            )
+
+        # No page content returned.
+        with mock.patch.object(plugin, "_GetChromeWebStorePage", return_value=None):
+            with self.assertLogs("analysis", level="WARNING"):
+                self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_missing"))
+
+        # Page content without a matching title format.
+        with mock.patch.object(
+            plugin,
+            "_GetChromeWebStorePage",
+            return_value="<html><title>Unrecognized</title></html>",
+        ):
+            self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_unknown"))
+            self.assertIn("ext_unknown", plugin._extensions)
+            self.assertIsNone(plugin._extensions["ext_unknown"])
+
+    def testExamineEventEdgeCases(self):
+        """Tests ExamineEvent with unsupported types, missing fields, and unknowns."""
+        plugin = chrome_extension.ChromeExtensionPlugin()
+
+        event_values_list = [
+            # Unsupported data type.
+            {
+                "data_type": "test:event",
+                "filename": "/Users/dude/Chrome/Extensions/ext1",
+                "timestamp": "2015-01-01 17:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            # Missing filename.
+            {
+                "data_type": "fs:stat",
+                "timestamp": "2015-01-01 17:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            # Short path without matching user account (<= 25 chars) and unknown title.
+            {
+                "data_type": "fs:stat",
+                "filename": "/chrome/extensions/abc",
+                "timestamp": "2015-01-01 17:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            # Long path without matching user account (> 25 chars).
+            {
+                "data_type": "fs:stat",
+                "filename": "/Users/unknown_user/Library/Chrome/Extensions/def",
+                "timestamp": "2015-01-01 17:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+        ]
+
+        with mock.patch.object(
+            plugin, "_GetTitleFromChromeWebStore", return_value=None
+        ):
+            storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+
+        analysis_results = list(
+            storage_writer.GetAttributeContainers("chrome_extension_analysis_result")
+        )
+        self.assertEqual(len(analysis_results), 2)
+        results_by_id = {
+            result.extension_identifier: (result.extension, result.username)
+            for result in analysis_results
+        }
+        self.assertEqual(
+            results_by_id["abc"], ("abc", "Not found (/chrome/extensions/abc)")
+        )
+        self.assertEqual(
+            results_by_id["def"],
+            ("def", "Not found (/Users/unknown_user/Libra...)"),
+        )
 
     def testExamineEventAndCompileReportMacOSPaths(self):
         """Tests the ExamineEvent and CompileReport functions on MacOS paths."""

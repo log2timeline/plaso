@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the iOS Instagram SQLite database plugin."""
 
+import plistlib
+import sqlite3
 import unittest
 
+from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import ios_instagram
 
 from tests.parsers.sqlite_plugins import test_lib
@@ -86,6 +89,58 @@ class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 5)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRowErrorPaths(self):
+        """Tests _ParseMessagesRow and _ParseThreadsRow error paths."""
+        # pylint: disable=protected-access
+        plugin = ios_instagram.IOSInstagramPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        cache = sqlite.SQLiteCache()
+
+        plain_bplist = plistlib.dumps(
+            {"plain": "dict"}, fmt=plistlib.PlistFormat.FMT_BINARY
+        )
+
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        cursor.execute("CREATE TABLE messages (message_id TEXT, archive BLOB)")
+        cursor.execute("CREATE TABLE threads (thread_id TEXT, metadata BLOB)")
+        cursor.executemany(
+            "INSERT INTO messages (message_id, archive) VALUES (?, ?)",
+            [
+                ("m1", None),
+                ("m2", b"not_a_plist"),
+                ("m3", b"bplist00invalid"),
+                ("m4", plain_bplist),
+            ],
+        )
+        cursor.executemany(
+            "INSERT INTO threads (thread_id, metadata) VALUES (?, ?)",
+            [
+                ("t1", None),
+                ("t2", b"not_a_plist"),
+                ("t3", b"bplist00invalid"),
+                ("t4", plain_bplist),
+            ],
+        )
+
+        threads_query = "SELECT thread_id, metadata FROM threads"
+        for row in cursor.execute(threads_query):
+            plugin._ParseThreadsRow(parser_mediator, threads_query, row, cache=cache)
+
+        messages_query = "SELECT message_id, archive FROM messages"
+        for row in cursor.execute(messages_query):
+            plugin._ParseMessagesRow(parser_mediator, messages_query, row, cache=cache)
+
+        connection.close()
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        # 4 warnings from messages + 3 warnings from threads (t1 returns silently).
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 7
+        )
 
 
 if __name__ == "__main__":

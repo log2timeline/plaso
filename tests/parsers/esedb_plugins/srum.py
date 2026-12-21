@@ -1,15 +1,42 @@
 #!/usr/bin/env python3
 """Tests for the System Resource Usage Monitor (SRUM) ESE database file."""
 
+import struct
 import unittest
+from unittest import mock
 
+from plaso.lib import errors
+from plaso.parsers import esedb
 from plaso.parsers.esedb_plugins import srum
 
 from tests.parsers.esedb_plugins import test_lib
 
 
+class _FakeTable:
+    """Fake ESEDB table for testing."""
+
+    def __init__(self, name, records):
+        """Initializes a fake ESEDB table."""
+        self.name = name
+        self.records = records
+
+
+class _FakeDatabase:
+    """Fake ESEDatabase for testing."""
+
+    def __init__(self, tables=None):
+        """Initializes a fake ESE database."""
+        self._tables = tables or {}
+
+    def GetTableByName(self, table_name):
+        """Retrieves a table by name."""
+        return self._tables.get(table_name)
+
+
 class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
     """Tests for the System Resource Usage Monitor (SRUM) ESE database plugin."""
+
+    # pylint: disable=protected-access
 
     def testProcess(self):
         """Tests the Process function."""
@@ -67,6 +94,115 @@ class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testHelperAndErrorPaths(self):
+        """Tests conversion helpers, missing arguments, and abort handling."""
+        plugin = srum.SystemResourceUsageMonitorESEDBPlugin()
+
+        # _ConvertValueBinaryDataToFloatingPointValue edge cases.
+        self.assertIsNone(plugin._ConvertValueBinaryDataToFloatingPointValue(None))
+        self.assertAlmostEqual(
+            plugin._ConvertValueBinaryDataToFloatingPointValue(struct.pack("<f", 2.5)),
+            2.5,
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ConvertValueBinaryDataToFloatingPointValue(b"\x01\x02")
+
+        with (
+            mock.patch.object(
+                plugin,
+                "_ReadStructureFromByteStream",
+                side_effect=ValueError("bad float"),
+            ),
+            self.assertRaises(errors.ParseError),
+        ):
+            plugin._ConvertValueBinaryDataToFloatingPointValue(struct.pack("<d", 1.0))
+
+        # _GetOLEAutomationDateRecordValue with missing timestamp.
+        self.assertIsNone(plugin._GetOLEAutomationDateRecordValue({}, "TimeStamp"))
+
+        # _GetIdentifierMappings when SruDbIdMapTable is missing.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        cache = esedb.ESEDBCache()
+        mappings = plugin._GetIdentifierMappings(
+            parser_mediator, cache, _FakeDatabase()
+        )
+        self.assertEqual(mappings, {})
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # _ParseGUIDTable missing arguments and abort.
+        fake_db = _FakeDatabase()
+        fake_table = _FakeTable("guid", [object()])
+        with self.assertRaises(ValueError):
+            plugin._ParseGUIDTable(
+                parser_mediator,
+                None,
+                fake_db,
+                fake_table,
+                {},
+                srum.SRUMApplicationResourceUsageEventData,
+            )
+        with self.assertRaises(ValueError):
+            plugin._ParseGUIDTable(
+                parser_mediator,
+                cache,
+                None,
+                fake_table,
+                {},
+                srum.SRUMApplicationResourceUsageEventData,
+            )
+        with self.assertRaises(ValueError):
+            plugin._ParseGUIDTable(
+                parser_mediator,
+                cache,
+                fake_db,
+                None,
+                {},
+                srum.SRUMApplicationResourceUsageEventData,
+            )
+
+        parser_mediator.SignalAbort()
+        plugin._ParseGUIDTable(
+            parser_mediator,
+            cache,
+            fake_db,
+            fake_table,
+            {},
+            srum.SRUMApplicationResourceUsageEventData,
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+    def testParseIdentifierMappingsErrors(self):
+        """Tests _ParseIdentifierMappingRecord and _ParseIdentifierMappingsTable."""
+        plugin = srum.SystemResourceUsageMonitorESEDBPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        records_values = [
+            ({"IdIndex": None, "IdType": 0, "IdBlob": b"a\x00"}, False),
+            ({"IdIndex": 1, "IdType": 99, "IdBlob": b"a\x00"}, False),
+            ({"IdIndex": 2, "IdType": 0, "IdBlob": None}, False),
+            ({"IdIndex": 3, "IdType": 3, "IdBlob": b"\x00"}, False),
+            ({"IdIndex": 4, "IdType": 0, "IdBlob": b"\xff"}, False),
+            ({"IdIndex": 5, "IdType": 0, "IdBlob": "app".encode("utf-16le")}, False),
+            ({"IdIndex": 5, "IdType": 0, "IdBlob": "dup".encode("utf-16le")}, False),
+        ]
+        table = _FakeTable("SruDbIdMapTable", [object()] * len(records_values))
+        with mock.patch.object(plugin, "_GetRecordValues", side_effect=records_values):
+            mappings = plugin._ParseIdentifierMappingsTable(parser_mediator, table)
+
+        self.assertEqual(mappings, {5: "app"})
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 6
+        )
+
+        # Test abort in _ParseIdentifierMappingsTable.
+        parser_mediator.SignalAbort()
+        mappings = plugin._ParseIdentifierMappingsTable(parser_mediator, table)
+        self.assertEqual(mappings, {})
 
 
 if __name__ == "__main__":

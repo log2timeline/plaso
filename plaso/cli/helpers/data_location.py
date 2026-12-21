@@ -4,9 +4,8 @@ import os
 import sys
 
 import plaso
-
-from plaso.cli import tools
 from plaso.cli import logger
+from plaso.cli import tools
 from plaso.cli.helpers import interface
 from plaso.cli.helpers import manager
 from plaso.lib import errors

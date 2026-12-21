@@ -2,8 +2,7 @@
 """Tests for the OpenSearch output module."""
 
 import unittest
-
-from unittest.mock import MagicMock
+from unittest import mock
 
 from dfvfs.path import fake_path_spec
 
@@ -12,8 +11,8 @@ from plaso.lib import definitions
 from plaso.output import opensearch
 from plaso.output import shared_opensearch
 
-from tests.output import test_lib
 from tests.containers import test_lib as containers_test_lib
+from tests.output import test_lib
 
 
 class TestOpenSearchOutputModule(opensearch.OpenSearchOutputModule):
@@ -21,7 +20,7 @@ class TestOpenSearchOutputModule(opensearch.OpenSearchOutputModule):
 
     def _Connect(self):
         """Connects to an OpenSearch server."""
-        self._client = MagicMock()
+        self._client = mock.MagicMock()
 
 
 class OpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):

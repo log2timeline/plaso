@@ -10,8 +10,8 @@ Also see:
 import ipaddress
 import uuid
 
-from dfvfs.resolver import resolver as path_spec_resolver
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.containers import events
 from plaso.parsers import esedb

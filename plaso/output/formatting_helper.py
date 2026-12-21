@@ -2,8 +2,8 @@
 
 import abc
 import datetime
-import pytz
 
+import pytz
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfvfs.lib import definitions as dfvfs_definitions
 

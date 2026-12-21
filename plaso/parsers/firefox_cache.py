@@ -1,11 +1,10 @@
 """Implements a parser for Firefox cache 1 and 2 files."""
 
 import collections
-import re
 import os
+import re
 
 from dfdatetime import posix_time as dfdatetime_posix_time
-
 from dtfabric.runtime import data_maps as dtfabric_data_maps
 
 from plaso.containers import events

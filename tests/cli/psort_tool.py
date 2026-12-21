@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the psort CLI tool."""
 
+import argparse
 import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 try:
     import resource
@@ -12,6 +14,7 @@ except ImportError:
     resource = None
 
 from plaso.cli import psort_tool
+from plaso.cli import views
 from plaso.cli.helpers import interface as helpers_interface
 from plaso.cli.helpers import manager as helpers_manager
 from plaso.lib import errors
@@ -106,7 +109,7 @@ usage: psort_test.py [--temporary_directory DIRECTORY]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --temporary_directory, --temporary-directory DIRECTORY
                         Path to the directory that should be used to store
                         temporary files created during processing.
@@ -130,7 +133,7 @@ usage: psort_test.py [--temporary_directory DIRECTORY]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --temporary_directory DIRECTORY, --temporary-directory DIRECTORY
                         Path to the directory that should be used to store
                         temporary files created during processing.
@@ -156,7 +159,7 @@ usage: psort_test.py [--process_memory_limit SIZE]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --process_memory_limit, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -189,7 +192,7 @@ usage: psort_test.py [--process_memory_limit SIZE]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --process_memory_limit SIZE, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -354,6 +357,63 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertTrue(output.startswith("ERROR: Invalid worker timeout: 0.000000"))
 
+        # Test UnicodeEncodeError while parsing arguments.
+        with mock.patch.object(
+            argparse.ArgumentParser,
+            "parse_args",
+            side_effect=UnicodeEncodeError("ascii", "", 0, 1, "encoding error"),
+        ):
+            result = test_tool.ParseArguments(["--help"])
+        self.assertFalse(result)
+        output = output_writer.ReadOutput()
+        self.assertIn("usage:", output)
+
+        # Test successful ParseArguments with ASCII preferred encoding warning.
+        test_tool = psort_tool.PsortTool(output_writer=output_writer)
+        test_tool.preferred_encoding = "ascii"
+        with (
+            mock.patch.object(test_tool, "_PrintUserWarning") as mock_warn,
+            mock.patch.object(test_tool, "_WaitUserWarning") as mock_wait,
+        ):
+            result = test_tool.ParseArguments(["--analysis", "list", "--use-markdown"])
+        self.assertTrue(result)
+        self.assertTrue(test_tool.list_analysis_plugins)
+        self.assertEqual(
+            test_tool._views_format_type, views.ViewsFactory.FORMAT_TYPE_MARKDOWN
+        )
+        mock_warn.assert_called_once()
+        mock_wait.assert_called_once()
+
+    def testCheckStorageFile(self):
+        """Tests the _CheckStorageFile function."""
+        test_tool = psort_tool.PsortTool()
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(temp_directory)
+
+        with mock.patch("os.access", return_value=False):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(test_file_path, check_readable_only=False)
+
+        with mock.patch(
+            "plaso.storage.factory.StorageFactory.CreateStorageFile",
+            return_value=None,
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(test_file_path, check_readable_only=True)
+
+        mock_storage_file = mock.MagicMock()
+        mock_storage_file.Open.side_effect = OSError("cannot open")
+        with mock.patch(
+            "plaso.storage.factory.StorageFactory.CreateStorageFile",
+            return_value=mock_storage_file,
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(test_file_path, check_readable_only=True)
+
     def testParseOptions(self):
         """Tests the ParseOptions function."""
         output_writer = test_lib.TestBinaryOutputWriter(encoding="utf-8")
@@ -400,6 +460,57 @@ Test argument parser.
 
         with self.assertRaises(errors.BadConfigOption):
             test_tool.ParseOptions(options)
+
+        # Test warning when data_location is not determined.
+        test_tool = psort_tool.PsortTool(output_writer=output_writer)
+        options = test_lib.TestOptions()
+        options.output_format = "null"
+        options.status_view_interval = 0.5
+        options.storage_file = self._GetTestFilePath(["psort_test.plaso"])
+        orig_parse = helpers_manager.ArgumentHelperManager.ParseOptions
+
+        def _MockParseOptions(opts, config_obj, names=None):
+            if names == ["data_location"]:
+                config_obj._data_location = None
+                return
+            orig_parse(opts, config_obj, names=names)
+
+        with (
+            mock.patch.object(
+                helpers_manager.ArgumentHelperManager,
+                "ParseOptions",
+                side_effect=_MockParseOptions,
+            ),
+            self.assertLogs("cli", level="WARNING") as log_context,
+        ):
+            test_tool.ParseOptions(options)
+        self.assertTrue(
+            any("data location" in message for message in log_context.output)
+        )
+
+    def testProcessStorageErrorsAnalysisAndQuiet(self):
+        """Tests ProcessStorage error handling, analysis plugins, and quiet mode."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psort_tool.PsortTool(output_writer=output_writer)
+        test_tool._storage_file_path = test_file_path
+
+        with mock.patch(
+            "plaso.storage.factory.StorageFactory.CreateStorageReaderForFile",
+            return_value=None,
+        ):
+            with self.assertRaises(RuntimeError):
+                test_tool.ProcessStorage()
+
+        test_tool._output_format = "null"
+        test_tool._quiet_mode = True
+        test_tool._analysis_plugins = {"tagging": mock.MagicMock()}
+        with mock.patch.object(test_tool, "_AnalyzeEvents") as mock_analyze:
+            test_tool.ProcessStorage()
+        mock_analyze.assert_called_once()
+        self.assertEqual(output_writer.ReadOutput(), "")
 
     def testProcessStorageWithMissingParameters(self):
         """Tests the ProcessStorage function with parameters missing."""

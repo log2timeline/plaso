@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the image export CLI tool."""
 
+import argparse
 import json
 import os
 import unittest
+from unittest import mock
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
@@ -12,6 +14,8 @@ from dfvfs.path import vshadow_path_spec
 from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.cli import image_export_tool
+from plaso.cli.helpers import manager as helpers_manager
+from plaso.engine import engine
 from plaso.lib import errors
 
 from tests import test_lib as shared_test_lib
@@ -340,12 +344,12 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             self.assertFalse(os.path.islink(target_directory))
 
     def testCreateDirectoryPathWithSymlinkedComponent(self):
-        """Tests _CreateDirectoryPath does not create directories through a
-        symbolic link.
+        """Tests _CreateDirectoryPath does not create directories through a symbolic
+        link.
 
-        A symbolic link within the destination directory, that points outside
-        of the destination directory, must not be used to create directories
-        outside of the destination directory.
+        A symbolic link within the destination directory, that points outside of the
+        destination directory, must not be used to create directories outside of the
+        destination directory.
         """
         test_tool = image_export_tool.ImageExportTool()
 
@@ -461,8 +465,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
     def testExtractDataStreamWithCollidingExportedFile(self):
         """Tests _ExtractDataStream with a destination under an exported file.
 
-        A source file can map to an export destination below a path that is
-        already exported as a file, for example due to a name collision.
+        A source file can map to an export destination below a path that is already
+        exported as a file, for example due to a name collision.
         """
         test_file_path = self._GetTestFilePath(["ímynd.dd"])
         self._SkipIfPathNotExists(test_file_path)
@@ -502,8 +506,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         """Tests _ExtractDataStream with a pre-planted symlink in the destination.
 
         A symlink within the destination directory, that points outside of the
-        destination directory, must not be used to write to a path outside of
-        the destination directory.
+        destination directory, must not be used to write to a path outside of the
+        destination directory.
         """
         test_file_path = self._GetTestFilePath(["ímynd.dd"])
         self._SkipIfPathNotExists(test_file_path)
@@ -673,9 +677,9 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
     def testWriteFileEntryWithSymlinkedDestination(self):
         """Tests _WriteFileEntry does not write through a symbolic link.
 
-        A symbolic link at the destination path, whether dangling or pointing
-        to a file outside of the destination, must neither be followed as the
-        destination of the exported contents nor replaced.
+        A symbolic link at the destination path, whether dangling or pointing to a file
+        outside of the destination, must neither be followed as the destination of the
+        exported contents nor replaced.
         """
         test_file_path = self._GetTestFilePath(["ímynd.dd"])
         self._SkipIfPathNotExists(test_file_path)
@@ -859,10 +863,11 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
 
             test_tool.ProcessSource()
 
+            real_temp_directory = os.path.realpath(temp_directory)
             expected_output = "\n".join(
                 [
                     "Export started.",
-                    f"Destination directory: {os.path.realpath(temp_directory):s}",
+                    f"Destination directory: {real_temp_directory:s}",
                     "Extracting file entries.",
                     "Export completed.",
                     "",
@@ -876,9 +881,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
     def testProcessSourceWithSymlinkedDestination(self):
         """Tests ProcessSource refuses a symbolic linked destination directory.
 
-        A symbolic link as the destination directory must be refused, such
-        that the exported contents are not written to the directory the
-        symbolic link points to.
+        A symbolic link as the destination directory must be refused, such that the
+        exported contents are not written to the directory the symbolic link points to.
         """
         test_artifacts_path = self._GetTestFilePath(["artifacts"])
         self._SkipIfPathNotExists(test_artifacts_path)
@@ -921,8 +925,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         link.
 
         Only the destination directory itself must not be a symbolic link, an
-        intermediate symbolic link, for example /tmp which is commonly a
-        symbolic link, must remain a valid part of the destination path.
+        intermediate symbolic link, for example /tmp which is commonly a symbolic link,
+        must remain a valid part of the destination path.
         """
         test_artifacts_path = self._GetTestFilePath(["artifacts"])
         self._SkipIfPathNotExists(test_artifacts_path)
@@ -955,13 +959,11 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
 
             test_tool.ProcessSource()
 
+            resolved_destination_path = os.path.realpath(destination_path)
             expected_output = "\n".join(
                 [
                     "Export started.",
-                    (
-                        "Destination directory: "
-                        f"{os.path.realpath(destination_path):s}"
-                    ),
+                    f"Destination directory: {resolved_destination_path:s}",
                     "Extracting file entries.",
                     "Export completed.",
                     "",
@@ -981,8 +983,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         """Tests ProcessSource does not write hashes.json through a symbolic link.
 
         A pre-planted symbolic link for the hashes file within the destination
-        directory, pointing to a path outside of the destination directory,
-        must not be followed when the hashes file is written.
+        directory, pointing to a path outside of the destination directory, must not be
+        followed when the hashes file is written.
         """
         test_artifacts_path = self._GetTestFilePath(["artifacts"])
         self._SkipIfPathNotExists(test_artifacts_path)
@@ -1468,10 +1470,10 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             )
             expected_json_data = {
                 "TestFiles3": [
-                    f"a_directory{os.sep}another_file",
-                    f"a_directory{os.sep}a_file",
+                    f"a_directory{os.sep:s}another_file",
+                    f"a_directory{os.sep:s}a_file",
                 ],
-                "TestFiles4": [f"a_directory{os.sep}another_file", "passwords.txt"],
+                "TestFiles4": [f"a_directory{os.sep:s}another_file", "passwords.txt"],
             }
 
             extracted_files = self._RecursiveList(temp_directory)
@@ -1608,6 +1610,335 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 f"supported.\n"
             )
             self.assertEqual(output, message)
+
+    def testEdgeCasesAndErrorHandling(self):
+        """Tests edge cases and error handling across ImageExportTool methods."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+
+        # _CalculateDigestHash and _WriteFileEntry when GetFileObject returns None.
+        fake_entry = mock.MagicMock()
+        fake_entry.GetFileObject.return_value = None
+        self.assertIsNone(test_tool._CalculateDigestHash(fake_entry, ""))
+        with shared_test_lib.TempDirectory() as temp_directory:
+            dest_file = os.path.join(temp_directory, "out.bin")
+            test_tool._WriteFileEntry(fake_entry, "", dest_file)
+            self.assertFalse(os.path.exists(dest_file))
+
+        # _CreateSanitizedDestination with parent in FILE_SYSTEM_TYPE_INDICATORS.
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/image.dd"
+        )
+        parent_fs_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK,
+            inode=10,
+            location="/nested_fs",
+            parent=os_path_spec,
+        )
+        child_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK,
+            inode=16,
+            location="/sub/file.txt",
+            parent=parent_fs_path_spec,
+        )
+        nested_entry = TestFakeFileEntry(child_path_spec)
+        with shared_test_lib.TempDirectory() as temp_directory:
+            target_dir, target_name = test_tool._CreateSanitizedDestination(
+                nested_entry, child_path_spec, "", temp_directory
+            )
+            self.assertEqual(
+                target_dir, os.path.join(temp_directory, "nested_fs", "sub")
+            )
+            self.assertEqual(target_name, "file.txt")
+
+        # _CreateDirectoryPath outside destination and equal to destination.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            dest_path = os.path.join(temp_directory, "export")
+            os.mkdir(dest_path)
+            test_tool._CreateDirectoryPath(dest_path, dest_path)
+            with self.assertRaises(OSError):
+                test_tool._CreateDirectoryPath(dest_path, temp_directory)
+
+        # _ExtractDataStream error branches.
+        mock_entry = mock.MagicMock()
+        mock_entry.IsFile.return_value = False
+        test_tool._ExtractDataStream(mock_entry, "", "/tmp")
+
+        mock_entry.IsFile.return_value = True
+        mock_entry.path_spec = os_path_spec
+        with shared_test_lib.TempDirectory() as temp_directory:
+            with (
+                mock.patch.object(
+                    test_tool, "_CalculateDigestHash", side_effect=OSError("read err")
+                ),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+
+            with (
+                mock.patch.object(test_tool, "_CalculateDigestHash", return_value=None),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+
+            with (
+                mock.patch.object(
+                    test_tool, "_CalculateDigestHash", return_value="abcd"
+                ),
+                mock.patch.object(
+                    test_tool,
+                    "_CreateSanitizedDestination",
+                    return_value=(temp_directory, None),
+                ),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+
+            # commonpath raising ValueError.
+            with (
+                mock.patch.object(
+                    test_tool, "_CalculateDigestHash", return_value="abcd"
+                ),
+                mock.patch.object(
+                    test_tool,
+                    "_CreateSanitizedDestination",
+                    return_value=(temp_directory, "file.bin"),
+                ),
+                mock.patch("os.path.commonpath", side_effect=ValueError("diff drive")),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+
+            # Existing target file triggers warning and skips.
+            existing_file = os.path.join(temp_directory, "existing.bin")
+            with open(existing_file, "wb") as file_object:
+                file_object.write(b"data")
+            with (
+                mock.patch.object(
+                    test_tool, "_CalculateDigestHash", return_value="ef01"
+                ),
+                mock.patch.object(
+                    test_tool,
+                    "_CreateSanitizedDestination",
+                    return_value=(temp_directory, "existing.bin"),
+                ),
+                self.assertLogs("cli", level="WARNING"),
+            ):
+                test_tool._ExtractDataStream(
+                    mock_entry, "", temp_directory, skip_duplicates=False
+                )
+
+            # _WriteFileEntry raising OSError cleans up and ignores remove OSError.
+            with (
+                mock.patch.object(
+                    test_tool, "_CalculateDigestHash", return_value="1234"
+                ),
+                mock.patch.object(
+                    test_tool,
+                    "_CreateSanitizedDestination",
+                    return_value=(temp_directory, "fail.bin"),
+                ),
+                mock.patch.object(
+                    test_tool, "_WriteFileEntry", side_effect=OSError("disk full")
+                ),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                test_tool._ExtractDataStream(
+                    mock_entry, "", temp_directory, skip_duplicates=False
+                )
+
+        # _ExtractFileEntry abort and no data_streams branches.
+        mock_stream = mock.MagicMock(name="stream1")
+        mock_stream.name = "s1"
+        mock_entry.data_streams = [mock_stream]
+        test_tool._abort = True
+        with mock.patch.object(test_tool, "_ExtractDataStream") as mock_extract_ds:
+            test_tool._ExtractFileEntry(mock_entry, "/tmp")
+            # Aborted before processing stream -> falls through to empty stream name.
+            mock_extract_ds.assert_called_once_with(
+                mock_entry, "", "/tmp", skip_duplicates=True
+            )
+        test_tool._abort = False
+
+        # _ParseSignatureIdentifiers and ListSignatureIdentifiers errors.
+        with mock.patch.object(
+            test_tool, "_ReadSpecificationFile", side_effect=OSError("bad file")
+        ):
+            with self.assertRaises(OSError):
+                test_tool._ParseSignatureIdentifiers(shared_test_lib.DATA_PATH, "gzip")
+
+            test_tool._data_location = shared_test_lib.DATA_PATH
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ListSignatureIdentifiers()
+
+        test_tool._data_location = None
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ListSignatureIdentifiers()
+
+    def testExtractAndParseEdgeCases(self):
+        """Tests _Extract, ParseArguments, ParseOptions, and ProcessSource edges."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+
+        # ParseArguments UnicodeEncodeError and success path.
+        with mock.patch.object(
+            argparse.ArgumentParser,
+            "parse_args",
+            side_effect=UnicodeEncodeError("ascii", "", 0, 1, "encoding error"),
+        ):
+            self.assertFalse(test_tool.ParseArguments(["--help"]))
+
+        self.assertTrue(test_tool.ParseArguments(["--signatures", "list"]))
+        self.assertTrue(test_tool.list_signature_identifiers)
+
+        # ParseOptions warning when data_location is None and all vfs_back_end values.
+        test_file_path = self._GetTestFilePath(["image.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        saved_backends = (
+            dfvfs_definitions.PREFERRED_EXT_BACK_END,
+            dfvfs_definitions.PREFERRED_FAT_BACK_END,
+            dfvfs_definitions.PREFERRED_GPT_BACK_END,
+            dfvfs_definitions.PREFERRED_HFS_BACK_END,
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END,
+        )
+        orig_parse = helpers_manager.ArgumentHelperManager.ParseOptions
+
+        def _MockParseNoDataLocation(opts, config_obj, names=None):
+            if names == ["data_location"]:
+                config_obj._data_location = None
+                return
+            orig_parse(opts, config_obj, names=names)
+
+        try:
+            for backend in ("fsext", "fsfat", "fshfs", "fsntfs", "tsk", "vsgpt"):
+                tool_instance = image_export_tool.ImageExportTool(
+                    output_writer=output_writer
+                )
+                options = test_lib.TestOptions()
+                options.artifact_definitions_path = test_artifacts_path
+                options.image = test_file_path
+                options.vfs_back_end = backend
+                if backend == "fsext":
+                    with (
+                        mock.patch.object(
+                            helpers_manager.ArgumentHelperManager,
+                            "ParseOptions",
+                            side_effect=_MockParseNoDataLocation,
+                        ),
+                        self.assertLogs("cli", level="WARNING"),
+                    ):
+                        tool_instance.ParseOptions(options)
+                else:
+                    tool_instance.ParseOptions(options)
+        finally:
+            (
+                dfvfs_definitions.PREFERRED_EXT_BACK_END,
+                dfvfs_definitions.PREFERRED_FAT_BACK_END,
+                dfvfs_definitions.PREFERRED_GPT_BACK_END,
+                dfvfs_definitions.PREFERRED_HFS_BACK_END,
+                dfvfs_definitions.PREFERRED_NTFS_BACK_END,
+            ) = saved_backends
+
+        # _Extract with BuildArtifactsRegistry, PreprocessSource OSError,
+        # OpenFileEntry returning None, and excluded_find_specs match.
+        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+        test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_DIRECTORY
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/excluded/file.txt"
+        )
+        mock_find_spec = mock.MagicMock()
+        mock_find_spec.CompareLocation.return_value = True
+        mock_file_entry = mock.MagicMock(path_spec=os_path_spec)
+
+        with (
+            mock.patch.object(
+                engine.BaseEngine,
+                "PreprocessSource",
+                side_effect=OSError("preprocess failed"),
+            ),
+            mock.patch.object(
+                engine.BaseEngine,
+                "GetCollectionExcludedFindSpecs",
+                return_value=[mock_find_spec],
+            ),
+            mock.patch.object(
+                engine.BaseEngine,
+                "GetCollectionIncludedFindSpecs",
+                return_value=None,
+            ),
+            mock.patch.object(
+                test_tool._path_spec_extractor,
+                "ExtractPathSpecs",
+                return_value=[os_path_spec, os_path_spec],
+            ),
+            mock.patch.object(
+                path_spec_resolver.Resolver,
+                "OpenFileEntry",
+                side_effect=[None, mock_file_entry],
+            ),
+            mock.patch.object(test_tool, "_ExtractFileEntry") as mock_extract_fe,
+            self.assertLogs("cli", level="INFO"),
+        ):
+            test_tool._Extract(
+                [os_path_spec],
+                "/tmp",
+                output_writer,
+                None,
+                None,
+                test_artifacts_path,
+                None,
+            )
+        mock_extract_fe.assert_not_called()
+
+        # ProcessSource UserAbort, makedirs OSError, and symlinked artifacts_map.json.
+        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+        test_tool._destination_path = "/tmp/export_unused"
+        test_tool._source_path = test_file_path
+        with mock.patch.object(
+            test_tool, "ScanSource", side_effect=dfvfs_errors.UserAbort("aborted")
+        ):
+            with self.assertRaises(errors.UserAbort):
+                test_tool.ProcessSource()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+            test_tool._destination_path = os.path.join(temp_directory, "new_dir")
+            test_tool._source_path = test_file_path
+            test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
+            with (
+                mock.patch.object(test_tool, "ScanSource"),
+                mock.patch("os.makedirs", side_effect=OSError("permission denied")),
+            ):
+                with self.assertRaises(errors.BadConfigOption):
+                    test_tool.ProcessSource()
+
+            # Symlinked artifacts_map.json triggers warning and is not followed.
+            dest_dir = os.path.join(temp_directory, "export_map")
+            os.mkdir(dest_dir)
+            outside_map = os.path.join(temp_directory, "outside_map.json")
+            symlink_map = os.path.join(dest_dir, "artifacts_map.json")
+            try:
+                os.symlink(outside_map, symlink_map)
+            except OSError as exception:
+                self.skipTest(f"Cannot create symlink: {exception!s}")
+
+            test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+            test_tool._destination_path = dest_dir
+            test_tool._source_path = test_file_path
+            test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
+            test_tool._no_hashes = True
+            test_tool._enable_artifacts_map = True
+            with (
+                mock.patch.object(test_tool, "ScanSource"),
+                mock.patch.object(test_tool, "_Extract"),
+                self.assertLogs("cli", level="WARNING"),
+            ):
+                test_tool.ProcessSource()
+            self.assertFalse(os.path.exists(outside_map))
 
 
 if __name__ == "__main__":

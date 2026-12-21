@@ -13,8 +13,8 @@ from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import serializer as dfdatetime_serializer
 
 from dfvfs.lib import definitions as dfvfs_definitions
-from dfvfs.path import path_spec as dfvfs_path_spec
 from dfvfs.path import factory as dfvfs_path_spec_factory
+from dfvfs.path import path_spec as dfvfs_path_spec
 
 # The following import is needed to make sure TSKTime is registered with the dfDateTime
 # factory.

@@ -2,10 +2,32 @@
 """Tests for the Microsoft Internet Explorer WebCache database."""
 
 import unittest
+from unittest import mock
 
 from plaso.parsers.esedb_plugins import msie_webcache
 
 from tests.parsers.esedb_plugins import test_lib
+
+
+class _FakeTable:
+    """Fake ESEDB table for testing."""
+
+    def __init__(self, name, records):
+        """Initializes a fake ESEDB table."""
+        self.name = name
+        self.records = records
+
+
+class _FakeDatabase:
+    """Fake ESEDatabase for testing."""
+
+    def __init__(self, tables=None):
+        """Initializes a fake ESE database."""
+        self._tables = tables or {}
+
+    def GetTableByName(self, table_name):
+        """Retrieves a table by name."""
+        return self._tables.get(table_name)
 
 
 class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
@@ -151,6 +173,109 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 69)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testHelperAndErrorPaths(self):
+        """Tests helper methods, abort handling, and error branches."""
+        plugin = msie_webcache.MsieWebCacheESEDBPlugin()
+
+        self.assertIsNone(plugin._ConvertHeadersValues(None))
+
+        infinite_dt = plugin._GetDateTimeValue(
+            {"ExpiryTime": 0x7FFFFFFFFFFFFFFF}, "ExpiryTime"
+        )
+        self.assertEqual(infinite_dt.CopyToDateTimeString(), "Infinite")
+
+        self.assertIsNone(plugin._CookieHexToAscii(b"\xff\xfe"))
+        self.assertIsNone(plugin._CookieHexToAscii(None))
+        self.assertIsNone(plugin.GetRawCookieValue({}, "CookieHash"))
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        fake_db = _FakeDatabase()
+        empty_table = _FakeTable("Empty", [object()])
+
+        # Missing database or table raises ValueError.
+        for method in (
+            plugin.ParseContainersTable,
+            plugin.ParseLeakFilesTable,
+            plugin.ParsePartitionsTable,
+        ):
+            with self.assertRaises(ValueError):
+                method(parser_mediator, database=None, table=empty_table)
+            with self.assertRaises(ValueError):
+                method(parser_mediator, database=fake_db, table=None)
+
+        # Test abort breaks out of loops in all table parsers.
+        parser_mediator.SignalAbort()
+        plugin._ParseContainerTable(parser_mediator, empty_table, "Content")
+        plugin._ParseCookieExTable(parser_mediator, empty_table)
+        plugin.ParseContainersTable(
+            parser_mediator, database=fake_db, table=empty_table
+        )
+        plugin.ParseLeakFilesTable(parser_mediator, database=fake_db, table=empty_table)
+        plugin.ParsePartitionsTable(
+            parser_mediator, database=fake_db, table=empty_table
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+    def testParseContainerAndCookieTableEdgeCases(self):
+        """Tests _ParseContainerTable, _ParseCookieExTable, and ParseContainersTable."""
+        plugin = msie_webcache.MsieWebCacheESEDBPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # _ParseContainerTable: UnicodeDecodeError, control-char URL, non-str headers.
+        container_table = _FakeTable("Container_1", [object(), object()])
+        side_effects = [
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
+            (
+                {
+                    "Url": "\x01binary",
+                    "RequestHeaders": b"raw",
+                    "ResponseHeaders": 123,
+                },
+                False,
+            ),
+        ]
+        with mock.patch.object(plugin, "_GetRecordValues", side_effect=side_effects):
+            plugin._ParseContainerTable(
+                parser_mediator, container_table, "MSHist012014"
+            )
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.url)
+        self.assertIsNone(event_data.request_headers)
+        self.assertIsNone(event_data.response_headers)
+
+        # _ParseCookieExTable: UnicodeDecodeError produces warning.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        cookie_table = _FakeTable("CookieEntryEx_1", [object()])
+        with mock.patch.object(
+            plugin,
+            "_GetRecordValues",
+            side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
+        ):
+            plugin._ParseCookieExTable(parser_mediator, cookie_table)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # ParseContainersTable: record without ContainerId/Name skips lookups.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        containers_table = _FakeTable("Containers", [object()])
+        with mock.patch.object(
+            plugin, "_GetRecordValues", return_value=({"ContainerId": None}, False)
+        ):
+            plugin.ParseContainersTable(
+                parser_mediator, database=_FakeDatabase(), table=containers_table
+            )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
 
 
 if __name__ == "__main__":

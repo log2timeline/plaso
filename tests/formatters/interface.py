@@ -24,12 +24,22 @@ class BooleanEventFormatterHelperTest(test_lib.EventFormatterTestCase):
 
     def testFormatEventValues(self):
         """Tests the FormatEventValues function."""
-        event_formatter_helper = interface.BooleanEventFormatterHelper()
+        event_formatter_helper = interface.BooleanEventFormatterHelper(
+            input_attribute="flag",
+            output_attribute="result",
+            value_if_false="no",
+            value_if_true="yes",
+        )
 
         output_mediator = self._CreateOutputMediator()
 
-        event_values = {}
+        event_values = {"flag": True}
         event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["result"], "yes")
+
+        event_values = {"flag": False}
+        event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["result"], "no")
 
 
 class EnumerationEventFormatterHelperTest(test_lib.EventFormatterTestCase):
@@ -42,12 +52,37 @@ class EnumerationEventFormatterHelperTest(test_lib.EventFormatterTestCase):
 
     def testFormatEventValues(self):
         """Tests the FormatEventValues function."""
-        event_formatter_helper = interface.EnumerationEventFormatterHelper()
-
         output_mediator = self._CreateOutputMediator()
+
+        event_formatter_helper = interface.EnumerationEventFormatterHelper(
+            input_attribute="code",
+            output_attribute="label",
+            values={1: "one", 2: "two"},
+        )
 
         event_values = {}
         event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertNotIn("label", event_values)
+
+        event_values = {"code": 1}
+        event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["label"], "one")
+
+        # When default is None, an unmapped input value is kept as-is.
+        event_values = {"code": 99}
+        event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["label"], 99)
+
+        # When default is set, an unmapped input value falls back to default.
+        event_formatter_helper = interface.EnumerationEventFormatterHelper(
+            default="unknown",
+            input_attribute="code",
+            output_attribute="label",
+            values={1: "one"},
+        )
+        event_values = {"code": 99}
+        event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["label"], "unknown")
 
 
 class FlagsEventFormatterHelperTest(test_lib.EventFormatterTestCase):
@@ -144,6 +179,46 @@ class EventFormatterTest(test_lib.EventFormatterTestCase):
         message = event_formatter._FormatMessage("{text} {missing}", event_values)
         self.assertEqual(message, "data_type: test text: text")
 
+        # A UnicodeDecodeError during formatting logs an error and returns empty.
+        class _BadUnicodeValue:
+            """Value whose formatting raises UnicodeDecodeError."""
+
+            def __format__(self, format_spec):
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+        bad_event_values = {
+            "data_type": "test:event",
+            "text": _BadUnicodeValue(),
+        }
+        with self.assertLogs("formatters", level="ERROR") as context_manager:
+            message = event_formatter._FormatMessage("{text}", bad_event_values)
+
+        self.assertEqual(message, "")
+        self.assertEqual(len(context_manager.records), 1)
+        self.assertIn("Unicode decode error:", context_manager.records[0].getMessage())
+
+    def testHelpers(self):
+        """Tests AddHelper, AddCustomHelper, and FormatEventValues."""
+        event_formatter = interface.BasicEventFormatter(
+            data_type="test", format_string="{result}"
+        )
+        helper = interface.BooleanEventFormatterHelper(
+            input_attribute="flag",
+            output_attribute="result",
+            value_if_false="false",
+            value_if_true="true",
+        )
+        event_formatter.AddHelper(helper)
+        event_formatter.AddCustomHelper(
+            "custom_id", input_attribute="in", output_attribute="out"
+        )
+        self.assertEqual(event_formatter.custom_helpers, ["custom_id"])
+
+        output_mediator = self._CreateOutputMediator()
+        event_values = {"flag": True}
+        event_formatter.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["result"], "true")
+
     def testGetFormatStringAttributeNames(self):
         """Tests the GetFormatStringAttributeNames function."""
         event_formatter = interface.BasicEventFormatter(
@@ -185,6 +260,16 @@ class EventFormatterTest(test_lib.EventFormatterTestCase):
         self.assertEqual(
             message_short, "but we're still trying to say something about the event"
         )
+
+        # Test explicit format_string_short and truncation over 80 characters.
+        event_formatter = interface.BasicEventFormatter(
+            data_type="test",
+            format_string="{text}",
+            format_string_short="Short: {text}",
+        )
+        message_short = event_formatter.GetMessageShort({"text": "x" * 100})
+        self.assertEqual(len(message_short), 80)
+        self.assertTrue(message_short.endswith("..."))
 
 
 class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
@@ -264,13 +349,24 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
         )
         event_values = event_data.CopyToDict()
 
-        message_short = event_formatter.GetMessage(event_values)
-
+        # Without format_string_short_pieces, falls back to long pieces and
+        # truncates to 80 characters.
+        message_short = event_formatter.GetMessageShort(event_values)
         expected_message_short = (
             "Description: this is beyond words Comment Value: 0x0c "
-            "Text: but we're still trying to say something about the event"
+            "Text: but we're still t..."
         )
+        self.assertEqual(len(message_short), 80)
         self.assertEqual(message_short, expected_message_short)
+
+        # With format_string_short_pieces, uses the short pieces directly.
+        event_formatter = interface.ConditionalEventFormatter(
+            data_type="test",
+            format_string_pieces=self._TEST_FORMAT_STRING_PIECES,
+            format_string_short_pieces=["Desc: {description}"],
+        )
+        message_short = event_formatter.GetMessageShort(event_values)
+        self.assertEqual(message_short, "Desc: this is beyond words")
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         Args:
           container_type (str): attribute container type.
           column_names (list[str]): names of the columns selected.
-          row (sqlite.Row): row as a result from a SELECT query.
+          row (sqlite3.Row): row as a result from a SELECT query.
           first_column_index (int): index of the first column in row.
           column_types (Optional[list[tuple[str, str]]]): pre-resolved column name
               and data type pairs.
@@ -316,6 +316,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         if schema and container.CONTAINER_TYPE != self._CONTAINER_TYPE_EVENT_DATA:
             super()._WriteNewAttributeContainer(container)
         else:
+            self._EnsureContainerTypeLoaded(container.CONTAINER_TYPE)
             next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
                 container.CONTAINER_TYPE
             )
@@ -373,21 +374,24 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
             return super().GetAttributeContainerByIndex(container_type, index)
 
+        self._RaiseIfNotReadable()
+
         container = self._GetCachedAttributeContainer(container_type, index)
         if container:
             return container
 
         self._CommitWriteCache(container_type)
+        self._EnsureContainerTypeLoaded(container_type)
 
-        if not self._attribute_container_sequence_numbers[container_type]:
+        if not self._attribute_container_sequence_numbers[container_type.lower()]:
             return None
 
         column_names = ["_data"]
 
         row_number = index + 1
-        column_names = ", ".join(column_names)
+        column_names_string = ", ".join(column_names)
         query = (
-            f"SELECT {column_names:s} FROM {container_type:s} "
+            f"SELECT {column_names_string:s} FROM {container_type:s} "
             f"WHERE rowid = {row_number:d}"
         )
         try:
@@ -427,37 +431,38 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
           filter_expression (Optional[str]): expression to filter the resulting
               attribute containers by.
 
-        Yields:
-          AttributeContainer: attribute container.
+        Returns:
+          generator(AttributeContainer): attribute container generator.
 
         Raises:
           OSError: when there is an error querying the storage file.
           TypeError: if the filter expression is not supported.
         """
+        self._RaiseIfNotReadable()
+
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
-            yield from super().GetAttributeContainers(
+            return super().GetAttributeContainers(
                 container_type, filter_expression=filter_expression
             )
-        else:
-            sql_filter_expression = None
-            filter_parameters = None
-            if filter_expression:
-                expression_ast = ast.parse(filter_expression, mode="eval")
-                if not isinstance(expression_ast.body, (ast.BoolOp, ast.Compare)):
-                    raise TypeError(expression_ast.body)
+        sql_filter_expression = None
+        filter_parameters = None
+        if filter_expression:
+            expression_ast = ast.parse(filter_expression, mode="eval")
+            if not isinstance(expression_ast.body, (ast.BoolOp, ast.Compare)):
+                raise TypeError(expression_ast.body)
 
-                filter_parameters = []
-                sql_filter_expression = self._ast_to_sql_helper.ConvertNode(
-                    expression_ast.body, parameters=filter_parameters
-                )
-
-            yield from self._GetAttributeContainersWithFilter(
-                container_type,
-                column_names=["_data"],
-                filter_expression=sql_filter_expression,
-                filter_parameters=filter_parameters,
+            filter_parameters = []
+            sql_filter_expression = self._ast_to_sql_helper.ConvertNode(
+                expression_ast.body, parameters=filter_parameters
             )
+
+        return self._GetAttributeContainersWithFilter(
+            container_type,
+            column_names=["_data"],
+            filter_expression=sql_filter_expression,
+            filter_parameters=filter_parameters,
+        )
 
     def GetSortedEvents(self, time_range=None):
         """Retrieves the events in increasing chronological order.
@@ -518,8 +523,9 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             return
 
         self._CommitWriteCache(container_type)
+        self._EnsureContainerTypeLoaded(container_type)
 
-        if not self._attribute_container_sequence_numbers[container_type]:
+        if not self._attribute_container_sequence_numbers[container_type.lower()]:
             return
 
         row_numbers_string = ", ".join(f"{row_number:d}" for row_number in row_numbers)

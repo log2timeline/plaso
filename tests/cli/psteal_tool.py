@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Tests for the psteal CLI tool."""
 
+import argparse
 import os
 import sys
 import unittest
+from unittest import mock
 
 from dfvfs.resolver import resolver as dfvfs_resolver
 
 from plaso.cli import psteal_tool
+from plaso.cli import views
 from plaso.lib import errors
 
 from tests import test_lib as shared_test_lib
@@ -151,6 +154,40 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         output = output_writer.ReadOutput()
         expected_error = "ERROR: Unsupported output format: dynamic,xlsx."
         self.assertIn(expected_error, output)
+
+        # Test UnicodeEncodeError while parsing arguments.
+        with mock.patch.object(
+            argparse.ArgumentParser,
+            "parse_args",
+            side_effect=UnicodeEncodeError("ascii", "", 0, 1, "encoding error"),
+        ):
+            result = test_tool.ParseArguments(["--help"])
+        self.assertFalse(result)
+        output = output_writer.ReadOutput()
+        self.assertIn("usage:", output)
+
+        # Test successful ParseArguments with list option, markdown, and ASCII warning.
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        test_tool.preferred_encoding = "ascii"
+        with (
+            mock.patch.object(test_tool, "_PrintUserWarning") as mock_warn,
+            mock.patch.object(test_tool, "_WaitUserWarning") as mock_wait,
+        ):
+            result = test_tool.ParseArguments(["--parsers", "list", "--use-markdown"])
+        self.assertTrue(result)
+        self.assertTrue(test_tool.list_parsers_and_plugins)
+        self.assertEqual(
+            test_tool._views_format_type, views.ViewsFactory.FORMAT_TYPE_MARKDOWN
+        )
+        mock_warn.assert_called_once()
+        mock_wait.assert_called_once()
+
+        # Test list_output_modules early return.
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        options = test_lib.TestOptions()
+        options.output_format = "list"
+        test_tool.ParseOptions(options)
+        self.assertTrue(test_tool.list_output_modules)
 
     def testExtractEventsFromSourceDirectory(self):
         """Tests the ExtractEventsFromSources function on a directory."""
@@ -458,6 +495,27 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
         output = output_writer.ReadOutput()
         self.assertIn("Processing completed.", output)
+
+    def testProcessStorageUnsupportedAndQuiet(self):
+        """Tests ProcessStorage with unsupported format and quiet mode."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        test_tool._storage_file_path = test_file_path
+
+        with mock.patch(
+            "plaso.storage.factory.StorageFactory.CreateStorageReaderForFile",
+            return_value=None,
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ProcessStorage()
+
+        test_tool._output_format = "null"
+        test_tool._quiet_mode = True
+        test_tool.ProcessStorage()
+        self.assertEqual(output_writer.ReadOutput(), "")
 
 
 if __name__ == "__main__":

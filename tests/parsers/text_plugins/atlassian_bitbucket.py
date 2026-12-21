@@ -17,7 +17,7 @@ class AtlassianBitbucketTextPluginTest(test_lib.TextPluginTestCase):
 
     # pylint: disable=protected-access
 
-    def test_ParseRecord(self):
+    def testParseRecord(self):
         """Tests the _ParseRecord function."""
         plugin = atlassian_bitbucket.AtlassianBitbucketTextPlugin()
 
@@ -25,7 +25,7 @@ class AtlassianBitbucketTextPluginTest(test_lib.TextPluginTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ParseRecord(None, "bogus_key", {})
 
-    def test_ParseTimeElements(self):
+    def testParseTimeElements(self):
         """Tests the _ParseTimeElements function."""
         plugin = atlassian_bitbucket.AtlassianBitbucketTextPlugin()
 

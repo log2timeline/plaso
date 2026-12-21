@@ -24,8 +24,8 @@ class UtmpEventData(events.EventData):
       offset (int): offset of the utmp record relative to the start of the file, from
            which the event data was extracted.
       pid (int): process identifier (PID).
-      terminal_identifier (int): inittab identifier.
       terminal (str): type of terminal.
+      terminal_identifier (int): inittab identifier.
       username (str): user name.
       written_time (dfdatetime.DateTimeValues): entry written date and time.
     """
@@ -245,7 +245,7 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         """Determines the record layout of a utmp file.
 
         The record layout is one of the 32-bit little-endian (384-byte),
-        64-bit little-endian (400-byte) or 64-bit big-endian (400-byte, e.g.
+        64-bit little-endian (400-byte) or 64-bit big-endian (400-byte, such as
         s390x) layouts. They are told apart by reading the first records with
         each: a record read with the wrong layout misaligns, or reads its
         integers in the wrong byte order, and violates the record invariants. A

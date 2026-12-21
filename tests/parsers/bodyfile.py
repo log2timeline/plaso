@@ -3,6 +3,7 @@
 
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import bodyfile
 
 from tests.parsers import test_lib
@@ -94,6 +95,95 @@ class BodyfileTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseValidationAndErrors(self):
+        """Tests validation and error handling in BodyfileParser."""
+        parser = bodyfile.BodyfileParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # pylint: disable=protected-access
+        # _GetLastValueAsBase10Integer: first_line=True raises, False warns.
+        with self.assertRaises(errors.WrongParser):
+            parser._GetLastValueAsBase10Integer(
+                parser_mediator, ["bad"], "size", 0, True
+            )
+        self.assertIsNone(
+            parser._GetLastValueAsBase10Integer(
+                parser_mediator, ["bad"], "size", 1, False
+            )
+        )
+
+        # _GetLastValueAsFloatingPoint: first_line=True raises, False warns.
+        with self.assertRaises(errors.WrongParser):
+            parser._GetLastValueAsFloatingPoint(
+                parser_mediator, ["bad"], "access time", 0, True
+            )
+        self.assertIsNone(
+            parser._GetLastValueAsFloatingPoint(
+                parser_mediator, ["bad"], "access time", 1, False
+            )
+        )
+
+        # _ParseValues: fewer than 11 values on non-first line warns and returns.
+        parser._ParseValues(parser_mediator, 0, 1, ["0", "/a"], False)
+
+        # _ParseValues: invalid MD5 on first line raises, on later line warns.
+        bad_md5 = [
+            "not_md5",
+            "/file",
+            "10",
+            "r/rrw-------",
+            "0",
+            "0",
+            "10",
+            "0",
+            "0",
+            "0",
+            "0",
+        ]
+        with self.assertRaises(errors.WrongParser):
+            parser._ParseValues(parser_mediator, 0, 0, list(bad_md5), True)
+        parser._ParseValues(parser_mediator, 0, 1, list(bad_md5), False)
+
+        # _ParseValues: invalid inode warns (then raises TypeError on compare).
+        bad_inode = [
+            "0",
+            "/file",
+            "not_an_inode",
+            "r/rrw-------",
+            "0",
+            "0",
+            "10",
+            "0",
+            "0",
+            "0",
+            "0",
+        ]
+        with self.assertRaises(TypeError):
+            parser._ParseValues(parser_mediator, 0, 1, bad_inode, False)
+
+        # ParseFileObject: more than 10 leading comment lines -> WrongParser.
+        many_comments = b"# comment\n" * 11
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("bodyfile", many_comments)
+            )
+
+        # ParseFileObject: UnicodeDecodeError on subsequent line warns and breaks.
+        valid_then_bad_utf8 = (
+            b"0|/file|10|r/rrw-------|0|0|10|1337961583|1337961584|1337961585|0\n"
+            b"\xff\xfe\n"
+        )
+        parser.ParseFileObject(
+            parser_mediator,
+            self._CreateFileObject("bodyfile", valid_then_bad_utf8),
+        )
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 6)
 
 
 if __name__ == "__main__":

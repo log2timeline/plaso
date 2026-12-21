@@ -28,7 +28,8 @@ def Main():
     if tool.show_troubleshooting:
         print(f"Using Python version {sys.version!s}")
         print()
-        print(f"Path: {os.path.abspath(__file__)!s}")
+        script_path = os.path.abspath(__file__)
+        print(f"Path: {script_path:s}")
         print()
         print(tool.GetVersionInformation())
         print()

@@ -76,6 +76,124 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.ParseError):
             test_formatters_file._ReadFormatterDefinition({"bogus": "error"})
 
+        # Missing type.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition({"data_type": "test:fs:stat"})
+
+        # Missing short_source.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(
+                {
+                    "type": "conditional",
+                    "data_type": "test:fs:stat",
+                    "message": ["{display_name}"],
+                    "short_message": ["{filename}"],
+                }
+            )
+
+        # Missing source.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(
+                {
+                    "type": "conditional",
+                    "data_type": "test:fs:stat",
+                    "message": ["{display_name}"],
+                    "short_message": ["{filename}"],
+                    "short_source": "SOURCE",
+                }
+            )
+
+        # Basic formatter with all helper types.
+        basic_definition = {
+            "type": "basic",
+            "data_type": "test:basic",
+            "message": "{display_name}",
+            "short_message": "{filename}",
+            "short_source": "SRC",
+            "source": "Test Source",
+            "boolean_helpers": [
+                {
+                    "input_attribute": "flag",
+                    "output_attribute": "flag_str",
+                    "value_if_true": "yes",
+                    "value_if_false": "no",
+                }
+            ],
+            "custom_helpers": [
+                {
+                    "identifier": "custom_helper",
+                    "input_attribute": "in_attr",
+                    "output_attribute": "out_attr",
+                }
+            ],
+            "enumeration_helpers": [
+                {
+                    "input_attribute": "enum_in",
+                    "output_attribute": "enum_out",
+                    "default_value": "unknown",
+                    "values": {1: "one"},
+                }
+            ],
+            "flags_helpers": [
+                {
+                    "input_attribute": "flags_in",
+                    "output_attribute": "flags_out",
+                    "values": {1: "flag1"},
+                }
+            ],
+        }
+        formatter = test_formatters_file._ReadFormatterDefinition(basic_definition)
+        self.assertEqual(formatter.data_type, "test:basic")
+        self.assertEqual(len(formatter.helpers), 3)
+        self.assertEqual(formatter.custom_helpers, ["custom_helper"])
+
+    def testReadHelpersErrors(self):
+        """Tests error handling in helper reader methods."""
+        test_formatters_file = yaml_formatters_file.YAMLFormattersFile()
+        formatter = test_formatters_file._ReadFormatterDefinition(self._FORMATTERS_YAML)
+
+        # Boolean helpers validation errors.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadBooleanHelpers(
+                formatter, [{"output_attribute": "out"}]
+            )
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadBooleanHelpers(
+                formatter, [{"input_attribute": "in"}]
+            )
+
+        # Custom helpers validation errors.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadCustomHelpers(formatter, [{}])
+
+        # Enumeration helpers validation errors.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadEnumerationHelpers(
+                formatter, [{"output_attribute": "out", "values": {1: "a"}}]
+            )
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadEnumerationHelpers(
+                formatter, [{"input_attribute": "in", "values": {1: "a"}}]
+            )
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadEnumerationHelpers(
+                formatter, [{"input_attribute": "in", "output_attribute": "out"}]
+            )
+
+        # Flags helpers validation errors.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFlagsHelpers(
+                formatter, [{"output_attribute": "out", "values": {1: "a"}}]
+            )
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFlagsHelpers(
+                formatter, [{"input_attribute": "in", "values": {1: "a"}}]
+            )
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFlagsHelpers(
+                formatter, [{"input_attribute": "in", "output_attribute": "out"}]
+            )
+
     def testReadFromFileObject(self):
         """Tests the _ReadFromFileObject function."""
         test_file_path = self._GetTestFilePath(["formatters", "format_test.yaml"])

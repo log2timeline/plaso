@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the Explorer ProgramsCache Windows Registry plugin."""
 
+import struct
 import unittest
+from unittest import mock
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
+
+from plaso.lib import errors
 from plaso.parsers.winreg_plugins import programscache
 
 from tests.parsers.winreg_plugins import test_lib
@@ -156,6 +162,83 @@ class ExplorerProgramCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestC
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseValueDataEdgeCases(self):
+        """Tests _ParseValueData error and boundary conditions."""
+        plugin = programscache.ExplorerProgramsCacheWindowsRegistryPlugin()
+
+        def _MakeStartPageKey(value_data):
+            key = dfwinreg_fake.FakeWinRegistryKey("StartPage")
+            key.AddValue(
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "ProgramsCache",
+                    data=value_data,
+                    data_type=dfwinreg_definitions.REG_BINARY,
+                )
+            )
+            return key
+
+        # Data shorter than 4 bytes returns early (only default key event emitted).
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(b"\x01\x02"), plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+        # Header parse error produces warning.
+        with mock.patch.object(
+            plugin,
+            "_ReadStructureFromByteStream",
+            side_effect=errors.ParseError("bad header"),
+        ):
+            storage_writer = self._ParseKeyWithPlugin(
+                _MakeStartPageKey(b"\x01\x00\x00\x00"), plugin
+            )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Unsupported format version produces warning.
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(struct.pack("<I", 99) + b"\x00" * 16), plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Format version 1 missing initial sentinel at offset 8 produces warning.
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(struct.pack("<II", 1, 0)), plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Format version 1 with sentinel 0x00 and no bytes remaining breaks cleanly.
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(struct.pack("<IIB", 1, 0, 0)), plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+        # Format version 1 with sentinel 0x00 and truncated entry header (<4 bytes).
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(struct.pack("<IIB", 1, 0, 0) + b"\x01\x02"), plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Format version 1 with sentinel 0x00, 2-byte empty shell item list, and
+        # missing entry footer.
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(struct.pack("<IIBIH", 1, 0, 0, 2, 0)), plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
 
 if __name__ == "__main__":

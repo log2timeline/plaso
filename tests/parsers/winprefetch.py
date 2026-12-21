@@ -533,8 +533,8 @@ class WinPrefetchParserTest(test_lib.ParserTestCase):
     def testParseCompressedNonPrefetch(self):
         """Tests the Parse function on a MAM compressed file that is not Prefetch.
 
-        The test file contains 4096 bytes, that start with the header of an
-        Emergency Boot Disk (EBD) file, compressed in the MAM format.
+        The test file contains 4096 bytes, that start with the header of an Emergency
+        Boot Disk (EBD) file, compressed in the MAM format.
         """
         parser = winprefetch.WinPrefetchParser()
 

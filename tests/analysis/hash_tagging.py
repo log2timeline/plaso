@@ -3,6 +3,9 @@
 
 import collections
 import unittest
+from unittest import mock
+
+import requests
 
 from dfvfs.path import fake_path_spec
 
@@ -11,6 +14,7 @@ from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import events
 from plaso.containers import reports
 from plaso.lib import definitions
+from plaso.lib import errors
 from plaso.storage.fake import writer as fake_writer
 
 from tests.analysis import test_lib
@@ -225,6 +229,78 @@ class HashTaggingAnalysisPluginTest(test_lib.AnalysisPluginTestCase):
 
         with self.assertRaises(ValueError):
             plugin.SetLookupHash("bogus")
+
+    def testMakeRequestAndDecodeJSON(self):
+        """Tests the _MakeRequestAndDecodeJSON function."""
+        # pylint: disable=protected-access
+        plugin = TestHashTaggingAnalysisPlugin()
+
+        with self.assertRaises(ValueError):
+            plugin._MakeRequestAndDecodeJSON("https://example.com", "DELETE")
+
+        fake_response = mock.MagicMock()
+        fake_response.json.return_value = {"status": "ok"}
+
+        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+            result = plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
+        self.assertEqual(result, {"status": "ok"})
+        mock_get.assert_called_once()
+
+        with mock.patch("requests.post", return_value=fake_response) as mock_post:
+            result = plugin._MakeRequestAndDecodeJSON(
+                "https://example.com", "post", json={"a": 1}
+            )
+        self.assertEqual(result, {"status": "ok"})
+        mock_post.assert_called_once()
+
+        with mock.patch(
+            "requests.get", side_effect=requests.ConnectionError("connection failed")
+        ):
+            with self.assertRaises(errors.ConnectionError):
+                plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
+
+        http_error_response = mock.MagicMock()
+        http_error_response.raise_for_status.side_effect = requests.HTTPError("500")
+        with mock.patch("requests.post", return_value=http_error_response):
+            with self.assertRaises(errors.ConnectionError):
+                plugin._MakeRequestAndDecodeJSON("https://example.com", "POST")
+
+    def testProduceEventTagInvalidLabelAndUnknownHash(self):
+        """Tests invalid label fallback, unknown hash handling, and batch flush."""
+        # pylint: disable=protected-access
+        plugin = TestHashTaggingAnalysisPlugin()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        mediator = analysis_mediator.AnalysisMediator()
+        mediator.SetStorageWriter(storage_writer)
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        storage_writer.AddAttributeContainer(event_data_stream)
+        event_data.SetEventDataStreamIdentifier(event_data_stream.GetIdentifier())
+        storage_writer.AddAttributeContainer(event_data)
+        event.SetEventDataIdentifier(event_data.GetIdentifier())
+        storage_writer.AddAttributeContainer(event)
+
+        # Invalid label falls back to error_<plugin_name>.
+        with self.assertLogs("analysis", level="ERROR"):
+            labels = plugin._ProduceEventTag(
+                mediator, event.GetIdentifier(), ["invalid label!"], self._EVENT_1_HASH
+            )
+        self.assertEqual(labels, ["error_hash_tagging_test"])
+
+        # Unknown hash in _ProcessHashAnalysis logs an error without crashing.
+        unknown_analysis = hash_tagging.HashAnalysis("unknown_digest", True)
+        with self.assertLogs("analysis", level="ERROR"):
+            plugin._ProcessHashAnalysis(mediator, unknown_analysis)
+
+        # Remaining batch of hashes is flushed during CompileReport.
+        plugin = TestHashTaggingAnalysisPlugin()
+        plugin._hashes_per_batch = 10
+        storage_writer = self._AnalyzeEvents(self._TEST_EVENTS, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_tag"), 1)
 
 
 if __name__ == "__main__":

@@ -17,20 +17,20 @@ class AppCompatCacheEventData(events.EventData):
     """Application Compatibility Cache event data.
 
     Attributes:
+      control_set (int): Control set number of AppCompatCache registry key.
       entry_index (int): cache entry index number for the record.
       file_entry_modification_time (dfdatetime.DateTimeValues): last modification date
           and time of the corresponding file entry.
+      insertion_flags (int): Execution flag.
       key_path (str): Windows Registry key path.
       last_update_time (dfdatetime.DateTimeValues): last update date and time of the
           Application Compatibility Cache entry.
       offset (int): offset of the Application Compatibility Cache entry relative to the
           start of the Windows Registry value data, from which the event data was
           extracted.
+      path (str): full path to the executable.
       registry_last_written_time (dfdatetime.DateTimeValues): key last written date and
           time.
-      path (str): full path to the executable.
-      insertion_flags (int): Execution flag.
-      control_set (int): Control set number of AppCompatCache registry key.
     """
 
     DATA_TYPE = "windows:registry:appcompatcache"

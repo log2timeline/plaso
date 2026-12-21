@@ -429,27 +429,31 @@ class FileEntryFilterCollectionTest(shared_test_lib.BaseTestCase):
         """Tests the GetMatchingArtifacts function."""
         test_filter_collection = file_entry_filters.FileEntryFilterCollection()
         trie = artifacts_trie.ArtifactsTrie()
-        trie.AddPath("artifact1", f"{os.sep}path{os.sep}to{os.sep}file.txt", os.sep)
-        trie.AddPath("artifact2", f"{os.sep}path{os.sep}to{os.sep}dir{os.sep}", os.sep)
+        trie.AddPath(
+            "artifact1", f"{os.sep:s}path{os.sep:s}to{os.sep:s}file.txt", os.sep
+        )
+        trie.AddPath(
+            "artifact2", f"{os.sep:s}path{os.sep:s}to{os.sep:s}dir{os.sep:s}", os.sep
+        )
         test_filter_collection.SetArtifactsTrie(trie)
 
         # Test matching a file.
         matches = test_filter_collection.GetMatchingArtifacts(
-            f"{os.sep}path{os.sep}to{os.sep}file.txt", os.sep
+            f"{os.sep:s}path{os.sep:s}to{os.sep:s}file.txt", os.sep
         )
         self.assertIn("artifact1", matches)
         self.assertNotIn("artifact2", matches)
 
         # Test matching a directory.
         matches = test_filter_collection.GetMatchingArtifacts(
-            f"{os.sep}path{os.sep}to{os.sep}dir", os.sep
+            f"{os.sep:s}path{os.sep:s}to{os.sep:s}dir", os.sep
         )
         self.assertIn("artifact2", matches)
         self.assertNotIn("artifact1", matches)
 
         # Test non-matching path.
         matches = test_filter_collection.GetMatchingArtifacts(
-            f"{os.sep}nonexistent{os.sep}path", os.sep
+            f"{os.sep:s}nonexistent{os.sep:s}path", os.sep
         )
         self.assertEqual(matches, [])
 

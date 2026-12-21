@@ -5,15 +5,16 @@ import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 try:
     import win32console
 except ImportError:
     win32console = None
 
+from dfvfs.helpers import source_scanner
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
-from dfvfs.helpers import source_scanner
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 from dfvfs.volume import apfs_volume_system
@@ -1233,7 +1234,7 @@ usage: storage_media_tool_test.py [--credential TYPE:DATA]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --credential TYPE:DATA
                         Define a credentials that can be used to unlock
                         encrypted volumes e.g. BitLocker. The credential is
@@ -1253,7 +1254,7 @@ usage: storage_media_tool_test.py [--partitions PARTITIONS]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --partitions, --partition PARTITIONS
                         Define partitions to be processed. A range of
                         partitions can be defined as: "3..5". Multiple
@@ -1278,7 +1279,7 @@ usage: storage_media_tool_test.py [--partitions PARTITIONS]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --partitions PARTITIONS, --partition PARTITIONS
                         Define partitions to be processed. A range of
                         partitions can be defined as: "3..5". Multiple
@@ -1303,7 +1304,7 @@ usage: storage_media_tool_test.py [--no_vss] [--vss_only]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --no_vss, --no-vss    Do not scan for Volume Shadow Snapshots (VSS). This
                         means that Volume Shadow Snapshots (VSS) are not
                         processed. WARNING: this option is deprecated use
@@ -1328,7 +1329,7 @@ usage: storage_media_tool_test.py [--no_vss] [--vss_only]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --no_vss, --no-vss    Do not scan for Volume Shadow Snapshots (VSS). This
                         means that Volume Shadow Snapshots (VSS) are not
                         processed. WARNING: this option is deprecated use
@@ -1599,6 +1600,150 @@ Test argument parser.
 
         with self.assertRaises(errors.SourceScannerError):
             test_tool.ScanSource(test_tool._source_path)
+
+    def testVolumeScannerEdgeCases(self):
+        """Tests StorageMediaToolVolumeScanner edge cases and error paths."""
+        test_scanner = storage_media_tool.StorageMediaToolVolumeScanner()
+        options = storage_media_tool.StorageMediaToolVolumeScannerOptions()
+        options.scan_mode = options.SCAN_MODE_ALL
+
+        # _ScanFileSystem with None / missing path_spec raises ScannerError.
+        with self.assertRaises(dfvfs_errors.ScannerError):
+            test_scanner._ScanFileSystem(None, [])
+        with self.assertRaises(dfvfs_errors.ScannerError):
+            test_scanner._ScanFileSystem(source_scanner.SourceScanNode(None), [])
+
+        # _ScanFileSystem skips current volume when snapshots_only is True
+        # and VSS exists.
+        test_scanner._snapshots_only = True
+        parent_node = mock.MagicMock()
+        vss_sub_node = mock.MagicMock(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_VSHADOW
+        )
+        parent_node.sub_nodes = [vss_sub_node]
+        fs_node = mock.MagicMock(
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp"
+            ),
+            parent_node=parent_node,
+        )
+        base_path_specs = []
+        test_scanner._ScanFileSystem(fs_node, base_path_specs)
+        self.assertEqual(base_path_specs, [])
+        test_scanner._snapshots_only = False
+
+        # _GetBasePathSpecs when no partitions found raises ScannerError.
+        partition_node = mock.MagicMock(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+            sub_nodes=[],
+        )
+        scan_context = mock.MagicMock(spec=source_scanner.SourceScannerContext)
+        scan_context.SOURCE_TYPE_STORAGE_MEDIA_DEVICE = (
+            source_scanner.SourceScannerContext.SOURCE_TYPE_STORAGE_MEDIA_DEVICE
+        )
+        scan_context.SOURCE_TYPE_STORAGE_MEDIA_IMAGE = (
+            source_scanner.SourceScannerContext.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
+        )
+        scan_context.source_type = (
+            source_scanner.SourceScannerContext.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
+        )
+        scan_context.GetRootScanNode.return_value = partition_node
+        with mock.patch.object(
+            test_scanner, "_GetPartitionIdentifiers", return_value=[]
+        ):
+            with self.assertRaisesRegex(
+                dfvfs_errors.ScannerError, "No partitions found."
+            ):
+                test_scanner._GetBasePathSpecs(scan_context, options)
+
+        # _ScanVolumeSystemRoot with unsupported volume system type raises ScannerError.
+        unsupported_node = mock.MagicMock(
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp"
+            ),
+            type_indicator="UNSUPPORTED",
+        )
+        with self.assertRaisesRegex(
+            dfvfs_errors.ScannerError, "Unsupported volume system type:"
+        ):
+            test_scanner._ScanVolumeSystemRoot(
+                scan_context, unsupported_node, options, []
+            )
+
+        # _ScanVolumeSystemRoot on VSS when Open raises BackEndError.
+        vss_node = mock.MagicMock(
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp"
+            ),
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_VSHADOW,
+        )
+        with mock.patch.object(
+            vshadow_volume_system.VShadowVolumeSystem,
+            "Open",
+            side_effect=dfvfs_errors.BackEndError("backend error"),
+        ):
+            base_path_specs = []
+            test_scanner._ScanVolumeSystemRoot(
+                scan_context, vss_node, options, base_path_specs
+            )
+            self.assertEqual(base_path_specs, [])
+
+        # _ScanVolumeSystemRoot on VSS prompts mediator for current volume.
+        test_file_path = self._GetTestFilePath(["vsstest.qcow2"])
+        if os.path.exists(test_file_path):
+            input_reader = tools.FileObjectInputReader(io.BytesIO(b"no\n"))
+            output_writer = test_lib.TestOutputWriter()
+            mediator = storage_media_tool.StorageMediaToolMediator(
+                input_reader=input_reader, output_writer=output_writer
+            )
+            prompting_scanner = storage_media_tool.StorageMediaToolVolumeScanner(
+                mediator=mediator
+            )
+            vss_options = storage_media_tool.StorageMediaToolVolumeScannerOptions()
+            vss_options.scan_mode = vss_options.SCAN_MODE_ALL
+            vss_options.snapshots = ["all"]
+            vss_scan_context = source_scanner.SourceScannerContext()
+            vss_scan_context.OpenSourcePath(test_file_path)
+            prompting_scanner._source_scanner.Scan(vss_scan_context)
+            root_node = self._GetTestScanNode(vss_scan_context)
+            vss_scan_node = root_node.sub_nodes[0]
+
+            base_path_specs = []
+            prompting_scanner._ScanVolumeSystemRoot(
+                vss_scan_context, vss_scan_node, vss_options, base_path_specs
+            )
+            self.assertTrue(vss_options.snapshots_only)
+            self.assertTrue(prompting_scanner._snapshots_only)
+            self.assertEqual(len(base_path_specs), 2)
+
+    def testParseVSSNoVSSAndScanSourceEdgeCases(self):
+        """Tests --no_vss warning and ScanSource edge cases."""
+        test_tool = storage_media_tool.StorageMediaTool()
+        options = test_lib.TestOptions()
+        options.no_vss = True
+        with mock.patch.object(test_tool, "_PrintUserWarning") as mock_warn:
+            test_tool._ParseVSSProcessingOptions(options)
+        self.assertEqual(test_tool._vss_stores, "none")
+        mock_warn.assert_called_once()
+
+        # ScanSource with vss_only=True, vss_stores="none", and empty base_path_specs.
+        test_tool = storage_media_tool.StorageMediaTool()
+        test_tool._vss_only = True
+        test_tool._vss_stores = "none"
+        with mock.patch.object(
+            storage_media_tool.StorageMediaToolVolumeScanner,
+            "GetBasePathSpecs",
+            return_value=[],
+        ) as mock_get_specs:
+            with self.assertRaisesRegex(
+                errors.SourceScannerError, "No supported file system found in source."
+            ):
+                test_tool.ScanSource("/tmp/test.raw")
+        called_options = mock_get_specs.call_args.kwargs["options"]
+        self.assertEqual(
+            called_options.scan_mode, called_options.SCAN_MODE_SNAPSHOTS_ONLY
+        )
+        self.assertEqual(called_options.snapshots, ["none"])
 
 
 if __name__ == "__main__":

@@ -2,10 +2,9 @@
 
 import socketserver as SocketServer
 import threading
-
-from xmlrpc import server as SimpleXMLRPCServer
-from xmlrpc import client as xmlrpclib
 from xml.parsers import expat
+from xmlrpc import client as xmlrpclib
+from xmlrpc import server as SimpleXMLRPCServer
 
 from plaso.multi_process import logger
 from plaso.multi_process import rpc

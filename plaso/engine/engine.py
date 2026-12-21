@@ -190,8 +190,8 @@ class BaseEngine:
         environment_variables,
         user_accounts,
         artifact_filter_names=None,
-        filter_file_path=None,
         enable_artifacts_map=False,
+        filter_file_path=None,
     ):
         """Builds collection filters from artifacts or filter file if available.
 
@@ -202,9 +202,9 @@ class BaseEngine:
           artifact_filter_names (Optional[list[str]]): names of artifact
               definitions that are used for filtering file system and Windows
               Registry key paths.
-          filter_file_path (Optional[str]): path of filter file.
           enable_artifacts_map (Optional[bool]): True if the artifacts path map
               should be generated. Defaults to False.
+          filter_file_path (Optional[str]): path of filter file.
 
         Raises:
           InvalidFilter: if no valid file system find specifications are built.

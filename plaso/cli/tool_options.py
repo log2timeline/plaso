@@ -1,6 +1,7 @@
 """The CLI tool options mix-ins."""
 
 import os
+
 import pytz
 
 from plaso.analysis import manager as analysis_manager

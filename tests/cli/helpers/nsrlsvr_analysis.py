@@ -5,8 +5,8 @@ import sys
 import unittest
 
 from plaso.analysis import nsrlsvr
-from plaso.lib import errors
 from plaso.cli.helpers import nsrlsvr_analysis
+from plaso.lib import errors
 
 from tests.cli import test_lib as cli_test_lib
 from tests.cli.helpers import test_lib

@@ -574,10 +574,10 @@ class NSKeyedArchiverDecoderTest(shared_test_lib.BaseTestCase):
     def testDecodeWithSharedReferences(self):
         """Tests the Decode function with many references to a shared object.
 
-        An encoded plist can reference the same object many times. This test
-        builds a structure in which every level references the same child
-        object twice, and verifies that each reference resolves to the same
-        decoded value and that decoding terminates.
+        An encoded plist can reference the same object many times. This test builds a
+        structure in which every level references the same child object twice, and
+        verifies that each reference resolves to the same decoded value and that
+        decoding terminates.
         """
         number_of_levels = 24
 
@@ -627,9 +627,9 @@ class NSKeyedArchiverDecoderTest(shared_test_lib.BaseTestCase):
     def testDecodeWithObjectCycle(self):
         """Tests the Decode function with mutually referencing objects.
 
-        Reuse of decoded objects must not change the result for objects that
-        reference each other, since the decoded value of such a subtree depends
-        on the path taken to reach it.
+        Reuse of decoded objects must not change the result for objects that reference
+        each other, since the decoded value of such a subtree depends on the path taken
+        to reach it.
         """
         class_definition = {
             "$classname": "NSDictionary",
@@ -698,6 +698,117 @@ class NSKeyedArchiverDecoderTest(shared_test_lib.BaseTestCase):
 
         result = test_decoder.IsEncoded(encoded_plist)
         self.assertTrue(result)
+
+    def testDecodeErrorPaths(self):
+        """Tests error paths across NSKeyedArchiverDecoder methods."""
+        # pylint: disable=protected-access
+        test_decoder = interface.NSKeyedArchiverDecoder()
+
+        # _DecodeNSDictionary with empty key ($null).
+        objects_array = [
+            "$null",
+            self._CreateClassDefinition("NSDictionary"),
+            "value1",
+        ]
+        with self.assertRaises(RuntimeError):
+            test_decoder._DecodeNSDictionary(
+                {
+                    "$class": plistlib.UID(1),
+                    "NS.keys": [plistlib.UID(0)],
+                    "NS.objects": [plistlib.UID(2)],
+                },
+                objects_array,
+                [3],
+            )
+
+        # _DecodeNSHashTable with missing referenced property ($1 -> empty).
+        objects_array = [
+            "$null",
+            self._CreateClassDefinition("NSHashTable"),
+            {},
+        ]
+        with self.assertRaises(RuntimeError):
+            test_decoder._DecodeNSHashTable(
+                {"$class": plistlib.UID(1), "$1": plistlib.UID(2)},
+                objects_array,
+                [3],
+            )
+
+        # _DecodeNSObject with missing referenced class property.
+        with self.assertRaises(RuntimeError):
+            test_decoder._DecodeNSObject({"$class": plistlib.UID(1)}, ["$null", {}], [])
+
+        # _DecodeNSURL error paths: non-UID NS.base, empty NS.base, non-UID NS.relative.
+        objects_array = [
+            "$null",
+            self._CreateClassDefinition("NSURL"),
+            "",
+            "rel",
+        ]
+        with self.assertRaises(RuntimeError):
+            test_decoder._DecodeNSURL(
+                {
+                    "$class": plistlib.UID(1),
+                    "NS.base": "not_uid",
+                    "NS.relative": plistlib.UID(3),
+                },
+                objects_array,
+                [],
+            )
+        with self.assertRaises(RuntimeError):
+            test_decoder._DecodeNSURL(
+                {
+                    "$class": plistlib.UID(1),
+                    "NS.base": plistlib.UID(2),
+                    "NS.relative": plistlib.UID(3),
+                },
+                objects_array,
+                [],
+            )
+        with self.assertRaises(RuntimeError):
+            test_decoder._DecodeNSURL(
+                {
+                    "$class": plistlib.UID(1),
+                    "NS.base": plistlib.UID(0),
+                    "NS.relative": "not_uid",
+                },
+                objects_array,
+                [],
+            )
+
+        # _GetClassName with missing referenced class property.
+        with self.assertRaises(RuntimeError):
+            test_decoder._GetClassName({"$class": plistlib.UID(1)}, ["$null", {}])
+
+        # Decode with non-dict root item.
+        with self.assertRaises(RuntimeError):
+            test_decoder.Decode(["not", "a", "dict"])
+
+        # Decode with unsupported archiver/version.
+        with self.assertRaises(RuntimeError):
+            test_decoder.Decode({"$archiver": "Other", "$version": 1})
+
+        # Decode with direct non-UID value in $top.
+        decoded = test_decoder.Decode(
+            {
+                "$archiver": "NSKeyedArchiver",
+                "$version": 100000,
+                "$objects": ["$null"],
+                "$top": {"plain": 123, "second": "abc"},
+            }
+        )
+        self.assertEqual(decoded, {"plain": 123, "second": "abc"})
+
+        # Decode with $top UID referencing empty object.
+        with self.assertRaises(RuntimeError):
+            test_decoder.Decode(
+                {
+                    "$archiver": "NSKeyedArchiver",
+                    "$version": 100000,
+                    "$objects": ["$null", {}],
+                    "$top": {"root": plistlib.UID(1)},
+                }
+            )
 
 
 class PlistPathFilterTest(shared_test_lib.BaseTestCase):
@@ -838,6 +949,9 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
         # Check the value of the result was extracted as expected.
         self.assertEqual(result[key[0]]["Name"], "test-macpro")
 
+        # Non-dict top-level returns an empty dictionary.
+        self.assertEqual(plugin._GetKeys(["flat"], ["DeviceCache"]), {})
+
     def testProcess(self):
         """Tests the Process function."""
         # Ensure the plugin only processes if both filename and keys exist.
@@ -899,6 +1013,10 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
             my_keys.append(key)
         expected = {"DeviceCache", "44-00-00-00-00-04", "44-00-00-00-00-02"}
         self.assertTrue(expected == set(my_keys))
+
+        # List/tuple root item recurses over its elements.
+        result = list(plugin._RecurseKey([{"KeyA": 1}, {"KeyB": 2}], depth=3))
+        self.assertEqual(result, [("", "KeyA", 1), ("", "KeyB", 2)])
 
 
 if __name__ == "__main__":

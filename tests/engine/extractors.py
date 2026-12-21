@@ -5,9 +5,11 @@ import collections
 import os
 import shutil
 import unittest
+from unittest import mock
 
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -248,6 +250,37 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         # Test with an object that is not a parser.
         with self.assertRaises(TypeError):
             test_extractor._ParseFileEntryWithParser(parser_mediator, None, file_entry)
+
+        # Test parser raising OSError / BackEndError returns _PARSE_RESULT_FAILURE.
+        parser = test_extractor._parsers["recycle_bin_info2"]
+        with mock.patch.object(parser, "Parse", side_effect=OSError("read error")):
+            with self.assertLogs("engine", level="WARNING"):
+                result = test_extractor._ParseFileEntryWithParser(
+                    parser_mediator,
+                    parser,
+                    file_entry,
+                    file_object=file_entry.GetFileObject(),
+                )
+        self.assertEqual(result, test_extractor._PARSE_RESULT_FAILURE)
+
+        # Failure in _ParseFileEntryWithParsers short-circuits and returns FAILURE.
+        with mock.patch.object(
+            parser, "Parse", side_effect=dfvfs_errors.BackEndError("backend error")
+        ):
+            with self.assertLogs("engine", level="WARNING"):
+                result = test_extractor._ParseFileEntryWithParsers(
+                    parser_mediator,
+                    ["recycle_bin_info2", "recycle_bin"],
+                    file_entry,
+                    file_object=file_entry.GetFileObject(),
+                )
+        self.assertEqual(result, test_extractor._PARSE_RESULT_FAILURE)
+
+        # Missing file_object in ParseDataStream raises RuntimeError.
+        mock_file_entry = mock.MagicMock()
+        mock_file_entry.GetFileObject.return_value = None
+        with self.assertRaises(RuntimeError):
+            test_extractor.ParseDataStream(parser_mediator, mock_file_entry, "")
 
     def testParseFileEntryWithParsers(self):
         """Tests the _ParseFileEntryWithParsers function."""
@@ -987,6 +1020,66 @@ class PathSpecExtractorTest(test_lib.EngineTestCase):
 
         self.assertEqual(len(path_specs), len(expected_paths))
         self.assertEqual(sorted(paths), sorted(expected_paths))
+
+    def testExtractPathSpecsErrorAndSpecialEntryHandling(self):
+        """Tests error handling and special entries in PathSpecExtractor."""
+        test_extractor = extractors.PathSpecExtractor()
+        dummy_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/dummy"
+        )
+
+        # Sub-entry raising BackEndError on IsAllocated, TSK $OrphanFiles, and
+        # sub-directory raising BackEndError during recursion.
+        bad_entry = mock.MagicMock()
+        bad_entry.IsAllocated.side_effect = dfvfs_errors.BackEndError("alloc err")
+        bad_entry.path_spec = dummy_spec
+
+        orphan_entry = mock.MagicMock()
+        orphan_entry.IsAllocated.return_value = True
+        orphan_entry.IsLink.return_value = False
+        orphan_entry.type_indicator = dfvfs_definitions.TYPE_INDICATOR_TSK
+        orphan_entry.name = "$OrphanFiles"
+
+        failing_subdir = mock.MagicMock()
+        failing_subdir.IsAllocated.return_value = True
+        failing_subdir.IsLink.return_value = False
+        failing_subdir.type_indicator = dfvfs_definitions.TYPE_INDICATOR_OS
+        failing_subdir.IsDirectory.return_value = True
+        failing_subdir.data_streams = []
+        failing_subdir.path_spec = dummy_spec
+        type(failing_subdir).sub_file_entries = mock.PropertyMock(
+            side_effect=dfvfs_errors.BackEndError("subdir err")
+        )
+
+        root_entry = mock.MagicMock()
+        root_entry.IsRoot.return_value = True
+        root_entry.sub_file_entries = [bad_entry, orphan_entry, failing_subdir]
+
+        with self.assertLogs("engine", level="WARNING"):
+            specs = list(test_extractor._ExtractPathSpecsFromDirectory(root_entry))
+        self.assertEqual(specs, [dummy_spec])
+
+        # BackEndError raised inside _ExtractPathSpecsFromFileSystem is logged.
+        fake_fs = mock.MagicMock()
+        fake_fs.GetFileEntryByPathSpec.side_effect = dfvfs_errors.BackEndError("fs err")
+        with mock.patch.object(
+            path_spec_resolver.Resolver, "OpenFileSystem", return_value=fake_fs
+        ):
+            with self.assertLogs("engine", level="WARNING"):
+                specs = list(test_extractor._ExtractPathSpecsFromFileSystem(dummy_spec))
+        self.assertEqual(specs, [])
+
+        # ExtractPathSpecs with non-file/non-dir/non-device entry logs warning.
+        special_entry = mock.MagicMock()
+        special_entry.IsDirectory.return_value = False
+        special_entry.IsFile.return_value = False
+        special_entry.IsDevice.return_value = False
+        with mock.patch.object(
+            path_spec_resolver.Resolver, "OpenFileEntry", return_value=special_entry
+        ):
+            with self.assertLogs("engine", level="WARNING"):
+                specs = list(test_extractor.ExtractPathSpecs(dummy_spec))
+        self.assertEqual(specs, [])
 
 
 if __name__ == "__main__":

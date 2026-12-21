@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Tests for Google log text parser plugin."""
 
+import io
 import unittest
+from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
+import pyparsing
 
+from plaso.lib import errors
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import google_logging
 
@@ -13,6 +17,8 @@ from tests.parsers.text_plugins import test_lib
 
 class GooglelogParserTest(test_lib.TextPluginTestCase):
     """Tests for the Google logging text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat method."""
@@ -93,6 +99,100 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseHeaderErrors(self):
+        """Tests _ParseHeader error paths."""
+        plugin = google_logging.GoogleLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # No matching header (StopIteration -> No match found).
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(b"not a header\n"))
+        text_reader.ReadLines()
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(parser_mediator, text_reader)
+
+        # pyparsing.ParseException during scan_string.
+        with mock.patch.object(
+            plugin._HEADER_GRAMMAR,
+            "scan_string",
+            side_effect=pyparsing.ParseException("bad", 0, "parse failed"),
+        ):
+            with self.assertRaises(errors.ParseError):
+                plugin._ParseHeader(parser_mediator, text_reader)
+
+        # Invalid date time in header (_HEADER_DATE_TIME fails).
+        valid_header = (
+            b"Log file created at: 2019/07/18 06:07:40\n"
+            b"Running on machine: host1\n"
+            b"Log line format: [IWEF]mmdd hh:mm:ss.uuuuuu threadid file:line] msg\n"
+        )
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(valid_header))
+        text_reader.ReadLines()
+        with mock.patch.object(
+            plugin._HEADER_DATE_TIME,
+            "parse_string",
+            side_effect=pyparsing.ParseException("bad", 0, "bad date"),
+        ):
+            with self.assertRaises(errors.ParseError):
+                plugin._ParseHeader(parser_mediator, text_reader)
+
+        # Invalid month/year in header (_SetMonthAndYear raises ValueError).
+        bad_month_header = (
+            b"Log file created at: 2019/99/18 06:07:40\n"
+            b"Running on machine: host1\n"
+            b"Log line format: [IWEF]mmdd hh:mm:ss.uuuuuu threadid file:line] msg\n"
+        )
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(bad_month_header))
+        text_reader.ReadLines()
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(parser_mediator, text_reader)
+
+        # Unsupported log line format.
+        bad_format_header = (
+            b"Log file created at: 2019/07/18 06:07:40\n"
+            b"Running on machine: host1\n"
+            b"Log line format: UNSUPPORTED\n"
+        )
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(bad_format_header))
+        text_reader.ReadLines()
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(parser_mediator, text_reader)
+
+    def testParseTimeElementsError(self):
+        """Tests _ParseTimeElements with invalid time elements."""
+        plugin = google_logging.GoogleLogTextPlugin()
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseTimeElements([13, 32, 25, 61, 61, 0])
+
+    def testCheckRequiredFormatInvalidDateTime(self):
+        """Tests CheckRequiredFormat with invalid header date times."""
+        plugin = google_logging.GoogleLogTextPlugin()
+        parser_mediator = self._CreateParserMediator(None)
+
+        # Invalid calendar values in header date time.
+        data = (
+            b"Log file created at: 2019/99/99 06:07:40\n"
+            b"Running on machine: plasotest1\n"
+        )
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(data))
+        text_reader.ReadLines()
+        self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
+        # ParseException from _HEADER_DATE_TIME.
+        data = (
+            b"Log file created at: 2019/07/18 06:07:40\n"
+            b"Running on machine: plasotest1\n"
+        )
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(data))
+        text_reader.ReadLines()
+        with mock.patch.object(
+            plugin._HEADER_DATE_TIME,
+            "parse_string",
+            side_effect=pyparsing.ParseException("bad", 0, "bad date"),
+        ):
+            self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
 
 if __name__ == "__main__":

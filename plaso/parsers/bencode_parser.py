@@ -87,7 +87,7 @@ class BencodeFile:
 
     @property
     def keys(self):
-        """Set[str]: names of all the keys."""
+        """set[str]: names of all the keys."""
         return self._key_names
 
     def Close(self):
