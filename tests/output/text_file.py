@@ -11,6 +11,12 @@ from tests import test_lib as shared_test_lib
 from tests.output import test_lib
 
 
+class TestSortedStringHeap(text_file.SortedStringHeap):
+    """Sorted string heap with a small maximum number of strings for testing."""
+
+    _MAXIMUM_NUMBER_OF_STRINGS = 2
+
+
 class TestSortedTextFileOutputModule(text_file.SortedTextFileOutputModule):
     """Sorted text file output module for testing."""
 
@@ -148,7 +154,7 @@ class SortedTextFileOutputModuleTest(test_lib.OutputModuleTestCase):
     def testWriteFieldValuesWithFullHeap(self):
         """Tests the WriteFieldValues function with a full heap."""
         output_module = TestSortedTextFileOutputModule(None)
-        output_module._sorted_strings_heap._MAXIMUM_NUMBER_OF_STRINGS = 2
+        output_module._sorted_strings_heap = TestSortedStringHeap()
 
         output = self._WriteFieldValues(
             output_module,
