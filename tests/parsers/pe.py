@@ -351,20 +351,21 @@ class PECOFFTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.ParseError):
             parser._ParseWevtTemplate(parser_mediator, message_file, manifest_data)
 
-        # Valid manifest + valid provider with 1 element pointing to truncated EVNT.
+        # Valid manifest + valid provider with 1 element pointing to a truncated EVNT
+        # signature.
         provider_offset = 36
-        evnt_offset = provider_offset + 28
+        signature_offset = provider_offset + 28
         provider_data = (
             b"WEVT"
             + struct.pack("<IIII", 28, 0, 1, 0)
-            + struct.pack("<II", evnt_offset, 0)
+            + struct.pack("<II", signature_offset, 0)
         )
-        truncated_evnt = b"EVNT" + b"\x00\x00"
+        truncated_signature = b"EVNT" + b"\x00\x00"
         with self.assertRaises(errors.ParseError):
             parser._ParseWevtTemplate(
                 parser_mediator,
                 message_file,
-                manifest_data + provider_data + truncated_evnt,
+                manifest_data + provider_data + truncated_signature,
             )
 
         # Missing/empty resource returns early.
