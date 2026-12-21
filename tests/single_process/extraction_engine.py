@@ -2,6 +2,7 @@
 """Tests the single process processing engine."""
 
 import collections
+import os
 import unittest
 from unittest import mock
 
@@ -134,7 +135,7 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             file_system_searcher.FindSpec(
                 case_sensitive=False,
                 location=test_file_path,
-                location_separator="/",
+                location_separator=os.path.sep,
             )
         ]
         self.assertTrue(test_engine._CheckExcludedPathSpec(file_system, path_spec))

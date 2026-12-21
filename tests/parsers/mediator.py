@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the parsers mediator."""
 
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -458,12 +459,13 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
 
             self.assertEqual(parser_mediator.GetCodePage(), "cp1252")
 
+            test_path = os.path.abspath(os.path.join(os.sep, "tmp", "test.log"))
             os_path_spec = path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp/test.log"
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=test_path
             )
             mock_file_entry.path_spec = os_path_spec
             parser_mediator.SetFileEntry(mock_file_entry)
-            self.assertEqual(parser_mediator.GetRelativePath(), "/tmp/test.log")
+            self.assertEqual(parser_mediator.GetRelativePath(), test_path)
 
             parser_mediator.ProduceWarning("warning")
             self.assertEqual(parser_mediator.number_of_produced_extraction_warnings, 1)

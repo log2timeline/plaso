@@ -276,7 +276,10 @@ class SQLiteDatabaseTest(test_lib.ParserTestCase):
         temp_wal_path = database._temp_wal_file_path
 
         try:
-            with mock.patch("os.remove", side_effect=OSError("permission denied")):
+            with (
+                mock.patch("os.path.exists", return_value=True),
+                mock.patch("os.remove", side_effect=OSError("permission denied")),
+            ):
                 database.Close()
 
             self.assertEqual(database._temp_db_file_path, "")

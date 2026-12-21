@@ -158,7 +158,9 @@ class SQLiteDatabase:
     def Close(self):
         """Closes the database connection and cleans up the temporary file."""
         self.schema = {}
-        self._database = None
+        if self._database:
+            self._database.close()
+            self._database = None
 
         if os.path.exists(self._temp_db_file_path):
             try:

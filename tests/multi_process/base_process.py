@@ -153,10 +153,11 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
     def testInitializationWithLogFilename(self):
         """Tests initialization with a log filename configured."""
         configuration = configurations.ProcessingConfiguration()
-        configuration.log_filename = "/tmp/plaso.log"
+        configuration.log_filename = os.path.join(os.sep, "tmp", "plaso.log")
 
         test_process = TestProcess(configuration, name="TestBase")
-        self.assertEqual(test_process._log_filename, "/tmp/TestBase_plaso.log")
+        expected_log_filename = os.path.join(os.sep, "tmp", "TestBase_plaso.log")
+        self.assertEqual(test_process._log_filename, expected_log_filename)
 
     def testSigSegvHandlerWithOriginalHandler(self):
         """Tests _SigSegvHandler when an original handler is installed."""
