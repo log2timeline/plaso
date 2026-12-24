@@ -84,14 +84,26 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         + _END_OF_LINE
     )
 
+    # Lines other than the header, path and deletion date must be ignored. Note
+    # that this only matches an entire line, so that "Path=" is not matched as part
+    # of another key, such as "X-Path=", and an invalid deletion date is not ignored.
+    _OTHER_LINE = (
+        pyparsing.Regex(r"(?m)^(?!(DeletionDate|Path) *=)[^\n]+") + _END_OF_LINE
+    )
+
     _LINE_STRUCTURES = [
         ("deletion_date_line", _DELETION_DATE_LINE),
         ("header_line", _HEADER_LINE),
         ("path_line", _PATH_LINE),
+        ("other_line", _OTHER_LINE),
     ]
 
     # The first line of a Trash info file must be "[Trash Info]".
-    VERIFICATION_GRAMMAR = _HEADER_LINE + (_DELETION_DATE_LINE ^ _PATH_LINE)
+    VERIFICATION_GRAMMAR = (
+        _HEADER_LINE
+        + pyparsing.ZeroOrMore(_OTHER_LINE)
+        + (_DELETION_DATE_LINE ^ _PATH_LINE)
+    )
 
     VERIFICATION_LITERALS = ["[Trash Info]"]
 
@@ -132,7 +144,8 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         elif not self._event_data:
             raise errors.ParseError(f"Unsupported {key:s} before header line.")
 
-        elif key == "deletion_date_line":
+        # Note that if a key occurs several times the first occurrence is used.
+        elif key == "deletion_date_line" and not self._event_data.deletion_time:
             time_elements_structure = self._GetValueFromStructure(
                 structure, "date_time"
             )
@@ -140,7 +153,7 @@ class TrashInfoTextPlugin(interface.TextPlugin):
                 time_elements_structure
             )
 
-        elif key == "path_line":
+        elif key == "path_line" and not self._event_data.original_path:
             path = self._GetStringValueFromStructure(structure, "path")
             if path:
                 # The path is escaped as in URLs (RFC 2396).
