@@ -33,6 +33,11 @@ from plaso.cli.helpers import tagging_analysis
 from plaso.cli.helpers import temporary_directory
 from plaso.cli.helpers import virustotal_analysis
 from plaso.cli.helpers import xlsx_output
-from plaso.cli.helpers import yara_rules
+
+try:
+    from plaso.cli.helpers import yara_rules
+except ImportError:
+    pass
+
 from plaso.cli.helpers import vfs_backend
 from plaso.cli.helpers import workers
