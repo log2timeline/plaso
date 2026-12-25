@@ -20,7 +20,7 @@ class JSONDateTimeAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dfdatetime.DateTimeValues: runtime value.
         """
-        return dfdatetime_serializer.Serializer.ConvertDictToDateTimeValues(value)
+        return dfdatetime_serializer.Serializer.ConvertJSONToDateTimeValues(value)
 
     def SerializeValue(self, value):
         """Serializes a value.
@@ -31,7 +31,7 @@ class JSONDateTimeAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dict[str, object]: serialized value.
         """
-        return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict(value)
+        return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON(value)
 
 
 class JSONPathSpecAttributeSerializer(acstore_interface.AttributeSerializer):
