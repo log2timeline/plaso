@@ -85,6 +85,19 @@ class CupsIppParserTest(test_lib.ParserTestCase):
         )
         return header_map.FoldByteStream(header)
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = cups_ipp.CupsIppParser()
+
+        for file_header in (b"\x01\x01\x00\x05",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"\x01",
+            b"\x01\x02\x00\x05",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testGetStringValue(self):
         """Tests the _GetStringValue function."""
         parser = cups_ipp.CupsIppParser()

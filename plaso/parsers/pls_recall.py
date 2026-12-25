@@ -1,6 +1,7 @@
 """Parser for PL/SQL Developer Recall files."""
 
 import os
+import struct
 
 from dfdatetime import delphi_date_time as dfdatetime_delphi_date_time
 
@@ -83,10 +84,33 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
     _MAXIMUM_USERNAME_SIZE = 31
     _MAXIMUM_DATABASE_NAME_SIZE = 81
 
+    # The maximum date supported by TDateTime values is limited to:
+    # 9999-12-31 23:59:59.999 (approximate 2958465 days since epoch).
+    # The minimum date is unknown hence assuming it is limited to:
+    # 0001-01-01 00:00:00.000 (approximate -693593 days since epoch).
+    _MAXIMUM_TIMESTAMP = 2958465.0
+    _MINIMUM_TIMESTAMP = -693593.0
+
     def __init__(self):
         """Initializes a PL/SQL Recall file parser."""
         super().__init__()
         self._record_map = self._GetDataTypeMap("pls_recall_record")
+
+    def _IsValidTimestamp(self, timestamp):
+        """Determines if the timestamp of the first record is valid.
+
+        Args:
+          timestamp (float): a TDateTime value.
+
+        Returns:
+          bool: True if the timestamp is valid, False otherwise.
+        """
+        if timestamp < self._MINIMUM_TIMESTAMP or timestamp > self._MAXIMUM_TIMESTAMP:
+            return False
+
+        # TDateTime uses milliseconds precision so a timestamp less than
+        # 1 millisecond is likely to be invalid.
+        return timestamp == 0.0 or not -0.0001 < timestamp < 0.0001
 
     def _ParseTDateTimeValue(self, tdatetime_value):
         """Parses a TDateTime value.
@@ -103,12 +127,10 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
           ParseError: if a valid date and time value cannot be derived from
               the TDateTime value.
         """
-        # The maximum date supported by TDateTime values is limited to:
-        # 9999-12-31 23:59:59.999 (approximate 2958465 days since epoch).
-        # The minimum date is unknown hence assuming it is limited to:
-        # 0001-01-01 00:00:00.000 (approximate -693593 days since epoch).
-
-        if tdatetime_value < -693593.0 or tdatetime_value > 2958465.0:
+        if (
+            tdatetime_value < self._MINIMUM_TIMESTAMP
+            or tdatetime_value > self._MAXIMUM_TIMESTAMP
+        ):
             raise errors.ParseError("Invalid TDateTime value out bounds")
 
         return dfdatetime_delphi_date_time.DelphiDateTime(timestamp=tdatetime_value)
@@ -133,20 +155,10 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         ):
             return False
 
-        try:
-            date_time = self._ParseTDateTimeValue(pls_record.last_written_time)
-        except errors.ParseError:
+        if not self._IsValidTimestamp(pls_record.last_written_time):
             return False
 
-        # TDateTime uses milliseconds precision so a timestamp less than
-        # 1 millisecond is likely to be invalid.
-        if (
-            pls_record.last_written_time > -0.0001
-            and pls_record.last_written_time < 0.0001
-            and pls_record.last_written_time != 0.0
-        ):
-            return False
-
+        date_time = self._ParseTDateTimeValue(pls_record.last_written_time)
         year, _, _ = date_time.GetDate()
 
         # Verify that the PLS timestamp is no more than six years into the future.
@@ -169,6 +181,21 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
             return False
 
         return True
+
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        if len(file_header) < 12:
+            return True
+
+        (timestamp,) = struct.unpack_from("<d", file_header, 4)
+        return self._IsValidTimestamp(timestamp)
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a PLSRecall.dat file-like object.

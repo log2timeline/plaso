@@ -150,6 +150,17 @@ class BencodeParser(interface.FileObjectParser):
 
     _plugin_classes = {}
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        return bool(self._BENCODE_RE.match(file_header))
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a bencoded file-like object.
 

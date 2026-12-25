@@ -2,9 +2,12 @@
 """Tests for the extractor classes."""
 
 import collections
+import io
 import os
 import shutil
 import unittest
+
+from unittest import mock
 
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -118,6 +121,27 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         file_entry = self._GetTestOSFileEntry(["recycler", "INFO2"])
         result = test_extractor._CheckParserCanProcessFileEntry(parser, file_entry)
         self.assertFalse(result)
+
+    def testGetFileHeaderMatchParserNames(self):
+        """Tests the _GetFileHeaderMatchParserNames function."""
+        test_extractor = extractors.EventDataExtractor(
+            parser_filter_expression="bencode,recycle_bin_info2,utmp"
+        )
+
+        file_object = io.BytesIO(b"d8:announce")
+        parser_names = test_extractor._GetFileHeaderMatchParserNames(file_object)
+        self.assertEqual(sorted(parser_names), ["bencode", "recycle_bin_info2"])
+
+        # Test with an empty file.
+        file_object = io.BytesIO(b"")
+        parser_names = test_extractor._GetFileHeaderMatchParserNames(file_object)
+        self.assertEqual(sorted(parser_names), ["bencode", "recycle_bin_info2", "utmp"])
+
+        # Test with a file that cannot be read.
+        file_object = mock.Mock()
+        file_object.read.side_effect = OSError
+        parser_names = test_extractor._GetFileHeaderMatchParserNames(file_object)
+        self.assertEqual(sorted(parser_names), ["bencode", "recycle_bin_info2", "utmp"])
 
     def testGetSignatureMatchParserNames(self):
         """Tests the _GetSignatureMatchParserNames function."""

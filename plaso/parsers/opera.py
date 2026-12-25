@@ -70,6 +70,17 @@ class OperaTypedHistoryParser(interface.FileObjectParser):
 
     _HEADER_READ_SIZE = 128
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        return file_header.startswith(b"<?xml")
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses an Opera typed history file-like object.
 
@@ -306,6 +317,41 @@ class OperaGlobalHistoryParser(interface.FileObjectParser):
         parser_mediator.ProduceEventData(event_data)
 
         return True
+
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        # Note that a first line that exceeds the maximum line size is read partially.
+        line_data = file_header[: self._MAXIMUM_LINE_SIZE]
+        lines = line_data.split(b"\n", maxsplit=2)
+
+        try:
+            if len(lines) == 1:
+                if len(line_data) == self._MAXIMUM_LINE_SIZE:
+                    line_data.decode(self._ENCODING)
+                return True
+
+            title = lines[0].decode(self._ENCODING)
+            if not title.strip():
+                return False
+
+            if len(lines) == 2:
+                return True
+
+            url = lines[1].decode(self._ENCODING)
+        except UnicodeDecodeError:
+            return False
+
+        try:
+            return self._IsValidUrl(url.strip())
+        except ValueError:
+            return True
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses an Opera global history file-like object.

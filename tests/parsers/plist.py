@@ -48,6 +48,27 @@ class PlistParserTest(test_lib.ParserTestCase):
 
     # pylint: disable=protected-access
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = plist.PlistParser()
+
+        for file_header in (
+            b"bplist00",
+            b"<?xml version",
+            b" \n<plist",
+            b"\xef\xbb\xbf<?xml",
+            "<?xml".encode("utf-16-be"),
+            "\ufeff<?xml".encode("utf-16-le"),
+            b"  ",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"text",
+            b"\x7fELF",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testEnablePlugins(self):
         """Tests the EnablePlugins function."""
         parser = plist.PlistParser()

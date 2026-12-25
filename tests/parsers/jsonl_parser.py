@@ -76,6 +76,24 @@ class JSONLParserTest(test_lib.ParserTestCase):
 
     # pylint: disable=protected-access
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = jsonl_parser.JSONLParser()
+
+        for file_header in (
+            b'{"key": 1}\n',
+            b'\xef\xbb\xbf {"key"',
+            b"  ",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"\n{}\n",
+            b"[]\n",
+            b"\x81",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testEnablePlugins(self):
         """Tests the EnablePlugins function."""
         parser = jsonl_parser.JSONLParser()

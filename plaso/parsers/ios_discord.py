@@ -97,6 +97,17 @@ class IOSDiscordParser(interface.FileObjectParser):
 
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        return file_header.startswith(b"[{")
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a iOS discord message file-like object.
 

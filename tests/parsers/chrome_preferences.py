@@ -11,6 +11,16 @@ from tests.parsers import test_lib
 class ChromePreferencesParserTest(test_lib.ParserTestCase):
     """Tests for the Google Chrome Preferences file parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = chrome_preferences.ChromePreferencesParser()
+
+        for file_header in (b"{}",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (b"[{}]",):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParseFile(self):
         """Tests parsing a default profile Preferences file."""
         parser = chrome_preferences.ChromePreferencesParser()

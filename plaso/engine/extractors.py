@@ -1,6 +1,7 @@
 """Extractor classes, used to extract information from sources."""
 
 import copy
+import os
 
 import pysigscan
 
@@ -18,6 +19,10 @@ from plaso.parsers import manager as parsers_manager
 
 class EventDataExtractor:
     """The event data extractor."""
+
+    # The size of the file header that is used to determine which parsers without
+    # a signature can process a data stream.
+    _FILE_HEADER_SIZE = 4096
 
     _PARSE_RESULT_FAILURE = 1
     _PARSE_RESULT_SUCCESS = 2
@@ -63,6 +68,32 @@ class EventDataExtractor:
                 return True
 
         return False
+
+    def _GetFileHeaderMatchParserNames(self, file_object):
+        """Determines the parsers without a signature that match a file header.
+
+        Args:
+          file_object (file): file-like object whose file header will be checked.
+
+        Returns:
+          list[str]: names of the parsers without a signature that could support
+              the contents of the file-like object.
+        """
+        try:
+            file_object.seek(0, os.SEEK_SET)
+            file_header = file_object.read(self._FILE_HEADER_SIZE)
+        except (OSError, dfvfs_errors.BackEndError):
+            file_header = None
+
+        # Leave it to the parsers to handle an empty or unreadable file.
+        if not file_header:
+            return list(self._non_sigscan_parser_names)
+
+        return [
+            parser_name
+            for parser_name in self._non_sigscan_parser_names
+            if self._parsers[parser_name].CheckFileHeader(file_header)
+        ]
 
     def _GetSignatureMatchParserNames(self, file_object):
         """Determines if a file-like object matches one of the known signatures.
@@ -301,9 +332,10 @@ class EventDataExtractor:
                 parse_with_non_sigscan_parsers = False
 
         if parse_with_non_sigscan_parsers:
+            parser_names = self._GetFileHeaderMatchParserNames(file_object)
             self._ParseFileEntryWithParsers(
                 parser_mediator,
-                self._non_sigscan_parser_names,
+                parser_names,
                 file_entry,
                 file_object=file_object,
             )

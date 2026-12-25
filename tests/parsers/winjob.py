@@ -11,6 +11,20 @@ from tests.parsers import test_lib
 class WinJobTest(test_lib.ParserTestCase):
     """Tests for the Windows Scheduled Task job file parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = winjob.WinJobParser()
+
+        for file_header in (b"\x00\x05\x01\x00",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"\x00\x05\x02\x00",
+            b"\x00\x03\x01\x00",
+            b"\x00",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse(self):
         """Tests the Parse function."""
         parser = winjob.WinJobParser()

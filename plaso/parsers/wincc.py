@@ -131,6 +131,31 @@ class SIMATICLogParser(interface.FileObjectParser):
 
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        try:
+            line, is_complete = self._GetFirstLineOfFileHeader(
+                file_header, self.ENCODING, end_of_line=self.END_OF_LINE
+            )
+        except UnicodeDecodeError:
+            return False
+
+        # The expected string is at the end of the second and last value.
+        number_of_delimiters = line.count(self.DELIMITER)
+        if is_complete:
+            return number_of_delimiters == 1 and line.endswith(
+                self._EXPECTED_FIRST_LINE_STRING
+            )
+
+        return number_of_delimiters <= 1
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a SIMATIC Log file-like object.
 
@@ -320,6 +345,32 @@ class WinCCSysLogParser(interface.FileObjectParser):
         event_data.message_body = text_message
 
         parser_mediator.ProduceEventData(event_data)
+
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        try:
+            line, _ = self._GetFirstLineOfFileHeader(
+                file_header, self.ENCODING, end_of_line="\r\n"
+            )
+        except UnicodeDecodeError:
+            return False
+
+        # The first value is a log identifier, unless the first line is the end of
+        # log file string.
+        line = line.strip()
+        return (
+            not line
+            or line[0] in "+-"
+            or line[0].isdecimal()
+            or line.startswith(self._END_OF_LOG_FILE_STRING)
+        )
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a WinCC Sys Log file-like object.

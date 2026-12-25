@@ -11,6 +11,27 @@ from tests.parsers import test_lib
 class BodyfileTest(test_lib.ParserTestCase):
     """Tests the for bodyfile parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = bodyfile.BodyfileParser()
+
+        for file_header in (
+            b"0|/file|1|r/r|0|0|0|1|1|1|1\n",
+            b"# comment\n",
+            b"d41d8cd98f00b204e9800998ecf8427e|/fi",
+            b"0|/\xc3",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"0|/file|1\n",
+            b"text without values\n",
+            b"bogus|/fi",
+            b"\x81\n",
+            b"A" * 33,
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse(self):
         """Tests the Parse function."""
         parser = bodyfile.BodyfileParser()

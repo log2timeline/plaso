@@ -11,6 +11,23 @@ from tests.parsers import test_lib
 class SIMATICTest(test_lib.ParserTestCase):
     """Tests for the SIMATIC S7 logs parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = wincc.SIMATICLogParser()
+
+        for file_header in (
+            b"2019-05-27 10:05:43,405 INFO     Log starting ...\r\n",
+            b"2019-05-27 10:05:43,405",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"a,b\r\n",
+            b"a,b,c",
+            b"\x81",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse(self):
         """Tests the Parse function."""
         parser = wincc.SIMATICLogParser()
@@ -41,6 +58,23 @@ class SIMATICTest(test_lib.ParserTestCase):
 
 class WinCCSyslogTest(test_lib.ParserTestCase):
     """Tests for the Wincc sys logs parser."""
+
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = wincc.WinCCSysLogParser()
+
+        for file_header in (
+            "\ufeff1,2".encode("utf-16-le"),
+            "======> file\r\n".encode("utf-16-le"),
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            "text".encode("utf-16-le"),
+            b"text",
+            b"\x00\xdc\x00\xdc",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
 
     def testParse(self):
         """Tests the Parse function."""

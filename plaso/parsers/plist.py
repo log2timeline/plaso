@@ -58,6 +58,25 @@ class PlistParser(interface.FileObjectParser):
 
         return 0, "ascii"
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        if file_header.startswith(b"bplist0"):
+            return True
+
+        byte_order_mark_size, _ = self._CheckByteOrderMark(file_header)
+        plist_data = file_header[byte_order_mark_size:].lstrip()
+
+        # Note that an XML plist without a byte-order-mark can be UTF-16 big-endian
+        # encoded and that plistlib also supports a plist without XML declaration.
+        return not plist_data or plist_data[0] in b"<\x00"
+
     @classmethod
     def GetFormatSpecification(cls):
         """Retrieves the format specification.

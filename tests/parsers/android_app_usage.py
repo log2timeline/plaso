@@ -11,6 +11,16 @@ from tests.parsers import test_lib
 class AndroidAppUsageParserTest(test_lib.ParserTestCase):
     """Tests for the Android Application Usage History parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = android_app_usage.AndroidAppUsageParser()
+
+        for file_header in (b"<?xml version='1.0'?>\n<usage-history>",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (b"<usage-history>",):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse(self):
         """Tests the Parse function."""
         parser = android_app_usage.AndroidAppUsageParser()

@@ -230,6 +230,19 @@ class WinJobParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
         return date_time, False
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        product_version = int.from_bytes(file_header[:2], byteorder="little")
+        format_version = int.from_bytes(file_header[2:4], byteorder="little")
+        return product_version in self._PRODUCT_VERSIONS and format_version == 1
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a Windows job file-like object.
 

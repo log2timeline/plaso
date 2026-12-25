@@ -78,6 +78,8 @@ class BodyfileParser(interface.FileObjectParser):
 
     _MD5_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 
+    _MINIMUM_NUMBER_OF_VALUES = 11
+
     _NON_PRINTABLE_CHARACTERS = list(range(0, 0x20)) + list(range(0x7F, 0xA0))
     _ESCAPE_CHARACTERS = str.maketrans(
         {value: f"\\x{value:02x}" for value in _NON_PRINTABLE_CHARACTERS}
@@ -200,7 +202,7 @@ class BodyfileParser(interface.FileObjectParser):
           WrongParser: when the values cannot be parsed.
         """
         number_of_values = len(values)
-        if number_of_values < 11:
+        if number_of_values < self._MINIMUM_NUMBER_OF_VALUES:
             warning_message = (
                 f"invalid number of values: {number_of_values:d} in line: "
                 f"{line_number:d}"
@@ -309,6 +311,32 @@ class BodyfileParser(interface.FileObjectParser):
         event_data.symbolic_link_target = symbolic_link_target
 
         parser_mediator.ProduceEventData(event_data)
+
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        try:
+            line, is_complete = self._GetFirstLineOfFileHeader(file_header, "utf-8")
+        except UnicodeDecodeError:
+            return False
+
+        if line.startswith("#"):
+            return True
+
+        if is_complete and line.count("|") < self._MINIMUM_NUMBER_OF_VALUES - 1:
+            return False
+
+        md5_value, separator, _ = line.partition("|")
+        if not separator:
+            return len(md5_value) <= 32
+
+        return md5_value in ("", "0") or bool(self._MD5_RE.match(md5_value))
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a bodyfile file-like object.

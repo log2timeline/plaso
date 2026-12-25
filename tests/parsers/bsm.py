@@ -12,6 +12,16 @@ from tests.parsers import test_lib
 class MacOSBSMParserTest(test_lib.ParserTestCase):
     """Tests for Basic Security Module (BSM) file parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = bsm.BSMParser()
+
+        for file_header in (b"\x14\x00",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (b"\x00\x14",):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse(self):
         """Tests the Parse function on a MacOS BSM file."""
         parser = bsm.BSMParser()

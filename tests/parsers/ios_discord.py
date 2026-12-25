@@ -10,6 +10,16 @@ from tests.parsers import test_lib
 class DiscordParserTest(test_lib.ParserTestCase):
     """Tests for the Discord message log parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = ios_discord.IOSDiscordParser()
+
+        for file_header in (b"[{}]",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (b"{}",):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParseFile(self):
         """Tests parsing a Discord message log file."""
         parser = ios_discord.IOSDiscordParser()

@@ -1,6 +1,7 @@
 """The parsers and plugins interface classes."""
 
 import abc
+import codecs
 import os
 
 from plaso.lib import errors
@@ -280,6 +281,48 @@ class FileObjectParser(BaseParser):
     # The minimum file size supported by the parser. Set this value to None if no
     # file size check needs to be performed.
     _MINIMUM_FILE_SIZE = None
+
+    def _GetFirstLineOfFileHeader(self, file_header, encoding, end_of_line="\n"):
+        """Retrieves the first line of a text file from its file header.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+          encoding (str): text encoding.
+          end_of_line (Optional[str]): end of line indicator.
+
+        Returns:
+          tuple[str, bool]: first line, including the end of line indicator, or
+              the part of the first line that is present in the file header and
+              value to indicate the first line is complete.
+
+        Raises:
+          UnicodeDecodeError: if the first line cannot be decoded.
+        """
+        end_of_line = end_of_line.encode(encoding)
+        line, separator, _ = file_header.partition(end_of_line)
+
+        # Note that the file header can end within a multi-byte character.
+        decoder = codecs.getincrementaldecoder(encoding)()
+        line = decoder.decode(line + separator, final=bool(separator))
+
+        return line.removeprefix("\ufeff"), bool(separator)
+
+    # pylint: disable=unused-argument
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        This method allows to skip a parser without the overhead of invoking it. It
+        should only return False if parsing the file would raise WrongParser and
+        True if this cannot be determined from the file header.
+
+        Args:
+          file_header (bytes): data at the start of the file, which can be less than
+              the size a parser needs to determine if the file is supported.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        return True
 
     def Parse(self, parser_mediator, file_object):
         """Parses a single file-like object.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for PL-SQL recall file parser."""
 
+import struct
 import unittest
 
 from plaso.lib import errors
@@ -11,6 +12,24 @@ from tests.parsers import test_lib
 
 class PlsRecallTest(test_lib.ParserTestCase):
     """Tests for PL-SQL recall file parser."""
+
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = pls_recall.PlsRecallParser()
+
+        for file_header in (
+            struct.pack("<Id", 1, 43000.5),
+            struct.pack("<Id", 1, 0.0),
+            b"\x01",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            struct.pack("<Id", 1, 2958466.0),
+            struct.pack("<Id", 1, 0.00001),
+            b"text file contents",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
 
     def testParse(self):
         """Tests the Parse function."""

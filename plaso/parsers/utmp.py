@@ -291,6 +291,25 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
         return best_entry_size, best_entry_map
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        # The login type is stored in the first 2 bytes, in either byte order.
+        if len(file_header) < 2:
+            return True
+
+        login_type = min(
+            int.from_bytes(file_header[:2], byteorder="big"),
+            int.from_bytes(file_header[:2], byteorder="little"),
+        )
+        return login_type <= self._MAXIMUM_VALIDATION_TYPE
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses an utmp file-like object.
 

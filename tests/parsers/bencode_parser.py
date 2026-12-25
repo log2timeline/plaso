@@ -14,6 +14,16 @@ class BencodeTest(test_lib.ParserTestCase):
 
     # pylint: disable=protected-access
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = bencode_parser.BencodeParser()
+
+        for file_header in (b"d8:announce",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (b"i1e",):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testEnablePlugins(self):
         """Tests the EnablePlugins function."""
         parser = bencode_parser.BencodeParser()
