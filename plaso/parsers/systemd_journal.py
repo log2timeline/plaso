@@ -546,8 +546,9 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 f"Unsupported file header size: {file_header.header_size:d}"
             )
 
-        if file_header.incompatible_flags & self._HEADER_INCOMPATIBLE_COMPACT:
-            self._is_compact = True
+        self._is_compact = bool(
+            file_header.incompatible_flags & self._HEADER_INCOMPATIBLE_COMPACT
+        )
 
         data_hash_table_end_offset = (
             file_header.data_hash_table_offset + file_header.data_hash_table_size

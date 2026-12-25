@@ -381,6 +381,31 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseAfterCompact(self):
+        """Tests the Parse function on a regular journal after a compact journal."""
+        parser = systemd_journal.SystemdJournalParser()
+
+        storage_writer = self._ParseFile(
+            ["systemd", "journal", "user-1000.journal"], parser
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        storage_writer = self._ParseFile(
+            ["systemd", "journal", "system.journal"], parser
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2101)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
     def testParseDirty(self):
         """Tests the Parse function on a 'dirty' journal file."""
         parser = systemd_journal.SystemdJournalParser()
