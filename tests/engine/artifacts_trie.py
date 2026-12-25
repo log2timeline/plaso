@@ -9,7 +9,7 @@ from plaso.engine import artifacts_trie
 class TrieNodeTest(unittest.TestCase):
     """Tests for the TrieNode object."""
 
-    def test_initialization(self):
+    def testInitialize(self):
         """Test that the node can be initialized."""
         node = artifacts_trie.TrieNode()
         self.assertIsNotNone(node)
@@ -25,7 +25,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         """Setup a trie for testing."""
         self.trie = artifacts_trie.ArtifactsTrie()
 
-    def test_add_path(self):
+    def testAddPath(self):
         """Tests the AddPath function."""
         self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
         self.trie.AddPath("artifact2", "/path/to/another.txt", "/")
@@ -44,7 +44,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         )
         self.assertEqual(to_children["another.txt"].artifacts_names, ["artifact2"])
 
-    def test_add_path_with_glob(self):
+    def testAddPathWithGlob(self):
         """Tests the AddPath function with glob patterns."""
         self.trie.AddPath("artifact1", "/path/to/*.txt", "/")
         self.trie.AddPath("artifact2", "/path/to/dir**", "/")
@@ -60,7 +60,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertEqual(to_children["*.txt"].artifacts_names, ["artifact1"])
         self.assertEqual(to_children["dir**"].artifacts_names, ["artifact2"])
 
-    def test_get_matching_artifacts_no_glob(self):
+    def testGetMatchingArtifactsNoGlob(self):
         """Tests GetMatchingArtifacts without glob."""
         self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
         self.trie.AddPath("artifact2", "/path/to/another.txt", "/")
@@ -69,7 +69,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertIn("artifact1", matches)
         self.assertNotIn("artifact2", matches)
 
-    def test_get_matching_artifacts_with_glob(self):
+    def testGetMatchingArtifactsWithGlob(self):
         """Tests GetMatchingArtifacts with glob patterns."""
         self.trie.AddPath("artifact1", "/path/to/*.txt", "/")
         self.trie.AddPath("artifact2", "/path/**/file.txt", "/")
@@ -92,7 +92,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertIn("artifact2", matches)
         self.assertNotIn("artifact1", matches)
 
-    def test_get_matching_artifacts_with_multiple_globs(self):
+    def testGetMatchingArtifactsWithMultipleGlobs(self):
         """Tests GetMatchingArtifacts with multiple consecutive glob patterns."""
         self.trie.AddPath("artifact1", "/**/**/file.txt", "/")
         self.trie.AddPath("artifact2", "/**/**/another.txt", "/")
@@ -114,7 +114,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertIn("artifact2", matches)
         self.assertNotIn("artifact1", matches)
 
-    def test_get_matching_artifacts_single_asterisk(self):
+    def testGetMatchingArtifactsSingleAsterisk(self):
         """Tests GetMatchingArtifacts with single asterisk glob patterns."""
         self.trie.AddPath("artifact1", "/path/to/*/file.txt", "/")
         self.trie.AddPath("artifact2", "/path/*/data/*.txt", "/")
@@ -137,7 +137,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertNotIn("artifact2", matches)
         self.assertIn("artifact3", matches)
 
-    def test_get_matching_artifacts_windows_paths(self):
+    def testGetMatchingArtifactsWindowsPaths(self):
         """Tests GetMatchingArtifacts with Windows paths."""
         self.trie.AddPath("artifact1", "\\Windows\\System32\\*.dll", "\\")
         self.trie.AddPath("artifact2", "\\Users\\**\\AppData\\*", "\\")
@@ -152,7 +152,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertIn("artifact2", matches)
         self.assertNotIn("artifact1", matches)
 
-    def test_get_matching_artifacts_negative_cases(self):
+    def testGetMatchingArtifactsNegativeCases(self):
         """Tests GetMatchingArtifacts with non-matching cases."""
         self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
         self.trie.AddPath("artifact2", "/path/to/*.txt", "/")
@@ -170,7 +170,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertNotIn("artifact1", matches)
         self.assertNotIn("artifact2", matches)
 
-    def test_add_path_with_mixed_separators(self):
+    def testAddPathWithMixedSeparators(self):
         """Tests the AddPath function with mixed path separators."""
         self.trie.AddPath("artifact1", "/mixed/path/style_s", "/")
         self.trie.AddPath("artifact2", "\\another\\mixed path\\style to-match_it", "\\")
@@ -182,7 +182,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertIn("\\", root.children)
         self.assertIn("another", root.children["\\"].children)
 
-    def test_get_matching_artifacts_mixed_separators(self):
+    def testGetMatchingArtifactsMixedSeparators(self):
         """Tests GetMatchingArtifacts with mixed path separators."""
         self.trie.AddPath("artifact1", "/mixed/path/style_s", "/")
         self.trie.AddPath("artifact2", "\\another\\mixed path\\style to-match_it", "\\")
@@ -195,7 +195,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         )
         self.assertIn("artifact2", matches)
 
-    def test_get_matching_artifacts_same_path_different_artifacts(self):
+    def testGetMatchingArtifactsSamePathDifferentArtifacts(self):
         """Tests GetMatchingArtifacts with same path for different artifacts."""
         self.trie.AddPath("artifact1", "/same/path/file.txt", "/")
         self.trie.AddPath("artifact2", "/same/path/file.txt", "/")
@@ -204,35 +204,35 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertIn("artifact1", matches)
         self.assertIn("artifact2", matches)
 
-    def test_get_matching_artifacts_empty_path(self):
+    def testGetMatchingArtifactsEmptyPath(self):
         """Tests GetMatchingArtifacts with an empty path."""
         self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
 
         matches = self.trie.GetMatchingArtifacts("", "/")
         self.assertEqual(len(matches), 0)
 
-    def test_get_matching_artifacts_root_path(self):
+    def testGetMatchingArtifactsRootPath(self):
         """Tests GetMatchingArtifacts with root path."""
         self.trie.AddPath("artifact1", "/", "/")
 
         matches = self.trie.GetMatchingArtifacts("/", "/")
         self.assertIn("artifact1", matches)
 
-    def test_get_matching_artifacts_nonexistent_path(self):
+    def testGetMatchingArtifactsNonexistentPath(self):
         """Tests GetMatchingArtifacts with a nonexistent path."""
         self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
 
         matches = self.trie.GetMatchingArtifacts("/nonexistent/path", "/")
         self.assertEqual(len(matches), 0)
 
-    def test_get_matching_artifacts_case_sensitivity(self):
+    def testGetMatchingArtifactsCaseSensitivity(self):
         """Tests GetMatchingArtifacts with different case sensitivity."""
         self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
 
         matches = self.trie.GetMatchingArtifacts("/Path/To/File.TXT", "/")
         self.assertNotIn("artifact1", matches)
 
-    def test_get_matching_artifacts_special_characters(self):
+    def testGetMatchingArtifactsSpecialCharacters(self):
         """Tests GetMatchingArtifacts with special characters in path."""
         self.trie.AddPath("artifact1", "/path/to/file[0-9].txt", "/")
 
@@ -242,7 +242,7 @@ class ArtifactsTrieTest(unittest.TestCase):
         matches = self.trie.GetMatchingArtifacts("/path/to/file.txt", "/")
         self.assertNotIn("artifact1", matches)
 
-    def test_get_matching_artifacts_sanitized_paths(self):
+    def testGetMatchingArtifactsSanitizedPaths(self):
         """Tests GetMatchingArtifacts with sanitized paths."""
         self.trie.AddPath("artifact1", "/path/to/file\x00\x01.txt", "/")
         self.trie.AddPath("artifact2", "/another/path/fo:r?/file.txt", "/")

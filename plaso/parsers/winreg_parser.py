@@ -6,8 +6,8 @@ from dfwinreg import registry as dfwinreg_registry
 from dfwinreg import registry_searcher as dfwinreg_registry_searcher
 
 from plaso.engine import artifact_filters
-from plaso.lib import specification
 from plaso.filters import path_filter
+from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import logger
 from plaso.parsers import manager

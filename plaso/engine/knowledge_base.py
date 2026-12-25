@@ -6,6 +6,7 @@ essential information like the time zone and codepage of the source data.
 """
 
 import codecs
+
 import pytz
 
 from plaso.engine import logger

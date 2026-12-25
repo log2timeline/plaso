@@ -1,6 +1,7 @@
 """YAML-based filter file."""
 
 import io
+
 import yaml
 
 from plaso.engine import path_filters

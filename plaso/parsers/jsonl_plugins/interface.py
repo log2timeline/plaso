@@ -133,9 +133,10 @@ class JSONLPlugin(plugins.BasePlugin):
             try:
                 line = text_file_object.readline()
             except UnicodeDecodeError as exception:
+                file_offset = text_file_object.get_offset()
                 parser_mediator.ProduceWarning(
                     f"unable to read and decode log line at offset: "
-                    f"{text_file_object.get_offset():d} with error: {exception!s}"
+                    f"{file_offset:d} with error: {exception!s}"
                 )
                 break
 

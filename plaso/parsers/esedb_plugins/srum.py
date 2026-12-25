@@ -76,10 +76,10 @@ class SRUMNetworkConnectivityUsageEventData(events.EventData):
       application (str): application.
       identifier (int): record identifier.
       interface_luid (int): interface locally unique identifier (LUID).
-      last_connected_time (dfdatetime.DateTimeValues): last date and time the connection
-          was established.
       l2_profile_flags (int): L2 profile flags.
       l2_profile_identifier (int): L2 profile identifier.
+      last_connected_time (dfdatetime.DateTimeValues): last date and time the connection
+          was established.
       recorded_time (dfdatetime.DateTimeValues): date and time the sample was recorded.
       user_identifier (str): user identifier, which is a Windows NT security identifier.
     """

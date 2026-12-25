@@ -246,8 +246,8 @@ class TextPlugin(plugins.BasePlugin):
           ParseError: when the structure type is unknown.
         """
 
-    @staticmethod
-    def _IsOnFirstLine(string, location, unused_tokens):
+    @classmethod
+    def _IsOnFirstLine(cls, string, location, unused_tokens):
         """Determines if a location is on the first line of a string.
 
         Args:

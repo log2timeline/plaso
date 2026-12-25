@@ -319,6 +319,63 @@ class IvantiVC0ParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseEdgeCasesAndErrors(self):
+        """Tests header size, record validation errors, and abort handling."""
+        parser = ivanti_vc0.IvantiVC0Parser()
+
+        # File smaller than header size raises WrongParser.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("log.events.vc0", b"\x05" * 16)
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Build a valid header followed by records covering all edge cases.
+        header = b"\x05\x00\x00\x00\x01\x00\x00\x00" + b"\x00" * 8184
+        records = [
+            # Fewer than 3 fields -> warning.
+            b"only_one\ttwo",
+            # Missing '.' in record identifier -> warning.
+            b"nodot\thost\tSYS12345",
+            # Missing timestamp -> warning.
+            b".00000001\thost\tSYS12345",
+            # Missing line number -> warning.
+            b"65c4a64f.\thost\tSYS12345",
+            # Non-hex line number -> warning.
+            b"65c4a64f.nothex\thost\tSYS12345",
+            # Valid record with message code in fields[3] and empty body values.
+            b"65c4a64f.00000002\thost\tnotcode\tSYS12345\tRoot\t203.0.113.10\tjdoe",
+            # Valid record with no message code anywhere -> warning + corrupted.
+            b"65c4a64f.00000003\thost\tnocode\tnocode2\tRoot\t203.0.113.10\tjdoe\tmsg",
+        ]
+        data = header + b"\x05".join(records)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("log.events.vc0", data)
+        parser.Parse(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 6
+        )
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.message_code, "SYS12345")
+        self.assertIsNone(event_data.message_body)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertIsNone(event_data.message_code)
+        self.assertEqual(event_data.message_body, "msg")
+
+        # Abort stops parsing before processing records.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+        file_object = self._CreateFileObject("log.events.vc0", data)
+        parser.Parse(parser_mediator, file_object)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,35 @@
 #!/usr/bin/env python3
 """Tests for Firefox cache files parser."""
 
+import struct
 import unittest
+
+from dfvfs.helpers import fake_file_system_builder
 
 from plaso.lib import errors
 from plaso.parsers import firefox_cache
 
 from tests.parsers import test_lib
+
+
+class _FailingBodyFirefoxCacheParser(firefox_cache.FirefoxCacheParser):
+    """Firefox cache v1 parser that raises ParseError on byte stream reads."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises ParseError to simulate a corrupted cache entry body."""
+        raise errors.ParseError("bad body")
+
+
+class _FailingOffsetFirefoxCache2Parser(firefox_cache.FirefoxCache2Parser):
+    """Firefox cache v2 parser that raises ParseError on file object reads."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromFileObject(self, file_object, file_offset, data_type_map):
+        """Raises ParseError to simulate a corrupted metadata header offset."""
+        raise errors.ParseError("bad offset")
 
 
 class FirefoxCacheParserTest(test_lib.ParserTestCase):
@@ -320,9 +343,204 @@ class FirefoxCacheParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseCache1ErrorPaths(self):
+        """Tests Firefox cache1 error paths."""
+        # pylint: disable=protected-access
+        parser = firefox_cache.FirefoxCacheParser()
+
+        # File with valid filename but no valid cache records raises WrongParser.
+        builder = fake_file_system_builder.FakeFileSystemBuilder()
+        builder.AddFile("/_CACHE_001_", b"\x00" * 512)
+        file_entry = builder.file_system.GetFileEntryByPath("/_CACHE_001_")
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+
+        # Truncated cache entry header raises ParseError.
+        short_file = self._CreateFileObject("_CACHE_001_", b"\x00" * 8)
+        with self.assertRaises(errors.ParseError):
+            parser._ParseCacheEntry(parser_mediator, short_file, "_CACHE_001_", 256)
+
+        # Corrupted cache entry body raises ParseError.
+        test_file_path = self._GetTestFilePath(
+            ["firefox_cache", "firefox28", "_CACHE_001_"]
+        )
+        with open(test_file_path, "rb") as file_obj:
+            valid_data = file_obj.read()
+        cache_file = self._CreateFileObject("_CACHE_001_", valid_data)
+        config = parser._GetFirefoxConfig(cache_file, "_CACHE_001_")
+        cache_file.seek(config.first_record_offset)
+        failing_parser = _FailingBodyFirefoxCacheParser()
+        with self.assertRaises(errors.ParseError):
+            failing_parser._ParseCacheEntry(
+                parser_mediator, cache_file, "_CACHE_001_", config.block_size
+            )
+
 
 class FirefoxCache2ParserTest(test_lib.ParserTestCase):
     """Tests for the Firefox cache version 2 file parser."""
+
+    _TEST_FILENAME = "0123456789ABCDEF0123456789ABCDEF01234567"
+
+    def _ParseCache2Data(self, http_headers_data):
+        """Parses a synthetic Firefox cache2 file with specific HTTP headers data.
+
+        Args:
+          http_headers_data (bytes): HTTP headers data.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+        """
+        url = b":https://example.com/"
+
+        # Cache2 file without content: hash, version 1 metadata header, key,
+        # elements and metadata offset.
+        file_data = b"".join(
+            [
+                b"\x00\x00\x00\x00",
+                struct.pack(">7I", 1, 1, 1430580931, 1430580931, 0, 0, len(url)),
+                url,
+                http_headers_data,
+                b"\x00\x00\x00\x00",
+            ]
+        )
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(f"/{self._TEST_FILENAME:s}", file_data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            f"/{self._TEST_FILENAME:s}"
+        )
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        parser = firefox_cache.FirefoxCache2Parser()
+        file_object = file_entry.GetFileObject()
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        return storage_writer
+
+    def testParseHTTPHeadersWithUnknownRequestMethod(self):
+        """Tests parsing HTTP headers with an unknown request method."""
+        storage_writer = self._ParseCache2Data(b"request-method\x00PROPFIND\x00")
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "firefox:cache:record",
+            "request_method": "PROPFIND",
+            "response_code": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseHTTPHeadersWithMissingRequestMethod(self):
+        """Tests parsing HTTP headers without a request method value."""
+        storage_writer = self._ParseCache2Data(b"request-method")
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "firefox:cache:record",
+            "request_method": None,
+            "response_code": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseHTTPHeadersWithMissingResponseHead(self):
+        """Tests parsing HTTP headers without a response head value."""
+        storage_writer = self._ParseCache2Data(
+            b"request-method\x00GET\x00response-head"
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "firefox:cache:record",
+            "request_method": "GET",
+            "response_code": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseHTTPHeadersWithEmptyResponseHead(self):
+        """Tests parsing HTTP headers with an empty response head."""
+        storage_writer = self._ParseCache2Data(
+            b"request-method\x00GET\x00response-head\x00\x00"
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "firefox:cache:record",
+            "request_method": "GET",
+            "response_code": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseHTTPHeadersWithValidResponseHead(self):
+        """Tests parsing well-formed HTTP headers, a near-miss of the above."""
+        storage_writer = self._ParseCache2Data(
+            b"request-method\x00GET\x00response-head\x00HTTP/1.1 200 OK\r\n\x00"
+        )
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "firefox:cache:record",
+            "request_method": "GET",
+            "response_code": "HTTP/1.1 200 OK",
+            "url": ":https://example.com/",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testParseCache2Entry(self):
         """Test Firefox cache2 file parsing."""
@@ -430,6 +648,79 @@ class FirefoxCache2ParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseCache2EdgeCasesAndErrors(self):
+        """Tests cache2 non-ASCII headers/URL, bad response code, and errors."""
+        # Non-ASCII HTTP headers + non-HTTP response code.
+        storage_writer = self._ParseCache2Data(
+            b"request-method\x00GET\x00\xffresponse-head\x00INVALID 200\r\n\x00"
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.response_code, "INVALID 200")
+
+        # Non-ASCII URL produces a warning and escapes unsupported bytes.
+        url = b":https://example.com/\xff"
+        file_data = b"".join(
+            [
+                b"\x00\x00\x00\x00",
+                struct.pack(">7I", 1, 1, 1430580931, 1430580931, 0, 0, len(url)),
+                url,
+                b"request-method\x00GET\x00response-head\x00HTTP/1.1 200 OK\r\n\x00",
+                b"\x00\x00\x00\x00",
+            ]
+        )
+        builder = fake_file_system_builder.FakeFileSystemBuilder()
+        builder.AddFile(f"/{self._TEST_FILENAME:s}", file_data)
+        file_entry = builder.file_system.GetFileEntryByPath(f"/{self._TEST_FILENAME:s}")
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser = firefox_cache.FirefoxCache2Parser()
+        parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.url, ":https://example.com/\\xff")
+
+        # Non-SHA1 filename raises WrongParser.
+        builder = fake_file_system_builder.FakeFileSystemBuilder()
+        builder.AddFile("/not_a_sha1", file_data)
+        file_entry = builder.file_system.GetFileEntryByPath("/not_a_sha1")
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+
+        # Invalid cache2 metadata header fails validation -> WrongParser.
+        bad_header = b"".join(
+            [
+                b"\x00\x00\x00\x00",
+                struct.pack(">7I", 99, 1, 1430580931, 1430580931, 0, 0, len(url)),
+                url,
+                b"\x00\x00\x00\x00",
+            ]
+        )
+        builder = fake_file_system_builder.FakeFileSystemBuilder()
+        builder.AddFile(f"/{self._TEST_FILENAME:s}", bad_header)
+        file_entry = builder.file_system.GetFileEntryByPath(f"/{self._TEST_FILENAME:s}")
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+
+        # _GetCacheFileMetadataHeaderOffset ParseError raises WrongParser.
+        # pylint: disable=protected-access
+        failing_parser = _FailingOffsetFirefoxCache2Parser()
+        with self.assertRaises(errors.WrongParser):
+            failing_parser._GetCacheFileMetadataHeaderOffset(file_entry.GetFileObject())
 
 
 if __name__ == "__main__":

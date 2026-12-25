@@ -1,8 +1,8 @@
 """Parser for Ivanti Connect Secure (.vc0) log files."""
 
 import ipaddress
-import re
 import os
+import re
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
@@ -22,11 +22,11 @@ class IvantiVC0EventData(events.EventData):
       line_number (str): line number.
       log_type (str): log family, "admin", "access", "diagnosticlog", "events",
           "policytrace" or "sensorslog".
-      message_code (str): Ivanti message code.
       message_body (str): message body.
-      recorded_time (dfdatetime.DateTimeValues): record timestamp.
+      message_code (str): Ivanti message code.
       record_identifier (str): original record identifier in the format:
           "{timestamp:08x}.{line_number:08x}".
+      recorded_time (dfdatetime.DateTimeValues): record timestamp.
       username (str): username found in the record values.
     """
 

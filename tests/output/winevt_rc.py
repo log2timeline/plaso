@@ -1,11 +1,141 @@
 #!/usr/bin/env python3
 """Tests for the Windows Event Log resources database reader."""
 
+import os
+import sqlite3
 import unittest
 
+from acstore.containers import interface as containers_interface
+
+from plaso.containers import artifacts
 from plaso.output import winevt_rc
+from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
+
+
+class _FakeStorageReader:
+    """Minimal storage reader double for testing Windows EventLog lookups."""
+
+    def __init__(self, containers_by_type):
+        """Initializes a fake storage reader.
+
+        Args:
+          containers_by_type (dict[str, list[object]]): containers per type.
+        """
+        self._containers_by_type = containers_by_type
+
+    def HasAttributeContainers(self, container_type):
+        """Checks if the reader has containers of the given type.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          bool: True if at least one container of the type exists.
+        """
+        return bool(self._containers_by_type.get(container_type))
+
+    def GetAttributeContainers(self, container_type, filter_expression=None):
+        """Yields containers of the given type.
+
+        Args:
+          container_type (str): attribute container type.
+          filter_expression (Optional[str]): optional filter expression.
+
+        Yields:
+          object: matching containers.
+        """
+        containers = self._containers_by_type.get(container_type, [])
+        if not filter_expression:
+            yield from containers
+            return
+
+        for container in containers:
+            if container is None:
+                yield None
+                continue
+            namespace = {
+                name: getattr(container, name, None)
+                for name in dir(container)
+                if not name.startswith("__")
+            }
+            for key, value in list(namespace.items()):
+                if isinstance(value, containers_interface.AttributeContainerIdentifier):
+                    namespace[key] = value.CopyToString()
+            # pylint: disable=eval-used
+            if eval(filter_expression, {"__builtins__": {}}, namespace):
+                yield container
+
+
+class WinevtResourcesContainersTest(shared_test_lib.BaseTestCase):
+    """Tests for Windows EventLog resource attribute container classes."""
+
+    def testMessageStringIdentifiers(self):
+        """Tests WinevtResourcesMessageString identifier getters and setters."""
+        message_string = winevt_rc.WinevtResourcesMessageString(
+            message_identifier=100, text="hello"
+        )
+        self.assertIsNone(message_string.GetMessageTableIdentifier())
+
+        identifier = containers_interface.AttributeContainerIdentifier(
+            name="winevtrc_message_table", sequence_number=1
+        )
+        message_string.SetMessageTableIdentifier(identifier)
+        self.assertEqual(message_string.GetMessageTableIdentifier(), identifier)
+
+    def testMessageStringMapping(self):
+        """Tests WinevtResourcesMessageStringMapping."""
+        mapping = winevt_rc.WinevtResourcesMessageStringMapping(
+            event_identifier=10,
+            event_version=1,
+            message_identifier=100,
+            provider_identifier="{guid}",
+        )
+        self.assertEqual(mapping.event_identifier, 10)
+        self.assertEqual(mapping.event_version, 1)
+        self.assertEqual(mapping.message_identifier, 100)
+        self.assertEqual(mapping.provider_identifier, "{guid}")
+        self.assertIsNone(mapping.GetMessageFileIdentifier())
+
+        identifier = containers_interface.AttributeContainerIdentifier(
+            name="winevtrc_message_file", sequence_number=2
+        )
+        mapping.SetMessageFileIdentifier(identifier)
+        self.assertEqual(mapping.GetMessageFileIdentifier(), identifier)
+
+    def testMessageTableIdentifiers(self):
+        """Tests WinevtResourcesMessageTable identifier getters and setters."""
+        message_table = winevt_rc.WinevtResourcesMessageTable(
+            language_identifier=0x0409
+        )
+        self.assertIsNone(message_table.GetMessageFileIdentifier())
+
+        identifier = containers_interface.AttributeContainerIdentifier(
+            name="winevtrc_message_file", sequence_number=3
+        )
+        message_table.SetMessageFileIdentifier(identifier)
+        self.assertEqual(message_table.GetMessageFileIdentifier(), identifier)
+
+    def testAttributeContainerStoreUnsupportedStringFormat(self):
+        """Tests _ReadAndCheckStorageMetadata with unsupported string_format."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            db_path = os.path.join(temp_directory, "bad_format.db")
+            connection = sqlite3.connect(db_path)
+            connection.execute("CREATE TABLE metadata (key TEXT, value TEXT)")
+            connection.execute(
+                "INSERT INTO metadata VALUES ('format_version', '20240929')"
+            )
+            connection.execute(
+                "INSERT INTO metadata VALUES ('serialization_format', 'json')"
+            )
+            connection.execute("INSERT INTO metadata VALUES ('string_format', 'bogus')")
+            connection.commit()
+            connection.close()
+
+            store = winevt_rc.WinevtResourcesAttributeContainerStore()
+            with self.assertRaises(OSError):
+                store.Open(path=db_path, read_only=True)
 
 
 class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
@@ -49,6 +179,392 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             0x00001712,
         )
         self.assertEqual(message_string, "No network adapters are available.")
+
+    def testGetMessageString(self):
+        """Tests the GetMessageString function."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+        message_string = test_helper.GetMessageString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+            "Microsoft-Windows-Dhcp-Client",
+            0xB00003ED,
+            None,
+        )
+        self.assertIsNotNone(message_string)
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 0)
+
+        # Test that a lookup without a message string is cached.
+        for _ in range(2):
+            message_string = test_helper.GetMessageString(
+                "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+                "Microsoft-Windows-Dhcp-Client",
+                0xFFFFFFFF,
+                None,
+            )
+            self.assertIsNone(message_string)
+
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+
+    def testGetParameterString(self):
+        """Tests the GetParameterString function."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+        message_string = test_helper.GetParameterString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+            "Microsoft-Windows-Dhcp-Client",
+            0x00001712,
+        )
+        self.assertEqual(message_string, "No network adapters are available.")
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 0)
+
+        # Test that a lookup without a parameter string is cached.
+        for _ in range(2):
+            message_string = test_helper.GetParameterString(
+                "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+                "Microsoft-Windows-Dhcp-Client",
+                0xFFFFFFFF,
+            )
+            self.assertIsNone(message_string)
+
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+
+        # Test that a missing parameter string does not affect a message string
+        # lookup with the same identifier.
+        test_helper.GetMessageString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+            "Microsoft-Windows-Dhcp-Client",
+            0xFFFFFFFF,
+            None,
+        )
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 2)
+
+        # Test cached message and parameter string retrieval.
+        cached_message = test_helper.GetMessageString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+            "Microsoft-Windows-Dhcp-Client",
+            0xB00003ED,
+            None,
+        )
+        self.assertIsNotNone(cached_message)
+        cached_message_again = test_helper.GetMessageString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+            "Microsoft-Windows-Dhcp-Client",
+            0xB00003ED,
+            None,
+        )
+        self.assertEqual(cached_message_again, cached_message)
+
+        cached_param = test_helper.GetParameterString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+            "Microsoft-Windows-Dhcp-Client",
+            0x00001712,
+        )
+        self.assertEqual(cached_param, "No network adapters are available.")
+
+    def testCacheEvictionAndVersionLookup(self):
+        """Tests cache eviction, event_version keys, and log_source lookup."""
+
+        class _SmallCacheWinevtResourcesHelper(winevt_rc.WinevtResourcesHelper):
+            """Windows EventLog resources helper with cache limits of 1."""
+
+            _MAXIMUM_CACHED_MESSAGE_STRINGS = 1
+            _MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS = 1
+
+        test_helper = _SmallCacheWinevtResourcesHelper(None, None, 0x0409)
+        test_helper._CacheMessageString("{guid1}", "Source1", 1, 2, "msg1")
+        test_helper._CacheMessageString("{guid2}", "Source2", 3, 4, "msg2")
+
+        # Lookup via provider_identifier with event_version.
+        self.assertEqual(
+            test_helper._GetCachedMessageString("{guid2}", None, 3, 4), "msg2"
+        )
+        # Lookup via log_source with event_version.
+        self.assertEqual(
+            test_helper._GetCachedMessageString(None, "Source2", 3, 4), "msg2"
+        )
+
+        # Missing strings cache clears at limit.
+        test_helper._CacheMissingMessageString(("message", "{g1}", "s1", 1, None))
+        test_helper._CacheMissingMessageString(("message", "{g2}", "s2", 2, None))
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+
+    def testWinevtRcDatabaseErrorPaths(self):
+        """Tests database reader error paths and missing provider/files."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            # Missing database file returns None.
+            test_helper = winevt_rc.WinevtResourcesHelper(None, temp_directory, 0x0409)
+            self.assertIsNone(test_helper._GetWinevtRcDatabaseReader())
+            self.assertIsNone(
+                test_helper._GetWinevtRcDatabaseMessageString("{g}", "Src", 1, None)
+            )
+            self.assertIsNone(
+                test_helper._GetWinevtRcDatabaseParameterMessageString("{g}", "Src", 1)
+            )
+
+            # Empty SQLite database without metadata raises OSError in Open().
+            corrupt_path = os.path.join(temp_directory, "winevt-rc.db")
+            connection = sqlite3.connect(corrupt_path)
+            connection.execute("CREATE TABLE other (value TEXT)")
+            connection.commit()
+            connection.close()
+
+            test_helper = winevt_rc.WinevtResourcesHelper(None, temp_directory, 0x0409)
+            self.assertIsNone(test_helper._GetWinevtRcDatabaseReader())
+
+        # Test unknown provider and provider with no matching message files.
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x0409
+        )
+        self.assertIsNone(
+            test_helper._GetWinevtRcDatabaseMessageString(
+                "{00000000-0000-0000-0000-000000000000}", "NoSuchSource", 1, None
+            )
+        )
+        self.assertIsNone(
+            test_helper._GetWinevtRcDatabaseParameterMessageString(
+                "{00000000-0000-0000-0000-000000000000}", "NoSuchSource", 1
+            )
+        )
+
+        # Inject a provider whose message files do not exist in the DB.
+        empty_provider = winevt_rc.WinevtResourcesEventLogProvider()
+        empty_provider.identifier = "{empty-provider}"
+        empty_provider.event_message_files = {"C:\\Windows\\System32\\missing.dll"}
+        empty_provider.parameter_message_files = set()
+        test_helper._windows_eventlog_providers["{empty-provider}"] = empty_provider
+
+        with self.assertLogs("output", level="WARNING"):
+            self.assertIsNone(
+                test_helper._GetWinevtRcDatabaseMessageString(
+                    "{empty-provider}", "EmptySource", 1, None
+                )
+            )
+
+        # Clear default parameter message files so parameter lookup also finds none.
+        setattr(test_helper, "_DEFAULT_PARAMETER_MESSAGE_FILES", ())
+        try:
+            with self.assertLogs("output", level="WARNING"):
+                self.assertIsNone(
+                    test_helper._GetWinevtRcDatabaseParameterMessageString(
+                        "{empty-provider}", "EmptySource", 1
+                    )
+                )
+        finally:
+            delattr(test_helper, "_DEFAULT_PARAMETER_MESSAGE_FILES")
+
+    def testGetMessageStringsWithMessageTableNoneEntry(self):
+        """Tests _GetMessageStringsWithMessageTable skipping None entries."""
+        test_helper = winevt_rc.WinevtResourcesHelper(None, None, 0x0409)
+        fake_reader = _FakeStorageReader({"winevtrc_message_table": [None]})
+        result = test_helper._GetMessageStringsWithMessageTable(
+            fake_reader, ["winevtrc_message_file.1"], 100
+        )
+        self.assertEqual(result, [])
+
+    def testStorageReaderLookups(self):
+        """Tests event and parameter message lookups backed by a storage reader."""
+        env_var = artifacts.EnvironmentVariableArtifact(
+            case_sensitive=False, name="SystemRoot", value="C:\\Windows"
+        )
+        provider = artifacts.WindowsEventLogProviderArtifact(
+            event_message_files=["%SystemRoot%\\System32\\test.dll"],
+            identifier="{11111111-1111-1111-1111-111111111111}",
+            log_source="TestSource",
+            parameter_message_files=["%SystemRoot%\\System32\\param.dll"],
+        )
+        fallback_provider = artifacts.WindowsEventLogProviderArtifact(
+            event_message_files=["%SystemRoot%\\System32\\test.dll"],
+            identifier="{22222222-2222-2222-2222-222222222222}",
+            log_source="FallbackSource",
+        )
+        no_files_provider = artifacts.WindowsEventLogProviderArtifact(
+            event_message_files=["%SystemRoot%\\System32\\missing.dll"],
+            identifier="{33333333-3333-3333-3333-333333333333}",
+            log_source="NoFilesSource",
+            parameter_message_files=["%SystemRoot%\\System32\\missing.dll"],
+        )
+
+        msg_file = artifacts.WindowsEventLogMessageFileArtifact(
+            path="C:\\Windows\\System32\\test.dll"
+        )
+        msg_file.SetIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_file", sequence_number=1
+            )
+        )
+        mui_file = artifacts.WindowsEventLogMessageFileArtifact(
+            path="C:\\Windows\\System32\\en-us\\test.dll.mui"
+        )
+        mui_file.SetIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_file", sequence_number=2
+            )
+        )
+        param_file = artifacts.WindowsEventLogMessageFileArtifact(
+            path="C:\\Windows\\System32\\param.dll"
+        )
+        param_file.SetIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_file", sequence_number=3
+            )
+        )
+
+        msg_table = artifacts.WindowsEventLogMessageTableArtifact(
+            language_identifier=0x0409
+        )
+        msg_table.SetMessageFileIdentifier(msg_file.GetIdentifier())
+        setattr(msg_table, "GetIdentifier", lambda: "windows_eventlog_message_table.1")
+
+        param_table = artifacts.WindowsEventLogMessageTableArtifact(
+            language_identifier=0x0409
+        )
+        param_table.SetMessageFileIdentifier(param_file.GetIdentifier())
+        setattr(
+            param_table, "GetIdentifier", lambda: "windows_eventlog_message_table.2"
+        )
+
+        msg_string = artifacts.WindowsEventLogMessageStringArtifact(
+            message_identifier=200, string="Mapped event message"
+        )
+        msg_string.SetMessageTableIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_table", sequence_number=1
+            )
+        )
+        param_string = artifacts.WindowsEventLogMessageStringArtifact(
+            message_identifier=300, string="Param message"
+        )
+        param_string.SetMessageTableIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_table", sequence_number=2
+            )
+        )
+
+        wevt_event = artifacts.WindowsWevtTemplateEvent(
+            identifier=100,
+            message_identifier=200,
+            provider_identifier="{11111111-1111-1111-1111-111111111111}",
+            version=1,
+        )
+
+        storage_reader = _FakeStorageReader(
+            {
+                "environment_variable": [env_var],
+                "windows_eventlog_provider": [
+                    provider,
+                    fallback_provider,
+                    no_files_provider,
+                ],
+                "windows_eventlog_message_file": [msg_file, mui_file, param_file],
+                "windows_eventlog_message_table": [msg_table, param_table],
+                "windows_eventlog_message_string": [msg_string, param_string],
+                "windows_wevt_template_event": [wevt_event],
+            }
+        )
+
+        test_helper = winevt_rc.WinevtResourcesHelper(storage_reader, None, 0x0409)
+        self.assertIs(test_helper._storage_reader, storage_reader)
+
+        # Event message lookup with WEVT template mapping + .mui file discovery.
+        message = test_helper.GetMessageString(
+            "{11111111-1111-1111-1111-111111111111}", "TestSource", 100, 1
+        )
+        self.assertEqual(message, "Mapped event message")
+
+        # Lookup via log_source fallback (provider_identifier is None).
+        message = test_helper.GetMessageString(None, "TestSource", 200, None)
+        self.assertEqual(message, "Mapped event message")
+
+        # Parameter message lookup with explicit parameter_message_files.
+        param = test_helper.GetParameterString(
+            "{11111111-1111-1111-1111-111111111111}", "TestSource", 300
+        )
+        self.assertEqual(param, "Param message")
+
+        # Parameter message lookup falling back to event_message_files + defaults.
+        param_fallback = test_helper.GetParameterString(
+            "{22222222-2222-2222-2222-222222222222}", "FallbackSource", 200
+        )
+        self.assertEqual(param_fallback, "Mapped event message")
+
+        # Unknown provider returns None for both event and parameter lookups.
+        self.assertIsNone(test_helper.GetMessageString("{unknown}", "Unknown", 1, None))
+        self.assertIsNone(test_helper.GetParameterString("{unknown}", "Unknown", 1))
+
+        # Provider with no matching message files logs warning and returns None.
+        with self.assertLogs("output", level="WARNING"):
+            self.assertIsNone(
+                test_helper.GetMessageString(
+                    "{33333333-3333-3333-3333-333333333333}",
+                    "NoFilesSource",
+                    1,
+                    None,
+                )
+            )
+        with self.assertLogs("output", level="WARNING"):
+            self.assertIsNone(
+                test_helper.GetParameterString(
+                    "{33333333-3333-3333-3333-333333333333}",
+                    "NoFilesSource",
+                    1,
+                )
+            )
+
+        # Provider with matching message file but missing message/param string.
+        with self.assertLogs("output", level="WARNING"):
+            self.assertIsNone(
+                test_helper.GetMessageString(
+                    "{11111111-1111-1111-1111-111111111111}", "TestSource", 999, None
+                )
+            )
+        with self.assertLogs("output", level="WARNING"):
+            self.assertIsNone(
+                test_helper.GetParameterString(
+                    "{11111111-1111-1111-1111-111111111111}", "TestSource", 999
+                )
+            )
+
+        # Parameter lookup on a fresh helper initializes caches via
+        # _ReadParameterMessageString.
+        fresh_helper = winevt_rc.WinevtResourcesHelper(storage_reader, None, 0x0409)
+        self.assertEqual(
+            fresh_helper.GetParameterString(
+                "{11111111-1111-1111-1111-111111111111}", "TestSource", 300
+            ),
+            "Param message",
+        )
+
+        # Storage reader without windows_eventlog_message_string returns None.
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            storage_writer.AddAttributeContainer(provider)
+            helper_no_strings = winevt_rc.WinevtResourcesHelper(
+                storage_writer, None, 0x0409
+            )
+            self.assertIsNone(
+                helper_no_strings.GetMessageString(
+                    "{11111111-1111-1111-1111-111111111111}", "TestSource", 100, None
+                )
+            )
+            self.assertIsNone(
+                helper_no_strings.GetParameterString(
+                    "{11111111-1111-1111-1111-111111111111}", "TestSource", 100
+                )
+            )
+        finally:
+            storage_writer.Close()
 
 
 if __name__ == "__main__":

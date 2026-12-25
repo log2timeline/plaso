@@ -37,8 +37,8 @@ class SELinuxLogEventData(events.EventData):
           account name, where user_identifier is the numeric user identifier of
           the process that caused the event, which is typically a different
           user, such as the user running "su".
-      architecture (str): CPU architecture (arch); the resolved name (e.g.
-          "x86_64") when the record is ENRICHED, otherwise the raw value.
+      architecture (str): CPU architecture (arch); the resolved name (for
+          example "x86_64") when the record is ENRICHED, otherwise the raw value.
       audit_login_identifier (str): audit login identifier (auid), the login
           user identifier that is retained across su and sudo, or None if unset.
       audit_rule_keys (list[str]): keys (key) of the audit rule that triggered

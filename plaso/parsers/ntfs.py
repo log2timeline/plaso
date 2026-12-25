@@ -68,11 +68,11 @@ class NTFSUSNChangeEventData(events.EventData):
 
     Attributes:
       file_attribute_flags (int): NTFS file attribute flags.
-      filename (str): name of the file associated with the event.
       file_reference (int): NTFS file reference.
-      parent_file_reference (int): NTFS file reference of the parent.
+      filename (str): name of the file associated with the event.
       offset (int): offset of the USN record relative to the start of the $J data
           stream, from which the event data was extracted.
+      parent_file_reference (int): NTFS file reference of the parent.
       update_reason_flags (int): update reason flags.
       update_sequence_number (int): update sequence number.
       update_source_flags (int): update source flags.

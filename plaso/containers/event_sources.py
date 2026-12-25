@@ -7,8 +7,8 @@ from acstore.containers import manager
 class EventSource(interface.AttributeContainer):
     """Event source attribute container.
 
-    The event source object contains information about where a specific
-    event originates e.g. a file, the $STANDARD_INFORMATION MFT attribute,
+    The event source object contains information about where a specific event
+    originates, for example a file, the $STANDARD_INFORMATION MFT attribute,
     or Application Compatibility cache.
 
     Attributes:

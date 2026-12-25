@@ -25,12 +25,12 @@ class USBStorDeviceInstanceEventData(events.EventData):
       device_last_removal_time (dfdatetime.DateTimeValues): date and time of the removal
           insertion.
       device_type (str): type of USB device.
-      key_path (str): Windows Registry key path.
       driver_first_installation_time (dfdatetime.DateTimeValues): date and time of when
           the device instance was first installed in the system
       driver_last_installation_time (dfdatetime.DateTimeValues): date and time of when
           the current device instance was installed in the system.
       firmware_time (dfdatetime.DateTimeValues): date and time of the firmware.
+      key_path (str): Windows Registry key path.
       product (str): product of the USB device.
       revision (str): revision number of the USB device.
       vendor (str): vendor of the USB device.

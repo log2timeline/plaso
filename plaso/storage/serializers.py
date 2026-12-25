@@ -20,7 +20,7 @@ class JSONDateTimeAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dfdatetime.DateTimeValues: runtime value.
         """
-        return dfdatetime_serializer.Serializer.ConvertDictToDateTimeValues(value)
+        return dfdatetime_serializer.Serializer.ConvertJSONToDateTimeValues(value)
 
     def SerializeValue(self, value):
         """Serializes a value.
@@ -31,7 +31,7 @@ class JSONDateTimeAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dict[str, object]: serialized value.
         """
-        return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict(value)
+        return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON(value)
 
 
 class JSONPathSpecAttributeSerializer(acstore_interface.AttributeSerializer):
@@ -89,6 +89,42 @@ class JSONPathSpecAttributeSerializer(acstore_interface.AttributeSerializer):
             json_dict["location"] = location
 
         return json_dict
+
+
+class JSONPathSpecListAttributeSerializer(acstore_interface.AttributeSerializer):
+    """JSON path specification list attribute serializer."""
+
+    def __init__(self):
+        """Initializes a JSON path specification list attribute serializer."""
+        super().__init__()
+        self._path_spec_serializer = JSONPathSpecAttributeSerializer()
+
+    def DeserializeValue(self, value):
+        """Deserializes a value.
+
+        Args:
+          value (list[dict[str, object]]): serialized value.
+
+        Returns:
+          list[dfvfs.PathSpec]: runtime value.
+        """
+        return [
+            self._path_spec_serializer.DeserializeValue(path_spec_dict)
+            for path_spec_dict in value
+        ]
+
+    def SerializeValue(self, value):
+        """Serializes a value.
+
+        Args:
+          value (list[dfvfs.PathSpec]): runtime value.
+
+        Returns:
+          list[dict[str, object]]: serialized value.
+        """
+        return [
+            self._path_spec_serializer.SerializeValue(path_spec) for path_spec in value
+        ]
 
 
 class JSONValueListAttributeSerializer(acstore_interface.AttributeSerializer):

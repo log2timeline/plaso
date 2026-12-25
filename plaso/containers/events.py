@@ -32,9 +32,10 @@ def CalculateEventDataStreamHashAttributes(event_data_stream):
             attribute_value = attribute_value.comparable
 
         elif not isinstance(attribute_value, (bool, float, int, list, str)):
+            value_type = type(attribute_value)
             raise RuntimeError(
                 f"Unsupported attribute: {attribute_name:s} value type: "
-                f"{type(attribute_value)!s}"
+                f"{value_type!s}"
             )
 
         try:
@@ -68,15 +69,19 @@ def CalculateEventValuesHash(
     """
     attributes = [f"data_type: {event_data.data_type:s}"]
 
+    ignored_attributes = EventData.EVENT_VALUES_HASH_IGNORED_ATTRIBUTES
+    scalar_types = EventData.EVENT_VALUES_HASH_SCALAR_TYPES
+
     for attribute_name, attribute_value in sorted(event_data.GetAttributes()):
-        if attribute_value is None or attribute_name in (
-            "_corrupted",
-            "_event_data_stream_identifier",
-            "_event_values_hash",
-            "_parser_chain",
-            "_recovered",
-            "data_type",
-        ):
+        if attribute_name in ignored_attributes:
+            continue
+
+        # Values of scalar types, other than subclasses, are added directly.
+        if type(attribute_value) in scalar_types:
+            attributes.append(f"{attribute_name:s}: {attribute_value!s}")
+            continue
+
+        if attribute_value is None:
             continue
 
         # Ignore date and time values.
@@ -91,9 +96,10 @@ def CalculateEventValuesHash(
             continue
 
         if not isinstance(attribute_value, (bool, float, int, list, str)):
+            value_type = type(attribute_value)
             raise RuntimeError(
                 f"Unsupported attribute: {attribute_name:s} value type: "
-                f"{type(attribute_value)!s}"
+                f"{value_type!s}"
             )
 
         try:
@@ -127,8 +133,9 @@ class DateLessLogHelper(interface.AttributeContainer):
       last_relative_date (list[int, int, int]): last relative date determined by
           the date-less log helper. The date is a tuple of year, month and day of
           month.
-      latest_date (List[int]): latest possible date the event data stream was
-          created. The date is a tuple of year, month and day of month.
+      latest_date (list[int, int, int]): latest possible date the event data
+          stream was created. The date is a tuple of year, month and day of
+          month.
     """
 
     CONTAINER_TYPE = "date_less_log_helper"
@@ -246,6 +253,21 @@ class EventData(interface.AttributeContainer):
         "_parser_chain",
         "_recovered",
     ]
+
+    # Names of the attributes that are not part of the event values hash.
+    EVENT_VALUES_HASH_IGNORED_ATTRIBUTES = frozenset(
+        [
+            "_corrupted",
+            "_event_data_stream_identifier",
+            "_event_values_hash",
+            "_parser_chain",
+            "_recovered",
+            "data_type",
+        ]
+    )
+
+    # Types of attribute values that are always part of the event values hash.
+    EVENT_VALUES_HASH_SCALAR_TYPES = frozenset([bool, float, int, str])
 
     def __init__(self, data_type=None):
         """Initializes an event data attribute container.
@@ -466,7 +488,8 @@ class EventTag(interface.AttributeContainer):
           ValueError: if a label is malformed.
         """
         if not isinstance(label, str):
-            raise TypeError(f"label is not a string type. Is {type(label)!s}")
+            label_type = type(label)
+            raise TypeError(f"label is not a string type. Is {label_type!s}")
 
         if not self._VALID_LABEL_REGEX.match(label):
             raise ValueError(

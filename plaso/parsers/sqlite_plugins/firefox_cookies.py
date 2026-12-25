@@ -18,8 +18,8 @@ class FirefoxCookieEventData(events.EventData):
       creation_time (dfdatetime.DateTimeValues): date and time the cookie was created.
       data (str): cookie data.
       expiration_time (dfdatetime.DateTimeValues): date and time the cookie expires.
-      httponly (bool): True if the cookie cannot be accessed through client side script.
       hostname (str): name of the host or domain the cookie is tied to.
+      httponly (bool): True if the cookie cannot be accessed through client side script.
       offset (str): identifier of the row, from which the event data was extracted.
       path (str): URI of the page that set the cookie.
       query (str): SQL query that was used to obtain the event data.

@@ -13,8 +13,8 @@ from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import serializer as dfdatetime_serializer
 
 from dfvfs.lib import definitions as dfvfs_definitions
-from dfvfs.path import path_spec as dfvfs_path_spec
 from dfvfs.path import factory as dfvfs_path_spec_factory
+from dfvfs.path import path_spec as dfvfs_path_spec
 
 # The following import is needed to make sure TSKTime is registered with the dfDateTime
 # factory.
@@ -28,6 +28,9 @@ schema_helper.SchemaHelper.RegisterDataTypes(
             "json": serializers.JSONDateTimeAttributeSerializer()
         },
         "dfvfs.PathSpec": {"json": serializers.JSONPathSpecAttributeSerializer()},
+        "List[dfvfs.PathSpec]": {
+            "json": serializers.JSONPathSpecListAttributeSerializer()
+        },
         "List[int]": {"json": serializers.JSONValueListAttributeSerializer()},
         "List[str]": {"json": serializers.JSONValueListAttributeSerializer()},
     }
@@ -295,7 +298,7 @@ class JSONAttributeContainerSerializer(
                 "bytes": cls._ConvertJSONToBytes,
                 "collections.Counter": cls._ConvertJSONToCollectionsCounter,
                 "DateTimeValues": (
-                    dfdatetime_serializer.Serializer.ConvertDictToDateTimeValues
+                    dfdatetime_serializer.Serializer.ConvertJSONToDateTimeValues
                 ),
                 "PathSpec": cls._ConvertJSONToPathSpec,
                 "tuple": cls._ConvertJSONToTuple,
@@ -493,7 +496,7 @@ class JSONAttributeContainerSerializer(
 
         elif isinstance(attribute_value, dfdatetime_interface.DateTimeValues):
             convert_function = (
-                dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict
+                dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON
             )
 
         elif isinstance(attribute_value, dfvfs_path_spec.PathSpec):
@@ -585,7 +588,7 @@ class JSONAttributeContainerSerializer(
             return attribute_container
 
         if isinstance(attribute_container, dfdatetime_interface.DateTimeValues):
-            return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict(
+            return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON(
                 attribute_container
             )
 

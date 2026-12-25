@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the SAM Users Account information plugin."""
 
+import struct
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
+
+from plaso.lib import errors
 from plaso.parsers.winreg_plugins import sam_users
 
 from tests.parsers.winreg_plugins import test_lib
@@ -59,6 +64,83 @@ class SAMUsersWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testErrorAndCorruptPaths(self):
+        """Tests error handling for missing/corrupt SAM Users keys and values."""
+        plugin = sam_users.SAMUsersWindowsRegistryPlugin()
+
+        # pylint: disable=protected-access
+        # _ParseFValue missing and truncated.
+        empty_user_key = dfwinreg_fake.FakeWinRegistryKey("000001F4")
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseFValue(empty_user_key)
+
+        bad_f_key = dfwinreg_fake.FakeWinRegistryKey("000001F4")
+        bad_f_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "F", data=b"\x01\x02", data_type=dfwinreg_definitions.REG_BINARY
+            )
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseFValue(bad_f_key)
+
+        # _ParseVValueString with invalid UTF-16LE surrogate triggers warning.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        descriptor = type("Descriptor", (), {"offset": 0, "size": 2})()
+        v_data = b"\x00" * 0xCC + b"\x00\xd8"
+        decoded, corrupted = plugin._ParseVValueString(
+            parser_mediator, v_data, descriptor
+        )
+        self.assertTrue(corrupted)
+        self.assertIn("\\", decoded)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Missing Names subkey produces warning and returns.
+        users_no_names = dfwinreg_fake.FakeWinRegistryKey("Users")
+        storage_writer = self._ParseKeyWithPlugin(users_no_names, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Subkeys with missing F, missing V, and corrupt V produce warnings.
+        users_key = dfwinreg_fake.FakeWinRegistryKey("Users")
+        users_key.AddSubkey("Names", dfwinreg_fake.FakeWinRegistryKey("Names"))
+
+        subkey_no_f = dfwinreg_fake.FakeWinRegistryKey("000001F4")
+        users_key.AddSubkey("000001F4", subkey_no_f)
+
+        valid_f_data = b"\x00" * 80
+        subkey_no_v = dfwinreg_fake.FakeWinRegistryKey("000001F5")
+        subkey_no_v.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "F", data=valid_f_data, data_type=dfwinreg_definitions.REG_BINARY
+            )
+        )
+        users_key.AddSubkey("000001F5", subkey_no_v)
+
+        subkey_bad_v = dfwinreg_fake.FakeWinRegistryKey("000001F6")
+        subkey_bad_v.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "F", data=valid_f_data, data_type=dfwinreg_definitions.REG_BINARY
+            )
+        )
+        subkey_bad_v.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "V",
+                data=struct.pack("<I", 1),
+                data_type=dfwinreg_definitions.REG_BINARY,
+            )
+        )
+        users_key.AddSubkey("000001F6", subkey_bad_v)
+
+        storage_writer = self._ParseKeyWithPlugin(users_key, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

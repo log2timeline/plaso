@@ -88,8 +88,8 @@ class TLNFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
 
         self.assertEqual(notes_string, "File: OS: /var/log/syslog.1 inode: 12345678")
 
-    def test_FormatTimestamp(self):
-        """Tests the __FormatTimestamp function."""
+    def testFormatTimestamp(self):
+        """Tests the _FormatTimestamp function."""
         output_mediator = self._CreateOutputMediator()
         formatting_helper = tln.TLNFieldFormattingHelper()
 
@@ -169,6 +169,12 @@ class TLNOutputModuleTest(test_lib.OutputModuleTestCase):
         )
 
         self.assertEqual(field_values, expected_field_values)
+
+        # A double quote is not escaped in TLN output.
+        sanitized_field = output_module._event_formatting_helper._SanitizeField(
+            'say "hello"'
+        )
+        self.assertEqual(sanitized_field, 'say "hello"')
 
     def testWriteHeader(self):
         """Tests the WriteHeader function."""

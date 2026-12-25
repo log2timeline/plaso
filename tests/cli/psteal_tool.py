@@ -1,16 +1,47 @@
 #!/usr/bin/env python3
 """Tests for the psteal CLI tool."""
 
+import argparse
 import os
+import sys
 import unittest
 
 from dfvfs.resolver import resolver as dfvfs_resolver
 
 from plaso.cli import psteal_tool
+from plaso.cli import views
 from plaso.lib import errors
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class TestPstealTool(psteal_tool.PstealTool):
+    """PstealTool for testing."""
+
+    def __init__(self, output_writer=None):
+        """Initializes a CLI tool.
+
+        Args:
+          output_writer (Optional[CLIOutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(output_writer=output_writer)
+        self.print_user_warning_calls = []
+        self.wait_user_warning_calls = 0
+
+    def _PrintUserWarning(self, warning_text):
+        """Records a user warning without writing to stderr.
+
+        Args:
+          warning_text (str): text used to warn the user.
+        """
+        self.print_user_warning_calls.append(warning_text)
+        self._has_user_warning = True
+
+    def _WaitUserWarning(self):
+        """Records a wait user warning call without sleeping."""
+        self.wait_user_warning_calls += 1
 
 
 class PstealToolTest(test_lib.CLIToolTestCase):
@@ -111,15 +142,78 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
     def testParseArguments(self):
         """Tests the ParseArguments function."""
+        # Disable terminal colors otherwise the test fails due argparse using colors.
+        os.environ["NO_COLOR"] = "1"
+
         output_writer = test_lib.TestOutputWriter(encoding="utf-8")
         test_tool = psteal_tool.PstealTool(output_writer=output_writer)
 
-        # Test ParseArguments with no output file nor source.
+        # Test ParseArguments with no output file and no source.
         result = test_tool.ParseArguments([])
         self.assertFalse(result)
+
         output = output_writer.ReadOutput()
-        expected_error = "ERROR: Missing source path."
+        self.assertIn("ERROR: Missing source path.", output)
+
+        # Test ParseArguments with multiple output formats. The output modules
+        # arguments helper reads the output format from sys.argv.
+        test_file_path = self._GetTestFilePath(["syslog"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            arguments = [
+                "--source",
+                test_file_path,
+                "-o",
+                "dynamic,xlsx",
+                "-w",
+                os.path.join(temp_directory, "output.txt"),
+            ]
+
+            original_argv = sys.argv
+            sys.argv = ["psteal.py"] + arguments
+            try:
+                result = test_tool.ParseArguments(arguments)
+            finally:
+                sys.argv = original_argv
+
+        self.assertFalse(result)
+        output = output_writer.ReadOutput()
+        expected_error = "ERROR: Unsupported output format: dynamic,xlsx."
         self.assertIn(expected_error, output)
+
+        # Test UnicodeEncodeError while parsing arguments.
+        def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        original_parse_args = argparse.ArgumentParser.parse_args
+        argparse.ArgumentParser.parse_args = _RaiseUnicodeEncodeError
+        try:
+            result = test_tool.ParseArguments(["--help"])
+        finally:
+            argparse.ArgumentParser.parse_args = original_parse_args
+        self.assertFalse(result)
+        output = output_writer.ReadOutput()
+        self.assertIn("usage:", output)
+
+        # Test successful ParseArguments with list option, markdown, and ASCII warning.
+        test_tool = TestPstealTool(output_writer=output_writer)
+        test_tool.preferred_encoding = "ascii"
+        result = test_tool.ParseArguments(["--parsers", "list", "--use-markdown"])
+        self.assertTrue(result)
+        self.assertTrue(test_tool.list_parsers_and_plugins)
+        self.assertEqual(
+            test_tool._views_format_type, views.ViewsFactory.FORMAT_TYPE_MARKDOWN
+        )
+        self.assertEqual(len(test_tool.print_user_warning_calls), 1)
+        self.assertEqual(test_tool.wait_user_warning_calls, 1)
+
+        # Test list_output_modules early return.
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        options = test_lib.TestOptions()
+        options.output_format = "list"
+        test_tool.ParseOptions(options)
+        self.assertTrue(test_tool.list_output_modules)
 
     def testExtractEventsFromSourceDirectory(self):
         """Tests the ExtractEventsFromSources function on a directory."""
@@ -427,6 +521,29 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
         output = output_writer.ReadOutput()
         self.assertIn("Processing completed.", output)
+
+    def testProcessStorageUnsupportedAndQuiet(self):
+        """Tests ProcessStorage with unsupported format and quiet mode."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            unsupported_path = os.path.join(temp_directory, "unsupported.plaso")
+            with open(unsupported_path, "wb") as file_object:
+                file_object.write(b"not a plaso storage file")
+
+            test_tool._storage_file_path = unsupported_path
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ProcessStorage()
+
+        test_tool._storage_file_path = test_file_path
+        test_tool._output_format = "null"
+        test_tool._quiet_mode = True
+        test_tool.ProcessStorage()
+        self.assertEqual(output_writer.ReadOutput(), "")
 
 
 if __name__ == "__main__":

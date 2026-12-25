@@ -544,11 +544,11 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
     def testGetArgumentsWithLargeArgumentCount(self):
         """Tests the _GetArguments function with a large argument count.
 
-        An EXECVE record stores its argument count (argc) separately from the
-        individual argument fields (a0 .. aN). This test builds a record whose
-        argc is far larger than the number of argument fields actually present
-        and verifies that only the argument fields present in the record are
-        read and that the command line is still assembled correctly.
+        An EXECVE record stores its argument count (argc) separately from the individual
+        argument fields (a0 .. aN). This test builds a record whose argc is far larger
+        than the number of argument fields actually present and verifies that only the
+        argument fields present in the record are read and that the command line is
+        still assembled correctly.
         """
         plugin = TestSELinuxTextPlugin()
         parser_mediator = parsers_mediator.ParserMediator()

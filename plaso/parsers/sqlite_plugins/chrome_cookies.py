@@ -18,8 +18,8 @@ class ChromeCookieEventData(events.EventData):
       creation_time (dfdatetime.DateTimeValues): date and time the cookie was created.
       data (str): value of the cookie.
       expiration_time (dfdatetime.DateTimeValues): date and time the cookie expires.
-      httponly (bool): True if the cookie cannot be accessed through client side script.
       hostname (str): name of the host or domain the cookie is tied to.
+      httponly (bool): True if the cookie cannot be accessed through client side script.
       path (str): path where the cookie got set.
       persistent (bool): True if the cookie is persistent.
       query (str): SQL query that was used to obtain the event data.

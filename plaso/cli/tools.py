@@ -5,8 +5,8 @@ import codecs
 import datetime
 import locale
 import sys
-import time
 import textwrap
+import time
 
 import pytz
 
@@ -522,6 +522,10 @@ class CLIOutputWriter:
         super().__init__()
         self._encoding = encoding
 
+    def Flush(self):
+        """Flushes buffered data to the output."""
+        return
+
     @abc.abstractmethod
     def Write(self, string):
         """Writes a string to the output.
@@ -602,7 +606,7 @@ class StdinInputReader(FileObjectInputReader):
 class FileObjectOutputWriter(CLIOutputWriter):
     """File object command line interface output writer.
 
-    This output writer relies on the file-like object having a write method.
+    This output writer relies on the file-like object having flush and write methods.
     """
 
     def __init__(self, file_object, encoding="utf-8"):
@@ -615,6 +619,10 @@ class FileObjectOutputWriter(CLIOutputWriter):
         super().__init__(encoding=encoding)
         self._errors = "strict"
         self._file_object = file_object
+
+    def Flush(self):
+        """Flushes buffered data to the output."""
+        self._file_object.flush()
 
     def Write(self, string):
         """Writes a string to the output.
@@ -650,6 +658,10 @@ class StdoutOutputWriter(FileObjectOutputWriter):
           encoding (Optional[str]): output encoding.
         """
         super().__init__(sys.stdout, encoding=encoding)
+
+    def Flush(self):
+        """Flushes buffered data to the output."""
+        sys.stdout.flush()
 
     def Write(self, string):
         """Writes a string to the output.

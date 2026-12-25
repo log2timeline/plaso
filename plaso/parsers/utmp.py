@@ -1,6 +1,7 @@
 """Parser for Linux utmp files."""
 
 import os
+import re
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
@@ -23,8 +24,8 @@ class UtmpEventData(events.EventData):
       offset (int): offset of the utmp record relative to the start of the file, from
            which the event data was extracted.
       pid (int): process identifier (PID).
-      terminal_identifier (int): inittab identifier.
       terminal (str): type of terminal.
+      terminal_identifier (int): inittab identifier.
       username (str): user name.
       written_time (dfdatetime.DateTimeValues): entry written date and time.
     """
@@ -75,6 +76,9 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
     # The largest ut_type value used when validating a record. ACCOUNTING (9) is
     # defined but not written in practice.
     _MAXIMUM_VALIDATION_TYPE = 8
+
+    # Control characters that are not expected in the terminal and username strings.
+    _CONTROL_CHARACTERS_RE = re.compile(b"[\x01-\x1f\x7f]")
 
     def _ReadEntry(self, parser_mediator, file_object, file_offset, entry_map):
         """Reads an utmp entry.
@@ -194,6 +198,13 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         ):
             return False
 
+        # The terminal and username strings are not expected to contain control
+        # characters. Files that are not utmp files, such as Windows shim database
+        # (SDB) files, typically contain binary data in these strings.
+        for byte_string in (entry.terminal, entry.username):
+            if self._CONTROL_CHARACTERS_RE.search(byte_string.split(b"\x00")[0]):
+                return False
+
         return True
 
     def _CountValidEntries(self, file_object, entry_map, entry_size, file_size):
@@ -234,7 +245,7 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         """Determines the record layout of a utmp file.
 
         The record layout is one of the 32-bit little-endian (384-byte),
-        64-bit little-endian (400-byte) or 64-bit big-endian (400-byte, e.g.
+        64-bit little-endian (400-byte) or 64-bit big-endian (400-byte, such as
         s390x) layouts. They are told apart by reading the first records with
         each: a record read with the wrong layout misaligns, or reads its
         integers in the wrong byte order, and violates the record invariants. A

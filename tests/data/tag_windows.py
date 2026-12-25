@@ -9,8 +9,8 @@ from plaso.lib import definitions
 from plaso.parsers import filestat
 from plaso.parsers import winevt
 from plaso.parsers import winevtx
-from plaso.parsers import winlnk
 from plaso.parsers import winjob
+from plaso.parsers import winlnk
 from plaso.parsers import winprefetch
 from plaso.parsers.bencode_plugins import utorrent
 from plaso.parsers.olecf_plugins import summary

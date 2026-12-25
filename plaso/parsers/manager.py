@@ -67,6 +67,7 @@ class ParsersManager:
                 pattern_offset = signature.offset
 
                 if pattern_offset is None:
+                    pattern_offset = 0
                     signature_flags = pysigscan.signature_flags.NO_OFFSET
                 elif pattern_offset < 0:
                     pattern_offset *= -1
@@ -252,7 +253,7 @@ class ParsersManager:
                     data_format = getattr(plugin_class, "DATA_FORMAT", "")
                     if data_format:
                         if data_format.endswith(" file"):
-                            description = f"Parser for {data_format}s."
+                            description = f"Parser for {data_format:s}s."
                         else:
                             description = f"Parser for {data_format:s}."
 
@@ -315,7 +316,7 @@ class ParsersManager:
             data_format = getattr(parser_class, "DATA_FORMAT", "")
             if data_format:
                 if data_format.endswith(" file"):
-                    description = f"Parser for {data_format}s."
+                    description = f"Parser for {data_format:s}s."
                 else:
                     description = f"Parser for {data_format:s}."
 

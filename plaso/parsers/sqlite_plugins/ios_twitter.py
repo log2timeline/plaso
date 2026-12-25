@@ -1,4 +1,3 @@
-# -*- coding:utf-8 -*-
 """SQLite parser plugin for Twitter on iOS 8+ database files."""
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -16,8 +15,8 @@ class IOSTwitterContactEventData(events.EventData):
           created.
       description (str): description of the profile.
       followers_count (int): number of accounts following the contact.
-      following_count (int): number of accounts the contact is following.
       following (int): 1 if the contact is following the user's account, 0 if not.
+      following_count (int): number of accounts the contact is following.
       location (str): location of the profile.
       modification_time (dfdatetime.DateTimeValues): date and time the contact was
           last modified.

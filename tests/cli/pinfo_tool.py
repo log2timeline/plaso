@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Tests for the pinfo CLI tool."""
 
+import argparse
+import collections
 import json
 import os
 import unittest
+import uuid
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
 from plaso.cli import pinfo_tool
+from plaso.containers import analysis_results
 from plaso.containers import artifacts
 from plaso.containers import counts
+from plaso.containers import event_sources
 from plaso.containers import events
+from plaso.containers import reports
+from plaso.containers import sessions
+from plaso.containers import warnings
 from plaso.engine import path_helper
 from plaso.lib import definitions
 from plaso.lib import errors
@@ -19,6 +27,38 @@ from plaso.storage import factory as storage_factory
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class TestPinfoTool(pinfo_tool.PinfoTool):
+    """PinfoTool for testing."""
+
+    def __init__(self, output_writer=None):
+        """Initializes a CLI tool.
+
+        Args:
+          output_writer (Optional[CLIOutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(output_writer=output_writer)
+        self.analysis_reports_counter = None
+        self.analysis_reports_reader = None
+
+    def _CalculateStorageCounters(self, storage_reader):
+        """Calculates the counters of the entire storage.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+
+        Returns:
+          dict[str, collections.Counter]: storage counters.
+        """
+        storage_counters = super()._CalculateStorageCounters(storage_reader)
+        if (
+            self.analysis_reports_reader is not None
+            and storage_reader is self.analysis_reports_reader
+        ):
+            storage_counters["analysis_reports"] = self.analysis_reports_counter
+        return storage_counters
 
 
 class PinfoToolTest(test_lib.CLIToolTestCase):
@@ -57,7 +97,7 @@ text/syslog_traditional : 0 (2)
 ******************* Pathspecs with most extraction warnings ********************
 Number of warnings : Pathspec
 --------------------------------------------------------------------------------
-             0 (2) : type: OS, location: /tmp/test/test_data/syslog/syslog\\x0a
+             0 (2) : type: OS, location: /tmp/test/test_data/syslog/syslog
 --------------------------------------------------------------------------------
 
 
@@ -104,7 +144,7 @@ text/syslog_traditional : 2 (0)
 ******************* Pathspecs with most extraction warnings ********************
 Number of warnings : Pathspec
 --------------------------------------------------------------------------------
-             2 (0) : type: OS, location: /tmp/test/test_data/syslog/syslog\\x0a
+             2 (0) : type: OS, location: /tmp/test/test_data/syslog/syslog
 --------------------------------------------------------------------------------
 
 
@@ -120,8 +160,78 @@ repeated : 4 (0)
 Storage files are different.
 """
 
-    # TODO: add test for _CalculateStorageCounters.
-    # TODO: add test for _CompareStores.
+    def testCalculateStorageCounters(self):
+        """Tests the _CalculateStorageCounters function."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_tool = pinfo_tool.PinfoTool()
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+            storage_counters = test_tool._CalculateStorageCounters(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        self.assertEqual(
+            sorted(storage_counters.keys()),
+            [
+                "analysis_reports",
+                "data_types",
+                "event_labels",
+                "extraction_warnings_by_parser_chain",
+                "extraction_warnings_by_path_spec",
+                "parsers",
+                "recovery_warnings_by_parser_chain",
+                "recovery_warnings_by_path_spec",
+                "timelining_warnings_by_parser_chain",
+                "timelining_warnings_by_path_spec",
+            ],
+        )
+
+        parsers_counter = storage_counters["parsers"]
+        self.assertEqual(parsers_counter["filestat"].number_of_events, 6)
+        self.assertEqual(parsers_counter["total"].number_of_events, 38)
+
+        warnings_counter = storage_counters["extraction_warnings_by_parser_chain"]
+        self.assertEqual(
+            {key: value.number_of_events for key, value in warnings_counter.items()},
+            {"text/syslog_traditional": 2},
+        )
+
+        self.assertEqual(storage_counters["recovery_warnings_by_path_spec"], {})
+
+    def testCompareStoresWithStorageReaders(self):
+        """Tests the _CompareStores function."""
+        test_file_path1 = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path1)
+
+        test_file_path2 = self._GetTestFilePath(["pinfo_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path2)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+
+        storage_reader = test_tool._GetStorageReader(test_file_path1)
+        compare_storage_reader = test_tool._GetStorageReader(test_file_path2)
+        try:
+            result = test_tool._CompareStores(storage_reader, storage_reader)
+            self.assertTrue(result)
+
+            output = output_writer.ReadOutput()
+            self.assertEqual(output, "")
+
+            result = test_tool._CompareStores(storage_reader, compare_storage_reader)
+            self.assertFalse(result)
+
+        finally:
+            compare_storage_reader.Close()
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Events generated per data type", output)
+        self.assertIn("syslog:line : 26 (0)", output)
 
     def testGenerateAnalysisResultsReportAsJSON(self):
         """Tests the _GenerateAnalysisResultsReport function."""
@@ -658,6 +768,232 @@ Storage files are different.
         with self.assertRaises(errors.BadConfigOption):
             test_tool._GetStorageReader("bogus.plaso")
 
+    def _CreateCounter(self, container_class, number_of_events_per_key):
+        """Creates a counter for testing.
+
+        Args:
+          container_class (type): count attribute container class.
+          number_of_events_per_key (dict[str, int]): number of events per key.
+
+        Returns:
+          collections.Counter: counter with a count container per key.
+        """
+        counter = collections.Counter()
+        for key, number_of_events in number_of_events_per_key.items():
+            counter[key] = container_class(number_of_events=number_of_events)
+
+        return counter
+
+    def testPrintAnalysisReportCounter(self):
+        """Tests the _PrintAnalysisReportCounter function."""
+        analysis_reports_counter = self._CreateCounter(
+            counts.WarningCount, {"tagging": 2, "total": 2}
+        )
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        test_tool._output_format = "json"
+        test_tool._PrintAnalysisReportCounter(analysis_reports_counter)
+
+        output = output_writer.ReadOutput()
+        json_dict = json.loads(f"{{{output:s}}}")
+        self.assertEqual(json_dict, {"analysis_reports": {"tagging": 2, "total": 2}})
+
+        test_tool._output_format = "text"
+        test_tool._PrintAnalysisReportCounter(
+            analysis_reports_counter, session_identifier="session1"
+        )
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Reports generated per plugin: session1", output)
+        self.assertIn("tagging : 2", output)
+        self.assertIn("  Total : 2", output)
+
+        test_tool._PrintAnalysisReportCounter(collections.Counter())
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "")
+
+    def testPrintAnalysisReportsDetails(self):
+        """Tests the _PrintAnalysisReportsDetails function."""
+        test_file_path1 = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path1)
+
+        test_file_path2 = self._GetTestFilePath(["pinfo_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path2)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+
+        storage_reader = test_tool._GetStorageReader(test_file_path1)
+        try:
+            test_tool._PrintAnalysisReportsDetails(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Analysis report: 0", output)
+        self.assertIn("Analysis report: 1", output)
+        self.assertIn("  Name plugin : tagging", output)
+        self.assertIn(" Event filter : N/A", output)
+        self.assertIn("     repeated : 2", output)
+
+        storage_reader = test_tool._GetStorageReader(test_file_path2)
+        try:
+            test_tool._PrintAnalysisReportsDetails(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "\nNo analysis reports stored.\n")
+
+    def testPrintEventLabelsCounter(self):
+        """Tests the _PrintEventLabelsCounter function."""
+        event_labels_counter = self._CreateCounter(
+            counts.EventLabelCount, {"exit1": 2, "total": 2}
+        )
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        test_tool._output_format = "json"
+        test_tool._PrintEventLabelsCounter(event_labels_counter)
+
+        output = output_writer.ReadOutput()
+        json_dict = json.loads(f"{{{output:s}}}")
+        self.assertEqual(json_dict, {"event_labels": {"exit1": 2, "total": 2}})
+
+        test_tool._output_format = "text"
+        test_tool._PrintEventLabelsCounter(event_labels_counter)
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Event tags generated per label", output)
+        self.assertIn("exit1 : 2", output)
+        self.assertIn("Total : 2", output)
+
+        test_tool._PrintEventLabelsCounter(collections.Counter())
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "\nNo events labels stored.\n")
+
+        test_tool._PrintEventLabelsCounter(
+            collections.Counter(), session_identifier="session1"
+        )
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "")
+
+        test_tool._output_format = "markdown"
+        test_tool._PrintEventLabelsCounter(collections.Counter())
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "## Event tags generated per label\n\nN/A\n\n")
+
+    def testPrintParsersCounter(self):
+        """Tests the _PrintParsersCounter function."""
+        parsers_counter = self._CreateCounter(
+            counts.ParserCount, {"filestat": 3, "total": 3}
+        )
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        test_tool._output_format = "json"
+        test_tool._PrintParsersCounter(parsers_counter)
+
+        output = output_writer.ReadOutput()
+        json_dict = json.loads(f"{{{output:s}}}")
+        self.assertEqual(json_dict, {"parsers": {"filestat": 3, "total": 3}})
+
+        # A session identifier prefixes the JSON output with a separator.
+        test_tool._PrintParsersCounter(parsers_counter, session_identifier="session1")
+
+        output = output_writer.ReadOutput()
+        self.assertTrue(output.startswith(', "parsers": {'))
+
+        test_tool._output_format = "text"
+        test_tool._PrintParsersCounter(parsers_counter, session_identifier="session1")
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Events generated per parser: session1", output)
+        self.assertIn("filestat : 3", output)
+
+        test_tool._PrintParsersCounter(collections.Counter())
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "\nNo events stored.\n")
+
+        test_tool._output_format = "markdown"
+        test_tool._PrintParsersCounter(collections.Counter())
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "## Events generated per parser\n\nN/A\n\n")
+
+    # TODO: add test for _PrintSessionsDetails.
+
+    def testPrintSessionsOverview(self):
+        """Tests the _PrintSessionsOverview function."""
+        test_file_path = self._GetTestFilePath(["pinfo_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+            test_tool._PrintSessionsOverview(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+        self.assertIn(
+            (
+                "bf263ca6-f352-4480-b06b-d5849ba95d17 : "
+                "2026-07-02T17:48:14.943433+00:00"
+            ),
+            output,
+        )
+
+    def testPrintCounterDifferences(self):
+        """Tests the _PrintCounterDifferences function."""
+        path_spec_key = (
+            "type: OS, location: /cases/image.raw\ntype: TSK, location: /etc/passwd\n"
+        )
+        differences = {path_spec_key: (1, 3)}
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        test_tool._PrintCounterDifferences(
+            differences,
+            column_names=["Number of warnings", "Pathspec"],
+            reverse=True,
+            title="Pathspecs with most extraction warnings",
+        )
+
+        expected_output = "\n".join(
+            [
+                "",
+                (
+                    "******************* Pathspecs with most extraction warnings "
+                    "********************"
+                ),
+                "Number of warnings : Pathspec",
+                "-" * 80,
+                "             1 (3) : type: OS, location: /cases/image.raw",
+                "                   : type: TSK, location: /etc/passwd",
+                "-" * 80,
+                "",
+                "",
+            ]
+        )
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, expected_output)
+
     # TODO: add test for _PrintAnalysisReportCounter.
     # TODO: add test for _PrintAnalysisReportsDetails.
     # TODO: add test for _PrintExtractionWarningsDetails.
@@ -665,9 +1001,108 @@ Storage files are different.
     # TODO: add test for _PrintParsersCounter.
     # TODO: add test for _PrintPreprocessingInformation.
     # TODO: add test for _PrintRecoveryWarningsDetails.
-    # TODO: add test for _PrintSessionsDetails.
+
+    def testPrintSessionsDetailsAsJSON(self):
+        """Tests the _PrintSessionsDetails function with JSON output."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "json"
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+            test_tool._PrintSessionsDetails(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+
+        json_dict = json.loads(f"{{{output:s}}}")
+        json_sessions = json_dict["sessions"]
+        self.assertEqual(len(json_sessions), 4)
+
+        for session in json_sessions.values():
+            self.assertEqual(session["__container_type__"], "session")
+
     # TODO: add test for _PrintSessionsOverview.
+
+    def testPrintSourcesOverviewAsJSON(self):
+        """Tests the _PrintSourcesOverview function with JSON output."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "json"
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+            test_tool._PrintSourcesOverview(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+
+        json_dict = json.loads(f"{{{output:s}}}")
+        json_event_sources = json_dict["event_sources"]
+        self.assertEqual(len(json_event_sources), 2)
+
+        for event_source in json_event_sources.values():
+            self.assertEqual(event_source["__container_type__"], "event_source")
+
     # TODO: add test for _PrintTasksInformation.
+
+    def testPrintSessionsDetailsAsJSONWithSystemConfiguration(self):
+        """Tests the _PrintSessionsDetails function with a system configuration."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "json"
+        test_tool._verbose = True
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=temp_file)
+            try:
+                session = sessions.Session()
+                storage_writer.AddAttributeContainer(session)
+
+                system_configuration = artifacts.SystemConfigurationArtifact(
+                    code_page="cp1252"
+                )
+                system_configuration.hostname = artifacts.HostnameArtifact(
+                    name="WKS-TEST"
+                )
+                storage_writer.AddAttributeContainer(system_configuration)
+
+            finally:
+                storage_writer.Close()
+
+            storage_reader = test_tool._GetStorageReader(temp_file)
+            try:
+                test_tool._PrintSessionsDetails(storage_reader)
+
+            finally:
+                storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+
+        json_dict = json.loads(f"{{{output:s}}}")
+        session_identifier = str(uuid.UUID(hex=session.identifier))
+        self.assertEqual(
+            json_dict["sessions"][session_identifier]["identifier"], session.identifier
+        )
+
+        system_configuration_dict = json_dict["sessions"]["system_configurations"][
+            "system_configuration"
+        ]
+        self.assertEqual(system_configuration_dict["code_page"], "cp1252")
+        self.assertEqual(system_configuration_dict["hostname"]["name"], "WKS-TEST")
 
     def testPrintWarningCountersJSON(self):
         """Tests the _PrintWarningCountersJSON function."""
@@ -738,14 +1173,25 @@ Storage files are different.
 
     def testParseArguments(self):
         """Tests the ParseArguments function."""
+        # Disable terminal colors otherwise the test fails due argparse using colors.
+        os.environ["NO_COLOR"] = "1"
+
         output_writer = test_lib.TestBinaryOutputWriter(encoding="utf-8")
         test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
 
         result = test_tool.ParseArguments([])
         self.assertFalse(result)
 
-        # TODO: check output.
-        # TODO: improve test coverage.
+        output = output_writer.ReadOutput()
+        self.assertTrue(
+            output.startswith(b"ERROR: Missing storage file option.\n\nusage: ")
+        )
+        test_file_path = self._GetTestFilePath(["bogus.plaso"])
+        result = test_tool.ParseArguments([test_file_path])
+        self.assertFalse(result)
+
+        output = output_writer.ReadOutput()
+        self.assertTrue(output.startswith(b"ERROR: No such storage file: "))
 
     def testParseOptions(self):
         """Tests the ParseOptions function."""
@@ -765,7 +1211,32 @@ Storage files are different.
         with self.assertRaises(errors.BadConfigOption):
             test_tool.ParseOptions(options)
 
-        # TODO: improve test coverage.
+        options = test_lib.TestOptions()
+        options.sections = "list"
+
+        test_tool.ParseOptions(options)
+        self.assertTrue(test_tool.list_sections)
+
+        options = test_lib.TestOptions()
+        options.report = "bogus"
+        options.storage_file = test_file_path
+
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ParseOptions(options)
+
+        options = test_lib.TestOptions()
+        options.compare_storage_file = self._GetTestFilePath(["bogus.plaso"])
+        options.storage_file = test_file_path
+
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ParseOptions(options)
+
+        options = test_lib.TestOptions()
+        options.storage_file = test_file_path
+        options.write = test_file_path
+
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ParseOptions(options)
 
     def testPrintStorageInformation(self):
         """Tests the PrintStorageInformation function."""
@@ -793,6 +1264,421 @@ Storage files are different.
         # Compare the output as list of lines which makes it easier to spot
         # differences.
         self.assertEqual(output.split("\n"), expected_output.split("\n"))
+
+    def _CreateRichStorageFile(self, storage_path, include_none_parser_chain=True):
+        """Creates a SQLite storage file populated with diverse containers.
+
+        Args:
+          storage_path (str): path to create the storage file at.
+          include_none_parser_chain (Optional[bool]): True to include an extraction
+              warning with parser_chain set to None.
+        """
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/cases/image.dd"
+        )
+        tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK,
+            inode=12,
+            location="/etc/passwd",
+            parent=os_path_spec,
+        )
+
+        storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+            definitions.DEFAULT_STORAGE_FORMAT
+        )
+        storage_writer.Open(path=storage_path)
+        try:
+            session1 = sessions.Session()
+            session1.artifact_filters = ["FilterA", "FilterB"]
+            session1.enabled_parser_names = ["filestat", "syslog"]
+            session1.completion_time = session1.start_time + 1000000
+            storage_writer.AddAttributeContainer(session1)
+
+            session2 = sessions.Session()
+            storage_writer.AddAttributeContainer(session2)
+
+            storage_writer.AddAttributeContainer(
+                event_sources.EventSource(path_spec=tsk_path_spec)
+            )
+            storage_writer.AddAttributeContainer(
+                event_sources.EventSource(path_spec=os_path_spec)
+            )
+
+            for _ in range(2):
+                storage_writer.AddAttributeContainer(
+                    warnings.ExtractionWarning(
+                        message="ext warn",
+                        parser_chain="syslog",
+                        path_spec=tsk_path_spec,
+                    )
+                )
+                storage_writer.AddAttributeContainer(
+                    warnings.RecoveryWarning(
+                        message="rec warn",
+                        parser_chain="winreg",
+                        path_spec=tsk_path_spec,
+                    )
+                )
+                storage_writer.AddAttributeContainer(
+                    warnings.TimeliningWarning(
+                        message="tl warn",
+                        parser_chain="filestat",
+                        path_spec=tsk_path_spec,
+                    )
+                )
+
+            if include_none_parser_chain:
+                storage_writer.AddAttributeContainer(
+                    warnings.ExtractionWarning(
+                        message="no parser warn",
+                        parser_chain=None,
+                        path_spec=os_path_spec,
+                    )
+                )
+            storage_writer.AddAttributeContainer(
+                warnings.PreprocessingWarning(
+                    message="prep warn 1",
+                    path_spec=tsk_path_spec,
+                    plugin_name="hostname",
+                )
+            )
+            storage_writer.AddAttributeContainer(
+                warnings.PreprocessingWarning(
+                    message="prep warn 2", path_spec=None, plugin_name="timezone"
+                )
+            )
+
+            text_report = reports.AnalysisReport(
+                plugin_name="text_plugin", text="Plain report text"
+            )
+            storage_writer.AddAttributeContainer(text_report)
+
+            sys_config = artifacts.SystemConfigurationArtifact(
+                code_page="cp1252", language="en-US", time_zone="UTC"
+            )
+            sys_config.hostname = artifacts.HostnameArtifact(name="testhost")
+            sys_config.operating_system = "Windows"
+            sys_config.operating_system_product = "Windows 10"
+            sys_config.operating_system_version = "10.0"
+            storage_writer.AddAttributeContainer(sys_config)
+
+            storage_writer.AddAttributeContainer(
+                artifacts.TimeZoneArtifact(name="UTC+2", offset=-120)
+            )
+            storage_writer.AddAttributeContainer(
+                artifacts.TimeZoneArtifact(name="UTC-5", offset=300)
+            )
+            storage_writer.AddAttributeContainer(
+                artifacts.UserAccountArtifact(
+                    username="alice", user_directory="/home/alice"
+                )
+            )
+
+            storage_writer.AddAttributeContainer(
+                analysis_results.BrowserSearchAnalysisResult(
+                    number_of_queries=3, search_engine="Google", search_term="plaso"
+                )
+            )
+            storage_writer.AddAttributeContainer(
+                analysis_results.BrowserSearchAnalysisResult(
+                    number_of_queries=1, search_engine="Bing", search_term=None
+                )
+            )
+            storage_writer.AddAttributeContainer(
+                analysis_results.ChromeExtensionAnalysisResult(
+                    extension="uBlock",
+                    extension_identifier="cjpalhdlnbpafiamejdnhcphjbkeiagm",
+                    username="alice",
+                )
+            )
+            storage_writer.AddAttributeContainer(
+                artifacts.EnvironmentVariableArtifact(name="PATH", value="/usr/bin")
+            )
+            service = artifacts.WindowsServiceConfigurationArtifact(
+                name="WinDefend", service_type=0x10, start_type=2
+            )
+            service.image_path = "C:\\Program Files\\Windows Defender\\MsMpEng.exe"
+            storage_writer.AddAttributeContainer(service)
+
+            storage_writer.AddAttributeContainer(
+                artifacts.WindowsEventLogProviderArtifact(
+                    event_message_files=["%SystemRoot%\\evt.dll"],
+                    identifier="{11111111-1111-1111-1111-111111111111}",
+                    log_source="System",
+                    log_type="Application",
+                    parameter_message_files=["%SystemRoot%\\param.dll"],
+                )
+            )
+            storage_writer.AddAttributeContainer(
+                artifacts.WindowsEventLogProviderArtifact(
+                    identifier="{22222222-2222-2222-2222-222222222222}",
+                    log_source="Security",
+                )
+            )
+
+            stream1 = events.EventDataStream()
+            stream1.path_spec = os_path_spec
+            stream1.sha256_hash = "a" * 64
+            storage_writer.AddAttributeContainer(stream1)
+        finally:
+            storage_writer.Close()
+
+    def testCheckStorageFile(self):
+        """Tests the _CheckStorageFile function."""
+        test_tool = pinfo_tool.PinfoTool()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(temp_directory)
+
+            existing_file = os.path.join(temp_directory, "existing.plaso")
+            with open(existing_file, "wb") as file_object:
+                file_object.write(b"")
+
+            with self.assertLogs("cli", level="WARNING"):
+                test_tool._CheckStorageFile(existing_file, warn_about_existing=True)
+
+        def _AllowAccess(unused_path, unused_mode):
+            return True
+
+        def _DenyAccess(unused_path, unused_mode):
+            return False
+
+        original_access = os.access
+        try:
+            os.access = _AllowAccess
+            test_tool._CheckStorageFile("relative.plaso")
+
+            os.access = _DenyAccess
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile("relative.plaso")
+        finally:
+            os.access = original_access
+
+    def testCompareStoresWarningsAndReports(self):
+        """Tests _CompareStores with recovery, timelining, and report differences."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = TestPinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            rich_path = os.path.join(temp_directory, "rich.plaso")
+            empty_path = os.path.join(temp_directory, "empty.plaso")
+            self._CreateRichStorageFile(rich_path, include_none_parser_chain=False)
+
+            empty_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            empty_writer.Open(path=empty_path)
+            empty_writer.Close()
+
+            reader1 = test_tool._GetStorageReader(rich_path)
+            reader2 = test_tool._GetStorageReader(empty_path)
+            try:
+                test_tool.analysis_reports_reader = reader1
+                test_tool.analysis_reports_counter = self._CreateCounter(
+                    counts.WarningCount, {"tagging": 1}
+                )
+                identical = test_tool._CompareStores(reader1, reader2)
+            finally:
+                reader2.Close()
+                reader1.Close()
+
+        self.assertFalse(identical)
+        output = output_writer.ReadOutput()
+        self.assertIn("Recovery warnings generated per parser", output)
+        self.assertIn("Pathspecs with most recovery warnings", output)
+        self.assertIn("Timelining warnings generated per parser", output)
+        self.assertIn("Pathspecs with most timelining warnings", output)
+        self.assertIn("Reports generated per plugin", output)
+
+    def testCountersAndFormatEdgeCases(self):
+        """Tests counter printing edge cases and unknown format strings."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        # Unknown format returns empty string.
+        test_tool._output_format = "unknown"
+        self.assertEqual(test_tool._GenerateReportEntryFormatString(["a"]), "")
+
+        # _PrintAnalysisReportCounter without "total" key.
+        test_tool._output_format = "text"
+        no_total_counter = {"tagging": counts.WarningCount(number_of_events=1)}
+        test_tool._PrintAnalysisReportCounter(no_total_counter)
+        self.assertIn("Total : N/A", output_writer.ReadOutput())
+
+        # _PrintDataTypesCounter across JSON, text, markdown, and missing total.
+        dt_counter = {
+            "fs:stat": counts.DataTypeCount(number_of_events=2),
+            "syslog:line": counts.DataTypeCount(number_of_events=5),
+        }
+        test_tool._output_format = "json"
+        test_tool._PrintDataTypesCounter(dt_counter, session_identifier="s1")
+        output = output_writer.ReadOutput()
+        self.assertTrue(output.startswith(', "data_types": {'))
+        self.assertIn('"fs:stat": 2, "syslog:line": 5', output)
+
+        test_tool._output_format = "text"
+        test_tool._PrintDataTypesCounter(collections.Counter())
+        self.assertEqual(output_writer.ReadOutput(), "\nNo events stored.\n")
+
+        test_tool._PrintDataTypesCounter(collections.Counter(), session_identifier="s1")
+        self.assertEqual(output_writer.ReadOutput(), "")
+
+        test_tool._PrintDataTypesCounter(dt_counter, session_identifier="s1")
+        output = output_writer.ReadOutput()
+        self.assertIn("Events generated per data type: s1", output)
+        self.assertIn("Total : N/A", output)
+
+        test_tool._output_format = "markdown"
+        test_tool._PrintDataTypesCounter(collections.Counter())
+        self.assertEqual(
+            output_writer.ReadOutput(),
+            "## Events generated per data type\n\nN/A\n\n",
+        )
+
+        # _PrintEventLabelsCounter JSON multiple keys and missing total.
+        labels_counter = {
+            "a": counts.EventLabelCount(number_of_events=1),
+            "b": counts.EventLabelCount(number_of_events=2),
+        }
+        test_tool._output_format = "json"
+        test_tool._PrintEventLabelsCounter(labels_counter)
+        self.assertIn('"a": 1, "b": 2', output_writer.ReadOutput())
+
+        test_tool._output_format = "text"
+        test_tool._PrintEventLabelsCounter(labels_counter, session_identifier="s1")
+        output = output_writer.ReadOutput()
+        self.assertIn("Event tags generated per label: s1", output)
+        self.assertIn("Total : N/A", output)
+
+        # _PrintParsersCounter missing total.
+        parsers_counter = {"filestat": counts.ParserCount(number_of_events=3)}
+        test_tool._PrintParsersCounter(parsers_counter)
+        self.assertIn("Total : N/A", output_writer.ReadOutput())
+
+        # _PrintWarningCountersJSON with multiple parser chains and path specs.
+        test_tool._output_format = "json"
+        test_tool._PrintWarningCountersJSON(
+            {
+                "path1": counts.WarningCount(number_of_events=1),
+                "path2": counts.WarningCount(number_of_events=2),
+            },
+            {
+                "parser1": counts.WarningCount(number_of_events=1),
+                "parser2": counts.WarningCount(number_of_events=2),
+            },
+        )
+        output = output_writer.ReadOutput()
+        json_dict = json.loads(f"{{{output:s}}}")
+        self.assertEqual(json_dict["warnings_by_parser"], {"parser1": 1, "parser2": 2})
+        self.assertEqual(json_dict["warnings_by_path_spec"], {"path1": 1, "path2": 2})
+
+        # _PrintSystemConfiguration(reader, None) and JSON _PrintSystemConfigurations.
+        test_tool._PrintSystemConfiguration(None, None)
+        sys_config = artifacts.SystemConfigurationArtifact(
+            code_page="utf-8", language="en-US", time_zone="UTC"
+        )
+        test_tool._output_format = "json"
+        test_tool._PrintSystemConfigurations(None, [sys_config, sys_config])
+        output = output_writer.ReadOutput()
+        self.assertTrue(output.startswith(', "system_configurations": {'))
+
+    def testRichStoragePrintingAndReports(self):
+        """Tests PrintStorageInformation, GenerateReport, ListReports, ListSections."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            rich_path = os.path.join(temp_directory, "rich.plaso")
+            self._CreateRichStorageFile(rich_path)
+
+            # PrintStorageInformation in JSON, markdown, text verbose, text non-verbose.
+            for output_format, verbose, sections_str in (
+                ("json", False, "all"),
+                ("markdown", True, "all"),
+                ("text", True, "all"),
+                ("text", False, "sources"),
+                ("text", False, "all"),
+            ):
+                test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+                options = test_lib.TestOptions()
+                options.storage_file = rich_path
+                options.output_format = output_format
+                options.sections = sections_str
+                options.verbose = verbose
+                test_tool.ParseOptions(options)
+                test_tool.PrintStorageInformation()
+                output = output_writer.ReadOutput()
+                self.assertTrue(len(output) > 0)
+                if output_format == "text" and verbose:
+                    self.assertIn("FilterA, FilterB", output)
+                    self.assertIn("testhost", output)
+                    self.assertIn("+02:00", output)
+                    self.assertIn("-05:00", output)
+                    self.assertIn("alice", output)
+                    self.assertIn("Plain report text", output)
+                    self.assertIn("<No parser>", output)
+                    self.assertIn("Preprocessing warning: 0", output)
+                    self.assertIn("Recovery warning: 0", output)
+                    self.assertIn("Timelining warning: 0", output)
+
+            # GenerateReport for all 6 report types in JSON and text.
+            for report_type in (
+                "browser_search",
+                "chrome_extension",
+                "environment_variables",
+                "file_hashes",
+                "windows_services",
+                "winevt_providers",
+            ):
+                for output_format in ("json", "text"):
+                    test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+                    options = test_lib.TestOptions()
+                    options.storage_file = rich_path
+                    options.output_format = output_format
+                    options.report = report_type
+                    test_tool.ParseOptions(options)
+                    self.assertTrue(test_tool.generate_report)
+                    test_tool.GenerateReport()
+                    output = output_writer.ReadOutput()
+                    self.assertTrue(len(output) > 0)
+
+            # ParseOptions with -w output file.
+            write_path = os.path.join(temp_directory, "pinfo_out.txt")
+            test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+            options = test_lib.TestOptions()
+            options.storage_file = rich_path
+            options.output_format = "text"
+            options.sections = "sessions"
+            options.write = write_path
+            test_tool.ParseOptions(options)
+            try:
+                test_tool.PrintStorageInformation()
+            finally:
+                test_tool._output_writer._file_object.close()
+            self.assertTrue(os.path.isfile(write_path))
+
+        # ListReports and ListSections.
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool.ListReports()
+        self.assertIn("file_hashes", output_writer.ReadOutput())
+
+        test_tool.ListSections()
+        self.assertIn("warnings", output_writer.ReadOutput())
+
+        # ParseArguments UnicodeEncodeError and success path.
+        def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        original_parse_args = argparse.ArgumentParser.parse_args
+        argparse.ArgumentParser.parse_args = _RaiseUnicodeEncodeError
+        try:
+            self.assertFalse(test_tool.ParseArguments(["--help"]))
+        finally:
+            argparse.ArgumentParser.parse_args = original_parse_args
+
+        self.assertTrue(test_tool.ParseArguments(["--sections", "list"]))
+        self.assertTrue(test_tool.list_sections)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,21 @@ short_source: 'LOG'
 source: 'Apache Access Log'
 ---
 type: 'conditional'
+data_type: 'apache:error_log:entry'
+message:
+- 'Module: {module}'
+- 'Level: {level}'
+- 'PID: {process_identifier}'
+- 'TID: {thread_identifier}'
+- 'Client: {client_address}'
+- 'Message: {message_body}'
+short_message:
+- 'Level: {level}'
+- 'Message: {message_body}'
+short_source: 'LOG'
+source: 'Apache Error Log'
+---
+type: 'conditional'
 data_type: 'atlassian:bitbucket:access'
 message:
 - '{http_request_method}'
@@ -232,21 +247,6 @@ short_message:
 - 'Message: {message_body}'
 short_source: 'CRI'
 source: 'Container Runtime Interface Container Log'
----
-type: 'conditional'
-data_type: 'vmware:esxi:log:entry'
-message:
-- 'Component: {component}'
-- 'PID: {process_identifier}'
-- 'Severity: {severity}'
-- 'Hostname: {hostname}'
-- 'Priority: {syslog_priority}'
-- 'Message: {message_body}'
-short_message:
-- '{component}'
-- '{message_body}'
-short_source: 'ESXI'
-source: 'VMware ESXi Log'
 ---
 type: 'conditional'
 data_type: 'cups:ipp:event'
@@ -1298,6 +1298,21 @@ short_message:
 - '{filename}'
 short_source: 'HISTORY'
 source: 'viminfo'
+---
+type: 'conditional'
+data_type: 'vmware:esxi:log:entry'
+message:
+- 'Component: {component}'
+- 'PID: {process_identifier}'
+- 'Severity: {severity}'
+- 'Hostname: {hostname}'
+- 'Priority: {syslog_priority}'
+- 'Message: {message_body}'
+short_message:
+- '{component}'
+- '{message_body}'
+short_source: 'ESXI'
+source: 'VMware ESXi Log'
 ---
 type: 'conditional'
 data_type: 'vsftpd:log'

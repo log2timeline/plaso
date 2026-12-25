@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Application Compatibility Cache key Windows Registry plugin."""
 
+import struct
 import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
@@ -11,6 +12,28 @@ from plaso.lib import errors
 from plaso.parsers.winreg_plugins import appcompatcache
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _TestAppCompatCacheMissingMapPlugin(
+    appcompatcache.AppCompatCacheWindowsRegistryPlugin
+):
+    """Test AppCompatCache plugin whose _GetCachedEntryDataTypeMap returns None."""
+
+    # pylint: disable=unused-argument
+    def _GetCachedEntryDataTypeMap(self, format_type, value_data, cached_entry_offset):
+        """Returns None to simulate a missing cached entry data type map."""
+        return None
+
+
+class _TestAppCompatCacheVistaPlugin(
+    appcompatcache.AppCompatCacheWindowsRegistryPlugin
+):
+    """Test AppCompatCache plugin whose _CheckSignature reports Vista format."""
+
+    # pylint: disable=unused-argument
+    def _CheckSignature(self, value_data):
+        """Returns the Vista format type to exercise Vista format dispatch."""
+        return self._FORMAT_TYPE_VISTA
 
 
 class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
@@ -1552,6 +1575,166 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParsingHelpersAndErrorPaths(self):
+        """Tests internal parsing helpers, Vista format, and error paths."""
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        # pylint: disable=protected-access
+        with self.assertRaises(errors.ParseError):
+            plugin._CheckSignature(b"\x01")
+
+        # _GetCachedEntryDataTypeMap: unsupported format type, 64-bit, and Vista.
+        with self.assertRaises(errors.ParseError):
+            plugin._GetCachedEntryDataTypeMap(999, b"", 0)
+
+        vista_map = plugin._GetCachedEntryDataTypeMap(
+            plugin._FORMAT_TYPE_VISTA, self._TEST_DATA_VISTA, 8
+        )
+        self.assertIsNotNone(vista_map)
+
+        # 64-bit common 2003 entry (path_offset_32bit == 0, path_offset_64bit != 0).
+        common_64 = struct.pack("<HHIQ", 4, 6, 0, 32)
+        map_2003_64 = plugin._GetCachedEntryDataTypeMap(
+            plugin._FORMAT_TYPE_2003, common_64, 0
+        )
+        self.assertIsNotNone(map_2003_64)
+
+        # _ParseCommon2003CachedEntry errors.
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCommon2003CachedEntry(b"\x01", 0)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCommon2003CachedEntry(struct.pack("<HHIQ", 10, 4, 32, 0), 0)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCommon2003CachedEntry(struct.pack("<HHIQ", 0, 0, 32, 0), 0)
+
+        # _ParseCachedEntryXP errors.
+        plugin._cached_entry_data_type_map = plugin._GetDataTypeMap(
+            "appcompatcache_cached_entry_xp_32bit"
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntryXP(b"\x01", 0)
+        bad_xp = b"\x00\xd8" + b"\x00" * 526 + b"\x00" * 24
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntryXP(bad_xp, 0)
+
+        # _ParseCachedEntry2003 errors.
+        plugin._cached_entry_data_type_map = plugin._GetDataTypeMap(
+            "appcompatcache_cached_entry_2003_32bit"
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry2003(b"\x01", 0)
+        bad_2003 = struct.pack("<HHIQQ", 2, 4, 24, 0, 0) + b"\x00\xd8\x00\x00"
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry2003(bad_2003, 0)
+
+        # _ParseCachedEntryVista valid and error paths.
+        plugin._cached_entry_data_type_map = vista_map
+        vista_entry = plugin._ParseCachedEntryVista(self._TEST_DATA_VISTA, 8)
+        self.assertEqual(vista_entry.path, "\\??\\C:\\Windows\\SYSTEM32\\WISPTIS.EXE")
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntryVista(b"\x01", 0)
+        bad_vista = struct.pack("<HHIQII", 2, 4, 24, 0, 0, 0) + b"\x00\xd8\x00\x00"
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntryVista(bad_vista, 0)
+
+        # _ParseCachedEntry7 errors.
+        plugin._cached_entry_data_type_map = plugin._GetDataTypeMap(
+            "appcompatcache_cached_entry_7_32bit"
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry7(b"\x01", 0)
+        bad_7 = struct.pack("<HHIQIIII", 2, 4, 32, 0, 0, 0, 0, 0) + b"\x00\xd8\x00\x00"
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry7(bad_7, 0)
+
+        # _ParseCachedEntry8 errors and non-empty data.
+        plugin._cached_entry_data_type_map = plugin._GetDataTypeMap(
+            "appcompatcache_cached_entry_header_8"
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry8(b"\x01", 0)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry8(b"XXXX" + b"\x00" * 8, 0)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry8(b"00ts" + b"\x00" * 8, 0)
+        entry_8_body = (
+            struct.pack("<H", 4)
+            + "a\x00".encode("utf-16-le")
+            + struct.pack("<IIQI", 1, 2, 0, 4)
+            + b"DATA"
+        )
+        entry_8 = b"00ts" + struct.pack("<II", 0, len(entry_8_body)) + entry_8_body
+        parsed_8 = plugin._ParseCachedEntry8(entry_8, 0)
+        self.assertIsNotNone(parsed_8.data)
+
+        # _ParseCachedEntry10 errors.
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry10(b"\x01", 0)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry10(b"XXXX" + b"\x00" * 8, 0)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseCachedEntry10(b"10ts" + b"\x00" * 8, 0)
+
+        # _ParseHeader errors.
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(999, b"")
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(plugin._FORMAT_TYPE_2003, b"\x01")
+
+        # _ExtractControlSet invalid and absent control set.
+        self.assertIsNone(
+            plugin._ExtractControlSet(
+                "HKEY_LOCAL_MACHINE\\System\\ControlSetABC\\Control"
+            )
+        )
+        self.assertIsNone(
+            plugin._ExtractControlSet(
+                "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control"
+            )
+        )
+
+    def testExtractEventsEdgeCases(self):
+        """Tests ExtractEvents edge cases including Vista and error handling."""
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        # Key without AppCompatCache value.
+        empty_key = dfwinreg_fake.FakeWinRegistryKey(
+            "AppCompatCache",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\System",
+            relative_key_path="ControlSet001\\Control\\Session Manager\\AppCompatCache",
+        )
+        storage_writer = self._ParseKeyWithPlugin(empty_key, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # Unsupported signature produces warning.
+        bad_sig_key = self._CreateTestKey(
+            "2015-06-15 11:53:37.043061", b"\x01\x02\x03\x04\x05\x06\x07\x08"
+        )
+        storage_writer = self._ParseKeyWithPlugin(bad_sig_key, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Empty cache (header only).
+        header_only_key = self._CreateTestKey(
+            "2015-06-15 11:53:37.043061", b"\xfe\x0f\xdc\xba\x00\x00\x00\x00"
+        )
+        storage_writer = self._ParseKeyWithPlugin(header_only_key, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # Missing cached entry data type map raises ParseError.
+        vista_key = self._CreateTestKey(
+            "2015-06-15 11:53:37.043061", self._TEST_DATA_VISTA
+        )
+        missing_map_plugin = _TestAppCompatCacheMissingMapPlugin()
+        with self.assertRaises(errors.ParseError):
+            self._ParseKeyWithPlugin(vista_key, missing_map_plugin)
+
+        # Vista format dispatch through ExtractEvents.
+        vista_plugin = _TestAppCompatCacheVistaPlugin()
+        storage_writer = self._ParseKeyWithPlugin(vista_key, vista_plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
 
 
 if __name__ == "__main__":

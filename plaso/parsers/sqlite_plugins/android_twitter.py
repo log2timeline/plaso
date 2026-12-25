@@ -1,4 +1,3 @@
-# -*- coding:utf-8 -*-
 """SQLite parser plugin for Twitter on Android database files."""
 
 from plaso.containers import events

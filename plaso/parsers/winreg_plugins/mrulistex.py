@@ -10,8 +10,8 @@ import os
 from dtfabric.runtime import data_maps as dtfabric_data_maps
 
 from plaso.containers import events
-from plaso.lib import errors
 from plaso.lib import dtfabric_helper
+from plaso.lib import errors
 from plaso.parsers import logger
 from plaso.parsers import winreg_parser
 from plaso.parsers.shared import shell_items

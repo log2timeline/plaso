@@ -17,11 +17,150 @@ from plaso.parsers import sqlite_plugins  # pylint: disable=unused-import
 from tests.parsers import test_lib
 
 
+class _TestFailingFileObject(io.BytesIO):
+    """File-like object that raises OSError on read."""
+
+    def __init__(self, error_message="read error"):
+        """Initializes a failing file-like object."""
+        super().__init__()
+        self._error_message = error_message
+
+    # pylint: disable=invalid-name
+    def read(self, size=-1):
+        """Raises OSError when reading."""
+        del size
+        raise OSError(self._error_message)
+
+
+class _TestFileSystem:
+    """Test file system stub."""
+
+    def __init__(self, file_entry=None, type_indicator="OS"):
+        """Initializes a test file system stub."""
+        super().__init__()
+        self._file_entry = file_entry
+        self.type_indicator = type_indicator
+
+    def GetFileEntryByPathSpec(self, unused_path_spec):
+        """Retrieves the configured file entry."""
+        return self._file_entry
+
+
+class _TestFileEntry:
+    """Test file entry stub."""
+
+    def __init__(
+        self, name="test.db", path_spec=None, file_object=None, file_system=None
+    ):
+        """Initializes a test file entry stub."""
+        super().__init__()
+        self._file_system = file_system
+        self.file_object = file_object
+        self.name = name
+        self.path_spec = path_spec
+
+    def GetFileObject(self):
+        """Retrieves the configured file-like object."""
+        return self.file_object
+
+    def GetFileSystem(self):
+        """Retrieves the configured file system."""
+        return self._file_system
+
+
+class _TestSQLitePlugin:
+    """Test SQLite parser plugin stub."""
+
+    NAME = "test_plugin"
+    REQUIRES_SCHEMA_MATCH = True
+
+    def __init__(self, schema_match=True, raise_error=None):
+        """Initializes a test SQLite parser plugin stub."""
+        super().__init__()
+        self._raise_error = raise_error
+        self._schema_match = schema_match
+
+    def CheckRequiredTablesAndColumns(self, unused_database):
+        """Checks required tables and columns."""
+        return True
+
+    def CheckSchema(self, unused_database):
+        """Checks the database schema."""
+        return self._schema_match
+
+    def UpdateChainAndProcess(self, unused_parser_mediator, cache=None, database=None):
+        """Processes the database or raises a configured error."""
+        del cache, database
+        if self._raise_error:
+            raise self._raise_error
+
+
+class SQLiteCacheTest(test_lib.ParserTestCase):
+    """Tests for the SQLite cache."""
+
+    def testCacheQueryResults(self):
+        """Tests the CacheQueryResults function."""
+        cache = sqlite.SQLiteCache()
+
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        cursor.execute("CREATE TABLE test (key TEXT, val1 TEXT, val2 INTEGER)")
+
+        # Empty result set.
+        cursor.execute("SELECT key, val1, val2 FROM test")
+        cache.CacheQueryResults(cursor, "empty_results", "key", ["val1", "val2"])
+        self.assertFalse(hasattr(cache, "empty_results"))
+
+        # Populated result set.
+        cursor.execute("INSERT INTO test VALUES ('k1', 'a', 1), ('k2', 'b', 2)")
+        cursor.execute("SELECT key, val1, val2 FROM test")
+        cache.CacheQueryResults(cursor, "cached_results", "key", ["val1", "val2"])
+        self.assertEqual(
+            getattr(cache, "cached_results"), {"k1": ["a", 1], "k2": ["b", 2]}
+        )
+
+        connection.close()
+
+    def testGetRowCache(self):
+        """Tests the GetRowCache function."""
+        cache = sqlite.SQLiteCache()
+
+        row_cache = cache.GetRowCache("SELECT 1")
+        self.assertEqual(row_cache, set())
+        row_cache.add(123)
+        self.assertIs(cache.GetRowCache("SELECT 1"), row_cache)
+
+
 class SQLiteDatabaseTest(test_lib.ParserTestCase):
     """Tests for the SQLite database."""
 
+    # pylint: disable=protected-access
+
     # TODO: add tests for tables property
-    # TODO: add tests for _CopyFileObjectToTemporaryFile
+
+    def testCopyFileObjectToTemporaryFile(self):
+        """Tests the _CopyFileObjectToTemporaryFile function."""
+        database = sqlite.SQLiteDatabase("test.db")
+
+        # Use data larger than the read buffer to test multiple reads.
+        test_data = bytes(range(256)) * 300
+        self.assertGreater(len(test_data), database._READ_BUFFER_SIZE)
+
+        file_object = io.BytesIO(test_data)
+
+        # The copy should start at the beginning of the file-like object.
+        file_object.seek(1024, os.SEEK_SET)
+
+        temporary_file = io.BytesIO()
+        database._CopyFileObjectToTemporaryFile(file_object, temporary_file)
+        self.assertEqual(temporary_file.getvalue(), test_data)
+
+        file_object = io.BytesIO(b"")
+        temporary_file = io.BytesIO()
+        database._CopyFileObjectToTemporaryFile(file_object, temporary_file)
+        self.assertEqual(temporary_file.getvalue(), b"")
+
     # TODO: add tests for Open and Close
 
     def testOpenClose(self):
@@ -156,13 +295,208 @@ class SQLiteDatabaseTest(test_lib.ParserTestCase):
         ]
         self.assertEqual(expected_results, row_results)
 
+    def testOpenErrors(self):
+        """Tests the Open function error handling."""
+        database = sqlite.SQLiteDatabase("test.db")
+
+        with self.assertRaises(ValueError):
+            database.Open(None)
+
+        # Invalid SQLite database file without WAL.
+        with self.assertRaises(sqlite3.DatabaseError):
+            database.Open(io.BytesIO(b"not a sqlite database"))
+        self.assertEqual(database._temp_db_file_path, "")
+
+        # Invalid SQLite database file with WAL cleans up both temporary files.
+        with self.assertRaises(sqlite3.DatabaseError):
+            database.Open(
+                io.BytesIO(b"not a sqlite database"),
+                wal_file_object=io.BytesIO(b"wal data"),
+            )
+        self.assertEqual(database._temp_db_file_path, "")
+        self.assertEqual(database._temp_wal_file_path, "")
+
+        # OSError while copying the main database file.
+        failing_file = _TestFailingFileObject("read error")
+        with self.assertRaises(OSError):
+            database.Open(failing_file)
+
+        # OSError while copying the WAL file.
+        failing_wal = _TestFailingFileObject("wal read error")
+        try:
+            with self.assertRaises(OSError):
+                database.Open(io.BytesIO(b"db data"), wal_file_object=failing_wal)
+        finally:
+            database.Close()
+
+    def testCloseRemoveErrors(self):
+        """Tests the Close function when removing temporary files fails."""
+        database_file_path = self._GetTestFilePath(["wal_database.db"])
+        self._SkipIfPathNotExists(database_file_path)
+
+        database_wal_file_path = self._GetTestFilePath(["wal_database.db-wal"])
+        self._SkipIfPathNotExists(database_wal_file_path)
+
+        database = sqlite.SQLiteDatabase("wal_database.db")
+        with open(database_file_path, "rb") as database_file_object:
+            with open(database_wal_file_path, "rb") as wal_file_object:
+                database.Open(database_file_object, wal_file_object=wal_file_object)
+
+        temp_db_path = database._temp_db_file_path
+        temp_wal_path = database._temp_wal_file_path
+
+        def _FailingRemove(unused_path):
+            """Raises OSError to simulate a removal failure."""
+            raise OSError("permission denied")
+
+        original_remove = os.remove
+        try:
+            os.remove = _FailingRemove
+            try:
+                database.Close()
+            finally:
+                os.remove = original_remove
+
+            self.assertEqual(database._temp_db_file_path, "")
+            self.assertEqual(database._temp_wal_file_path, "")
+        finally:
+            if os.path.exists(temp_db_path):
+                os.remove(temp_db_path)
+            if os.path.exists(temp_wal_path):
+                os.remove(temp_wal_path)
+
 
 class SQLiteParserTest(test_lib.ParserTestCase):
     """Tests for the SQLite database parser."""
 
     # pylint: disable=protected-access
 
-    # TODO: add tests for _OpenDatabaseWithWAL
+    def testOpenDatabaseWithWAL(self):
+        """Tests the _OpenDatabaseWithWAL function."""
+        parser = sqlite.SQLiteParser()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        test_file_path = self._GetTestFilePath(["wal_database.db-wal"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        file_entry = self._GetTestFileEntry(["wal_database.db"])
+        file_object = file_entry.GetFileObject()
+
+        database, wal_file_entry = parser._OpenDatabaseWithWAL(
+            parser_mediator, file_entry, file_object, "wal_database.db"
+        )
+        self.assertIsNotNone(database)
+        self.assertIsNotNone(wal_file_entry)
+
+        try:
+            self.assertEqual(wal_file_entry.name, "wal_database.db-wal")
+
+            row_results = [
+                row["Field1"] for row in database.Query("SELECT Field1 FROM MyTable")
+            ]
+            self.assertIn("New Text 1", row_results)
+            self.assertIn("Modified Committed Text 3", row_results)
+            self.assertNotIn("Deleted Text 1", row_results)
+
+        finally:
+            database.Close()
+
+        # Test with a database without a WAL file.
+        file_entry = self._GetTestFileEntry(["android", "contacts2.db"])
+        file_object = file_entry.GetFileObject()
+
+        database, wal_file_entry = parser._OpenDatabaseWithWAL(
+            parser_mediator, file_entry, file_object, "contacts2.db"
+        )
+        self.assertIsNone(database)
+        self.assertIsNone(wal_file_entry)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Test with a file entry that has no path_spec.
+        no_path_spec_entry = _TestFileEntry(path_spec=None)
+        database, wal_file_entry = parser._OpenDatabaseWithWAL(
+            parser_mediator, no_path_spec_entry, io.BytesIO(b""), "test.db"
+        )
+        self.assertIsNone(database)
+        self.assertIsNone(wal_file_entry)
+
+        # Test when WAL file entry returns None for GetFileObject.
+        test_wal_entry = _TestFileEntry(file_object=None)
+        test_file_system = _TestFileSystem(file_entry=test_wal_entry)
+        test_file_entry = _TestFileEntry(
+            path_spec=file_entry.path_spec, file_system=test_file_system
+        )
+        database, wal_file_entry = parser._OpenDatabaseWithWAL(
+            parser_mediator, test_file_entry, io.BytesIO(b""), "test.db"
+        )
+        self.assertIsNone(database)
+        self.assertIsNone(wal_file_entry)
+
+        # Test when opening the database with WAL fails with DatabaseError.
+        test_wal_entry.file_object = io.BytesIO(b"bad wal")
+        database, wal_file_entry = parser._OpenDatabaseWithWAL(
+            parser_mediator, test_file_entry, io.BytesIO(b"bad db"), "test.db"
+        )
+        self.assertIsNone(database)
+        self.assertIsNone(wal_file_entry)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testParseFileEntryWithPluginErrors(self):
+        """Tests _ParseFileEntryWithPlugin schema mismatch and exception handling."""
+        parser = sqlite.SQLiteParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        mismatch_plugin = _TestSQLitePlugin(schema_match=False)
+        parser._ParseFileEntryWithPlugin(
+            parser_mediator, mismatch_plugin, None, "test.db", sqlite.SQLiteCache()
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        failing_plugin = _TestSQLitePlugin(
+            schema_match=True, raise_error=RuntimeError("plugin failure")
+        )
+        parser._ParseFileEntryWithPlugin(
+            parser_mediator, failing_plugin, None, "test.db", sqlite.SQLiteCache()
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
+
+    def testParseFileEntryErrorsAndWAL(self):
+        """Tests ParseFileEntry on invalid database and database with WAL."""
+        parser = sqlite.SQLiteParser()
+
+        # Invalid SQLite file produces an extraction warning.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        invalid_file_entry = _TestFileEntry(
+            name="invalid.db",
+            path_spec=None,
+            file_object=io.BytesIO(b"not a sqlite db"),
+        )
+        parser_mediator.SetFileEntry(invalid_file_entry)
+
+        parser.ParseFileEntry(parser_mediator, invalid_file_entry)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Database with WAL exercises the WAL parsing path in ParseFileEntry.
+        storage_writer = self._ParseFile(["wal_database.db"], parser)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
 
     def testEnablePlugins(self):
         """Tests the EnablePlugins function."""

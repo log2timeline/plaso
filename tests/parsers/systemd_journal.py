@@ -46,9 +46,8 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
     def testParseEntryObjectOffsetsWithSelfReferencingObject(self):
         """Tests _ParseEntryObjectOffsets stops on a self-referencing object.
 
-        An entry array object whose next entry array offset refers back to the
-        same object previously caused _ParseEntryObjectOffsets to loop without
-        terminating.
+        An entry array object whose next entry array offset refers back to the same
+        object previously caused _ParseEntryObjectOffsets to loop without terminating.
         """
         # Entry array object at offset 208: object_type=6 (entry array),
         # object_flags=0, 6 reserved bytes, data_size=24 and a next entry array
@@ -71,8 +70,8 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
         """Tests ParseFileObject terminates on a self-referencing entry array.
 
         A full parse of a journal whose entry array object refers back to itself
-        terminates with an extraction warning and produces no events instead of
-        looping without terminating.
+        terminates with an extraction warning and produces no events instead of looping
+        without terminating.
         """
         # File header (208 bytes): signature "LPKSHHRH", header_size=208 at
         # offset 88 and entry_array_offset=208 at offset 176, with every other
@@ -459,6 +458,110 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
             "Unsupported object type: 0"
         )
         self.assertEqual(test_warnings[-1].message, expected_message)
+
+    def testParseObjectAndHeaderErrors(self):
+        """Tests error handling in object, key-value, entry, and header parsing."""
+        parser = systemd_journal.SystemdJournalParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # _ParseDataObject errors: truncated, wrong type, bad flags, short LZ4,
+        # corrupt ZSTD.
+        with self.assertRaises(errors.ParseError):
+            parser._ParseDataObject(io.BytesIO(b"short"), 0)
+
+        wrong_type_data = (
+            bytes([2, 0]) + (b"\x00" * 6) + (64).to_bytes(8, "little") + (b"\x00" * 48)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseDataObject(io.BytesIO(wrong_type_data), 0)
+
+        bad_flags_data = (
+            bytes([1, 8]) + (b"\x00" * 6) + (64).to_bytes(8, "little") + (b"\x00" * 48)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseDataObject(io.BytesIO(bad_flags_data), 0)
+
+        short_lz4 = (
+            bytes([1, parser._OBJECT_COMPRESSED_FLAG_LZ4])
+            + (b"\x00" * 6)
+            + (65).to_bytes(8, "little")
+            + (b"\x00" * 48)
+            + b"\x01"
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseDataObject(io.BytesIO(short_lz4), 0)
+
+        corrupt_zstd = (
+            bytes([1, parser._OBJECT_COMPRESSED_FLAG_ZSTD])
+            + (b"\x00" * 6)
+            + (76).to_bytes(8, "little")
+            + (b"\x00" * 48)
+            + b"corrupt-zstd"
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseDataObject(io.BytesIO(corrupt_zstd), 0)
+
+        # _ParseEntryArrayObject errors: truncated, wrong type, non-zero flags.
+        with self.assertRaises(errors.ParseError):
+            parser._ParseEntryArrayObject(io.BytesIO(b"short"), 0)
+
+        bad_arr_type = (
+            bytes([1, 0]) + (b"\x00" * 6) + (24).to_bytes(8, "little") + (b"\x00" * 8)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseEntryArrayObject(io.BytesIO(bad_arr_type), 0)
+
+        bad_arr_flags = (
+            bytes([6, 1]) + (b"\x00" * 6) + (24).to_bytes(8, "little") + (b"\x00" * 8)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseEntryArrayObject(io.BytesIO(bad_arr_flags), 0)
+
+        # _ParseEntryObject errors: truncated, non-zero flags.
+        with self.assertRaises(errors.ParseError):
+            parser._ParseEntryObject(io.BytesIO(b"short"), 0)
+
+        bad_entry_flags = (
+            bytes([3, 1]) + (b"\x00" * 6) + (64).to_bytes(8, "little") + (b"\x00" * 48)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseEntryObject(io.BytesIO(bad_entry_flags), 0)
+
+        # _ParseJournalEntry truncated entry item.
+        truncated_entry = (
+            bytes([3, 0]) + (b"\x00" * 6) + (80).to_bytes(8, "little") + (b"\x00" * 48)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseJournalEntry(parser_mediator, io.BytesIO(truncated_entry), 0)
+
+        # _ParseKeyValuePair: bad UTF-8 key, empty value, bad integer value.
+        key, value, corrupted = parser._ParseKeyValuePair(parser_mediator, b"\xff\xfe=")
+        self.assertEqual(key, "\\xff\\xfe")
+        self.assertIsNone(value)
+        self.assertTrue(corrupted)
+
+        key, value, corrupted = parser._ParseKeyValuePair(
+            parser_mediator, b"_PID=not_an_int"
+        )
+        self.assertEqual(key, "_PID")
+        self.assertEqual(value, "not_an_int")
+        self.assertTrue(corrupted)
+
+        # ParseFileObject header errors: truncated and unsupported header size.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, io.BytesIO(b"short"))
+
+        bad_size_header = bytearray(208)
+        bad_size_header[0:8] = b"LPKSHHRH"
+        bad_size_header[88:96] = (999).to_bytes(8, "little")
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, io.BytesIO(bytes(bad_size_header)))
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
 
 
 if __name__ == "__main__":

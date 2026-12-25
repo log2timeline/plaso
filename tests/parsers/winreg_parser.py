@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the Windows Registry file parser."""
 
+import contextlib
+import types
 import unittest
 
 from artifacts import reader as artifacts_reader
@@ -9,6 +11,9 @@ from artifacts import registry as artifacts_registry
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
+from dfwinreg import errors as dfwinreg_errors
+from dfwinreg import regf as dfwinreg_regf
+from dfwinreg import registry as dfwinreg_registry
 
 from plaso.containers import events
 from plaso.engine import artifact_filters
@@ -18,6 +23,31 @@ from plaso.parsers import winreg_parser
 from plaso.parsers import winreg_plugins  # pylint: disable=unused-import
 
 from tests.parsers import test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", {})
+    has_own_attribute = attribute_name in target_dict
+    if has_own_attribute:
+        original_value = target_dict[attribute_name]
+    else:
+        original_value = None
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
 
 
 class WinRegistryParserTest(test_lib.ParserTestCase):
@@ -256,6 +286,186 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testEdgeCasesAndErrorPaths(self):
+        """Tests plugin filtering, duplicate paths, errors, AMCache, and abort."""
+        parser = winreg_parser.WinRegistryParser()
+
+        def _NoOp(*unused_args, **unused_kwargs):
+            """No-op helper for patching."""
+
+        # _CanProcessKeyWithPlugin skips filters with key_paths.
+        match_calls = []
+
+        def _Match(registry_key):
+            match_calls.append(registry_key)
+            return True
+
+        path_filter_obj = types.SimpleNamespace(
+            key_paths=["HKEY_LOCAL_MACHINE\\Software"],
+            Match=_Match,
+        )
+        plugin_stub = types.SimpleNamespace(FILTERS=[path_filter_obj])
+        self.assertFalse(
+            parser._CanProcessKeyWithPlugin(types.SimpleNamespace(), plugin_stub)
+        )
+        self.assertEqual(match_calls, [])
+
+        # EnablePlugins returns early when _plugin_classes is empty.
+        with _PatchAttribute(parser, "_plugin_classes", {}):
+            parser.EnablePlugins(parser.ALL_PLUGINS)
+            self.assertEqual(parser._plugins_per_name, {})
+
+        # EnablePlugins logs warning and skips duplicate key_paths.
+        class _DupPlugin1:
+            NAME = "dup1"
+            FILTERS = [types.SimpleNamespace(key_paths=["HKEY_LOCAL_MACHINE\\Dup"])]
+
+        class _DupPlugin2:
+            NAME = "dup2"
+            FILTERS = [types.SimpleNamespace(key_paths=["HKEY_LOCAL_MACHINE\\Dup"])]
+
+        with _PatchAttribute(
+            parser, "_plugin_classes", {"dup1": _DupPlugin1, "dup2": _DupPlugin2}
+        ):
+            parser.EnablePlugins(parser.ALL_PLUGINS)
+            self.assertEqual(
+                parser._plugins_per_key_path["hkey_local_machine\\dup"].NAME,
+                "dup1",
+            )
+
+        # _ParseKeyWithPlugin catches WinRegistryValueError and emits warning.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        def _RaiseValueError(unused_mediator, unused_key, **unused_kwargs):
+            raise dfwinreg_errors.WinRegistryValueError("bad value")
+
+        bad_plugin = types.SimpleNamespace(
+            CONTEXT_KEYS={},
+            UpdateChainAndProcess=_RaiseValueError,
+        )
+        fake_key = types.SimpleNamespace(path="HKEY_LOCAL_MACHINE\\Bad")
+        parser._ParseKeyWithPlugin(
+            parser_mediator, types.SimpleNamespace(), fake_key, bad_plugin
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # _ParseRecurseKeys stops when parser_mediator.abort is True.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+        subkey_calls = []
+
+        def _GetSubkeyByIndex(index):
+            subkey_calls.append(index)
+
+        root_key = types.SimpleNamespace(
+            path="HKEY_LOCAL_MACHINE\\Root",
+            number_of_subkeys=2,
+            GetSubkeyByIndex=_GetSubkeyByIndex,
+        )
+        with _PatchAttribute(parser, "_ParseKey", _NoOp):
+            parser._ParseRecurseKeys(parser_mediator, types.SimpleNamespace(), root_key)
+        self.assertEqual(subkey_calls, [])
+
+        # _ParseKeysFromFindSpecs stops when parser_mediator.abort is True.
+        parse_key_calls = []
+
+        def _RecordParseKey(*args, **kwargs):
+            parse_key_calls.append((args, kwargs))
+
+        def _FakeFind(unused_self, **unused_kwargs):
+            return ["HKEY_LOCAL_MACHINE\\Sub"]
+
+        with (
+            _PatchAttribute(
+                winreg_parser.dfwinreg_registry_searcher.WinRegistrySearcher,
+                "Find",
+                _FakeFind,
+            ),
+            _PatchAttribute(parser, "_ParseKey", _RecordParseKey),
+        ):
+            parser._ParseKeysFromFindSpecs(parser_mediator, types.SimpleNamespace(), [])
+        self.assertEqual(parse_key_calls, [])
+
+        # ParseFileObject handles OSError when opening invalid regf file.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        bad_file = self._CreateFileObject("not_regf.hiv", b"not a registry file")
+        parser.ParseFileObject(parser_mediator, bad_file)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # ParseFileObject AMCache root key path.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        amcache_root = types.SimpleNamespace(
+            name="{11517b7c-e79d-4e20-961b-75a811715add}",
+            path="\\",
+            number_of_subkeys=0,
+        )
+        recurse_calls = []
+
+        def _RecordRecurseKeys(*args, **kwargs):
+            recurse_calls.append((args, kwargs))
+
+        def _GetAmcacheRootKey(unused_self):
+            return amcache_root
+
+        def _GetEmptyMapping(unused_self, unused_file):
+            return ""
+
+        with (
+            _PatchAttribute(dfwinreg_regf.REGFWinRegistryFile, "Open", _NoOp),
+            _PatchAttribute(
+                dfwinreg_regf.REGFWinRegistryFile,
+                "GetRootKey",
+                _GetAmcacheRootKey,
+            ),
+            _PatchAttribute(dfwinreg_regf.REGFWinRegistryFile, "Close", _NoOp),
+            _PatchAttribute(
+                dfwinreg_registry.WinRegistry,
+                "GetRegistryFileMapping",
+                _GetEmptyMapping,
+            ),
+            _PatchAttribute(parser, "_ParseRecurseKeys", _RecordRecurseKeys),
+        ):
+            parser.ParseFileObject(parser_mediator, bad_file)
+        self.assertEqual(len(recurse_calls), 1)
+
+        # ParseFileObject with incompatible artifact filters logs warning.
+        parser = winreg_parser.WinRegistryParser()
+        storage_writer = self._ParseFile(
+            ["regf", "100_sub_keys.hiv"],
+            parser,
+            registry_find_specs=[types.SimpleNamespace()],
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # ParseFileObject catches OSError during parsing and produces warning.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        def _RaiseMappingError(unused_self, unused_file):
+            raise OSError("mapping failure")
+
+        with (
+            _PatchAttribute(dfwinreg_regf.REGFWinRegistryFile, "Open", _NoOp),
+            _PatchAttribute(dfwinreg_regf.REGFWinRegistryFile, "Close", _NoOp),
+            _PatchAttribute(
+                dfwinreg_registry.WinRegistry,
+                "GetRegistryFileMapping",
+                _RaiseMappingError,
+            ),
+        ):
+            parser.ParseFileObject(parser_mediator, bad_file)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
 
 if __name__ == "__main__":

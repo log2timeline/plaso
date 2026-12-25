@@ -2,10 +2,43 @@
 """Tests for the OXML plugin."""
 
 import unittest
+import zipfile
 
 from plaso.parsers.czip_plugins import oxml
 
 from tests.parsers.czip_plugins import test_lib
+
+
+class _FakeXMLElement:
+    """Fake XML element for testing bytes text handling."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, tag, text):
+        """Initializes a fake XML element."""
+        self.tag = tag
+        self.text = text
+
+    def iter(self):
+        """Yields this element."""
+        yield self
+
+
+class _FakeZipFile:
+    """Fake ZipFile for testing error handling in _ParseZIPFile."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, files):
+        """Initializes a fake ZipFile."""
+        self._files = files
+
+    def read(self, path):
+        """Reads a member from the fake ZipFile."""
+        value = self._files[path]
+        if isinstance(value, Exception):
+            raise value
+        return value
 
 
 class OXMLTest(test_lib.CompoundZIPPluginTestCase):
@@ -69,7 +102,27 @@ class OXMLTest(test_lib.CompoundZIPPluginTestCase):
         ]
     )
 
-    # TODO: add tests for _FormatPropertyName.
+    def testFormatPropertyName(self):
+        """Tests the _FormatPropertyName function."""
+        plugin = oxml.OpenXMLPlugin()
+
+        property_name = plugin._FormatPropertyName("revision")
+        self.assertEqual(property_name, "revision")
+
+        property_name = plugin._FormatPropertyName("lastModifiedBy")
+        self.assertEqual(property_name, "last_modified_by")
+
+        property_name = plugin._FormatPropertyName("TotalTime")
+        self.assertEqual(property_name, "total_time")
+
+        property_name = plugin._FormatPropertyName("HTTPServer")
+        self.assertEqual(property_name, "http_server")
+
+        property_name = plugin._FormatPropertyName("dcterms2Created")
+        self.assertEqual(property_name, "dcterms2_created")
+
+        property_name = plugin._FormatPropertyName("already_snake_case")
+        self.assertEqual(property_name, "already_snake_case")
 
     def testParsePropertiesXMLFile(self):
         """Tests the _ParsePropertiesXMLFile function."""
@@ -167,6 +220,99 @@ class OXMLTest(test_lib.CompoundZIPPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParsePropertiesXMLFileEdgeCases(self):
+        """Tests _ParsePropertiesXMLFile with invalid values and bytes text."""
+        plugin = oxml.OpenXMLPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        xml_data = "".join(
+            [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                (
+                    '<Properties xmlns="http://schemas.openxmlformats.org/'
+                    'officeDocument/2006/extended-properties" '
+                    'xmlns:dcterms="http://purl.org/dc/terms/">'
+                ),
+                "<HyperlinksChanged>true</HyperlinksChanged>",
+                "<LinksUpToDate>not_a_bool</LinksUpToDate>",
+                "<Pages>not_an_int</Pages>",
+                "<dcterms:created>not_a_date</dcterms:created>",
+                "</Properties>",
+            ]
+        )
+        properties, corrupted = plugin._ParsePropertiesXMLFile(
+            parser_mediator, xml_data
+        )
+        self.assertTrue(corrupted)
+        self.assertTrue(properties["hyperlinks_changed"])
+        self.assertIsNone(properties["links_up_to_date"])
+        self.assertIsNone(properties["number_of_pages"])
+        self.assertIsNone(properties["created"])
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+        )
+
+        # Test bytes property values (valid UTF-8 and invalid UTF-8).
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        def _ReturnValidBytesElement(unused_xml_data):
+            return _FakeXMLElement("{ns}Application", b"Word")
+
+        def _ReturnInvalidBytesElement(unused_xml_data):
+            return _FakeXMLElement("{ns}Application", b"Word\xff")
+
+        original_fromstring = oxml.ElementTree.fromstring
+        try:
+            oxml.ElementTree.fromstring = _ReturnValidBytesElement
+            properties, corrupted = plugin._ParsePropertiesXMLFile(parser_mediator, b"")
+            self.assertFalse(corrupted)
+            self.assertEqual(properties["application"], "Word")
+
+            oxml.ElementTree.fromstring = _ReturnInvalidBytesElement
+            properties, corrupted = plugin._ParsePropertiesXMLFile(parser_mediator, b"")
+        finally:
+            oxml.ElementTree.fromstring = original_fromstring
+
+        self.assertTrue(corrupted)
+        self.assertEqual(properties["application"], "Word\\xff")
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testParseZIPFileErrors(self):
+        """Tests _ParseZIPFile error handling for relationships and properties."""
+        plugin = oxml.OpenXMLPlugin()
+
+        # Error reading/parsing _rels/.rels.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        fake_zip = _FakeZipFile({"_rels/.rels": zipfile.BadZipfile("corrupt")})
+        plugin._ParseZIPFile(parser_mediator, fake_zip)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Error reading/parsing a referenced properties XML file.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        fake_zip = _FakeZipFile(
+            {
+                "_rels/.rels": self._RELATIONSHIPS_XML_DATA.encode("utf-8"),
+                "docProps/core.xml": KeyError("missing"),
+                "docProps/app.xml": b"<invalid xml",
+            }
+        )
+        plugin._ParseZIPFile(parser_mediator, fake_zip)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
 
 if __name__ == "__main__":

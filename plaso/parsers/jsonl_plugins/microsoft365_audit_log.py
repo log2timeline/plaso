@@ -11,8 +11,8 @@ class Microsoft365AuditLogEventData(events.EventData):
     """Microsoft (Office) 365 audit log event data.
 
     Attributes:
-      audit_record_identifier (str): audit record identifier.
       application_access_context (str): application access context
+      audit_record_identifier (str): audit record identifier.
       client_ip (str): client IP address.
       object_identifier (str): object identifier
       operation_name (str): operation name.

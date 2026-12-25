@@ -209,9 +209,9 @@ class LogEntry:
       signpost_type (str): signpost type.
       sub_system (str): sub system.
       thread_identifier (int): thread identifier.
+      time_zone_name (str): name of the time zone.
       timestamp (int): number of nanoseconds since January 1, 1970
           00:00:00.000000000.
-      time_zone_name (str): name of the time zone.
       trace_identifier (int): trace identifier.
       ttl (int): Time to live (TTL) value.
     """
@@ -1825,7 +1825,7 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
         )
 
         return (
-            f"__##__signpost.telemetry#____#number{self._number}"
+            f"__##__signpost.telemetry#____#number{self._number:d}"
             f"#_##_#{string_value:s}##__##"
         )
 
@@ -1859,7 +1859,7 @@ class SignpostTelemetryStringFormatStringDecoder(BaseFormatStringDecoder):
             return "<decode: unsupported value>"
 
         return (
-            f"__##__signpost.telemetry#____#string{self._number}"
+            f"__##__signpost.telemetry#____#string{self._number:d}"
             f"#_##_#{string_value:s}##__##"
         )
 
@@ -2027,7 +2027,7 @@ class WindowsNTSecurityIdentifierFormatStringDecoder(
         )
 
         return (
-            f"S-{security_identifier.revision_number}-"
+            f"S-{security_identifier.revision_number:d}-"
             f"{authority:d}-{sub_authorities:s}"
         )
 
@@ -2687,6 +2687,38 @@ class TraceV3File(BaseUnifiedLoggingFile):
             string_reference |= large_offset_data << 31
 
         return string_reference, is_dynamic
+
+    def _CalculatePrivateDataRangeOffset(
+        self, private_data_virtual_offset, private_data_range
+    ):
+        """Calculates the offset of the private data range.
+
+        Args:
+          private_data_virtual_offset (int): virtual offset of the private data.
+          private_data_range (tracev3_firehose_tracepoint_data_range): private
+              data range or None if not available.
+
+        Returns:
+          int: offset of the private data range relative to the start of the
+              private data.
+
+        Raises:
+          ParseError: if the private data range offset is before the private
+              data virtual offset.
+        """
+        if private_data_range is None:
+            return 0
+
+        if private_data_virtual_offset > private_data_range.offset:
+            raise errors.ParseError(
+                (
+                    f"Private data range offset: 0x{private_data_range.offset:04x} "
+                    f"is before private data virtual offset: "
+                    f"0x{private_data_virtual_offset:04x}."
+                )
+            )
+
+        return private_data_range.offset - private_data_virtual_offset
 
     def _CalculateProgramCounter(self, tracepoint_data_object, image_text_offset):
         """Calculates the program counter.
@@ -3724,14 +3756,9 @@ class TraceV3File(BaseUnifiedLoggingFile):
                         private_data_range = getattr(
                             tracepoint_data_object, "private_data_range", None
                         )
-                        if private_data_range is None:
-                            private_data_offset = 0
-                        else:
-                            # TODO: error if private_data_virtual_offset >
-                            # private_data_range.offset
-                            private_data_offset = (
-                                private_data_range.offset - private_data_virtual_offset
-                            )
+                        private_data_offset = self._CalculatePrivateDataRangeOffset(
+                            private_data_virtual_offset, private_data_range
+                        )
 
                         # TODO: calculate item data offset for debugging purposes.
                         values = self._ReadDataItems(

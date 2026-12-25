@@ -3,6 +3,7 @@
 
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mcafeeav
 
 from tests.parsers import test_lib
@@ -49,8 +50,18 @@ class McafeeAccessProtectionUnitTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 0)
 
-        # TODO: Test that the UTF-8 byte order mark gets removed from
-        # the first line.
+        # The first line starts with a UTF-8 byte order mark, which must be
+        # removed for the date of the first row to be parsed.
+        expected_event_values = {
+            "data_type": "av:mcafee:accessprotectionlog",
+            "offset": 0,
+            "status": "Blocked by Access Protection rule",
+            "username": "SOMEDOMAIN\\someUser",
+            "written_time": "2013-09-27T14:42:26",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
 
         # Test this entry:
         # 9/27/2013 2:42:26 PM  Blocked by Access Protection rule
@@ -77,6 +88,62 @@ class McafeeAccessProtectionUnitTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCreateDateTimeErrors(self):
+        """Tests _CreateDateTime error paths."""
+        parser = mcafeeav.McafeeAccessProtectionParser()
+
+        with self.assertRaises(errors.ParseError):
+            parser._CreateDateTime("", "")
+
+        with self.assertRaises(errors.ParseError):
+            parser._CreateDateTime("bad-date", "10:22:48 AM")
+
+        with self.assertRaises(errors.ParseError):
+            parser._CreateDateTime("7/30/2013", "bad-time")
+
+        with self.assertRaises(errors.ParseError):
+            parser._CreateDateTime("7/30/2013", "10:22:48 XX")
+
+        with self.assertRaises(errors.ParseError):
+            parser._CreateDateTime("2/31/2013", "10:22:48 AM")
+
+    def testParseRowAndVerifyRowErrors(self):
+        """Tests ParseRow with invalid time and VerifyRow rejection cases."""
+        parser = mcafeeav.McafeeAccessProtectionParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        bad_row = {
+            "date": "bad-date",
+            "time": "bad-time",
+            "status": "Blocked by Access Protection rule ",
+            "username": "user",
+            "filename": "file.exe",
+            "trigger_location": "loc.exe",
+            "rule": "rule",
+            "action": "blocked",
+        }
+        parser.ParseRow(parser_mediator, 0, bad_row)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.written_time)
+
+        # VerifyRow: wrong number of columns.
+        self.assertFalse(parser.VerifyRow(parser_mediator, {"date": "7/30/2013"}))
+
+        # VerifyRow: invalid date/time.
+        self.assertFalse(parser.VerifyRow(parser_mediator, bad_row))
+
+        # VerifyRow: valid date/time but unrecognized status.
+        unknown_status_row = dict(bad_row)
+        unknown_status_row["date"] = "7/30/2013"
+        unknown_status_row["time"] = "10:22:48 AM"
+        unknown_status_row["status"] = "Unrelated status message"
+        self.assertFalse(parser.VerifyRow(parser_mediator, unknown_status_row))
 
 
 if __name__ == "__main__":

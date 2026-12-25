@@ -5,10 +5,9 @@ For documentation on the L2T CSV format see:
 """
 
 import datetime
+
 import pytz
-
 from acstore.containers import interface as containers_interface
-
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import posix_time as dfdatetime_posix_time
 

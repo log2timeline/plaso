@@ -139,7 +139,7 @@ class SQLiteDatabase:
 
     @property
     def tables(self):
-        """List[str]: names of all the tables."""
+        """list[str]: names of all the tables."""
         return self.schema.keys()
 
     def _CopyFileObjectToTemporaryFile(self, file_object, temporary_file):
@@ -158,15 +158,17 @@ class SQLiteDatabase:
     def Close(self):
         """Closes the database connection and cleans up the temporary file."""
         self.schema = {}
-        self._database = None
+        if self._database:
+            self._database.close()
+            self._database = None
 
         if os.path.exists(self._temp_db_file_path):
             try:
                 os.remove(self._temp_db_file_path)
             except OSError as exception:
                 logger.warning(
-                    f"Unable to remove temporary copy: {self._temp_db_file_path} of "
-                    f"SQLite database: {self._filename} with error: {exception!s}"
+                    f"Unable to remove temporary copy: {self._temp_db_file_path:s} of "
+                    f"SQLite database: {self._filename:s} with error: {exception!s}"
                 )
 
         self._temp_db_file_path = ""
@@ -176,8 +178,8 @@ class SQLiteDatabase:
                 os.remove(self._temp_wal_file_path)
             except OSError as exception:
                 logger.warning(
-                    f"Unable to remove temporary copy: {self._temp_wal_file_path} of "
-                    f"SQLite database: {self._filename} with error: {exception!s}"
+                    f"Unable to remove temporary copy: {self._temp_wal_file_path:s} of "
+                    f"SQLite database: {self._filename:s} with error: {exception!s}"
                 )
 
         self._temp_wal_file_path = ""
@@ -230,7 +232,7 @@ class SQLiteDatabase:
         if wal_file_object:
             # Create WAL file using same filename so it is available for
             # sqlite3.connect()
-            temporary_filename = f"{self._temp_db_file_path}-wal"
+            temporary_filename = f"{self._temp_db_file_path:s}-wal"
 
             # Restrict the permissions of the temporary WAL copy to the current
             # user, consistent with the temporary database copy that
@@ -265,7 +267,7 @@ class SQLiteDatabase:
                 # doubled so the quoted identifier remains valid.
                 quoted_table_name = table_name.replace('"', '""')
                 pragma_results = cursor.execute(
-                    f'PRAGMA table_info("{quoted_table_name}")'
+                    f'PRAGMA table_info("{quoted_table_name:s}")'
                 )
 
                 for pragma_result in pragma_results:
@@ -275,14 +277,16 @@ class SQLiteDatabase:
             self._database.close()
             self._database = None
 
-            os.remove(self._temp_db_file_path)
+            if os.path.exists(self._temp_db_file_path):
+                os.remove(self._temp_db_file_path)
             self._temp_db_file_path = ""
-            if self._temp_wal_file_path:
+
+            if os.path.exists(self._temp_wal_file_path):
                 os.remove(self._temp_wal_file_path)
-                self._temp_wal_file_path = ""
+            self._temp_wal_file_path = ""
 
             logger.debug(
-                f"Unable to parse SQLite database: {self._filename} with error: "
+                f"Unable to parse SQLite database: {self._filename:s} with error: "
                 f"{exception!s}"
             )
             raise
@@ -334,7 +338,7 @@ class SQLiteParser(interface.FileEntryParser):
         if not path_spec or not location:
             return None, None
 
-        location_wal = f"{location}-wal"
+        location_wal = f"{location:s}-wal"
         file_system = database_file_entry.GetFileSystem()
         wal_path_spec = path_spec_factory.Factory.NewPathSpec(
             file_system.type_indicator, parent=path_spec.parent, location=location_wal
@@ -388,7 +392,7 @@ class SQLiteParser(interface.FileEntryParser):
             )
             return
 
-        logger.debug(f"Parsing file: {display_name} with plugin: {plugin.NAME}")
+        logger.debug(f"Parsing file: {display_name:s} with plugin: {plugin.NAME:s}")
 
         parser_mediator.SampleStartTiming(profiling_name)
 
@@ -396,7 +400,7 @@ class SQLiteParser(interface.FileEntryParser):
             schema_match = plugin.CheckSchema(database)
             if plugin.REQUIRES_SCHEMA_MATCH and not schema_match:
                 parser_mediator.ProduceWarning(
-                    f"plugin: {plugin.NAME} found required tables but not a matching "
+                    f"plugin: {plugin.NAME:s} found required tables but not a matching "
                     f"schema"
                 )
             else:
@@ -406,7 +410,7 @@ class SQLiteParser(interface.FileEntryParser):
 
         except Exception as exception:  # pylint: disable=broad-except
             parser_mediator.ProduceWarning(
-                f"plugin: {plugin.NAME} unable to parse SQLite database with error: "
+                f"plugin: {plugin.NAME:s} unable to parse SQLite database with error: "
                 f"{exception!s}"
             )
         finally:

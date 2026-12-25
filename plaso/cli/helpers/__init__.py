@@ -24,15 +24,19 @@ from plaso.cli.helpers import opensearch_output
 from plaso.cli.helpers import opensearch_ts_output
 from plaso.cli.helpers import output_modules
 from plaso.cli.helpers import parsers
-from plaso.cli.helpers import profiling
 from plaso.cli.helpers import process_resources
+from plaso.cli.helpers import profiling
 from plaso.cli.helpers import sessionize_analysis
 from plaso.cli.helpers import status_view
 from plaso.cli.helpers import storage_format
 from plaso.cli.helpers import tagging_analysis
 from plaso.cli.helpers import temporary_directory
-from plaso.cli.helpers import virustotal_analysis
-from plaso.cli.helpers import xlsx_output
-from plaso.cli.helpers import yara_rules
 from plaso.cli.helpers import vfs_backend
+from plaso.cli.helpers import virustotal_analysis
 from plaso.cli.helpers import workers
+from plaso.cli.helpers import xlsx_output
+
+try:
+    from plaso.cli.helpers import yara_rules
+except ImportError:
+    pass

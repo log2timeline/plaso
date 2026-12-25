@@ -4,15 +4,13 @@ import os
 import re
 
 import yaml
-
 from dfdatetime import posix_time as dfdatetime_posix_time
-
 from dfvfs.helpers import text_file
 
 from plaso.containers import events
 from plaso.lib import errors
-from plaso.parsers import manager
 from plaso.parsers import interface
+from plaso.parsers import manager
 
 
 class FishHistoryEventData(events.EventData):

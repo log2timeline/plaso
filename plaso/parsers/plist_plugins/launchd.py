@@ -9,8 +9,8 @@ class MacOSLaunchdEventData(events.EventData):
     """MacOS launchd event data.
 
     Attributes:
-      name (str): name.
       group_name (str): name of the group.
+      name (str): name.
       program (str): program and arguments.
       username (str): username.
     """

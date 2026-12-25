@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Tests for the CLI tool options mix-ins."""
 
+import os
 import sys
 import unittest
 
 from plaso.cli import tool_options
 from plaso.cli import tools
+from plaso.lib import errors
 from plaso.output import manager as output_manager
 
+from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
@@ -124,6 +127,58 @@ class TestToolWithOutputModuleOptions(tools.CLITool, tool_options.OutputModuleOp
     """Tool to test the output module options."""
 
 
+class TestToolWithRecordedWarnings(TestToolWithOutputModuleOptions):
+    """Tool to test output module options while recording user warnings."""
+
+    def __init__(self, input_reader=None, output_writer=None):
+        """Initializes the CLI tool object.
+
+        Args:
+          input_reader (Optional[InputReader]): input reader, where None indicates
+              that the stdin input reader should be used.
+          output_writer (Optional[OutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(input_reader=input_reader, output_writer=output_writer)
+        self.warnings = []
+
+    def _PrintUserWarning(self, warning_text):
+        """Records a user warning.
+
+        Args:
+          warning_text (str): text used to warn the user.
+        """
+        self.warnings.append(warning_text)
+        self._has_user_warning = True
+
+
+class _TestDisabledOutputModule:
+    """Test disabled output module."""
+
+    NAME = "fake_disabled"
+    DESCRIPTION = "Fake disabled output module."
+
+
+class _TestMissingParametersOutputModule:
+    """Test output module that reports missing parameters."""
+
+    NAME = "test_missing_parameters"
+    DESCRIPTION = "Test output module with missing parameters."
+    WRITES_OUTPUT_FILE = False
+
+    def GetMissingArguments(self):
+        """Retrieves missing output module arguments.
+
+        Returns:
+          list[str]: names of missing arguments.
+        """
+        return ["param1", "param2"]
+
+    def Open(self, **unused_kwargs):
+        """Opens the output module."""
+        return
+
+
 class OutputModuleOptionsTest(test_lib.CLIToolTestCase):
     """Tests for the output module options."""
 
@@ -141,7 +196,7 @@ usage: tool_options.py [--additional_fields ADDITIONAL_FIELDS]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --additional_fields, --additional-fields ADDITIONAL_FIELDS
                         Defines additional fields to be included in the output
                         besides the default fields. Multiple additional field
@@ -190,7 +245,7 @@ usage: tool_options.py [--additional_fields ADDITIONAL_FIELDS]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --additional_fields ADDITIONAL_FIELDS, --additional-fields ADDITIONAL_FIELDS
                         Defines additional fields to be included in the output
                         besides the default fields. Multiple additional field
@@ -241,6 +296,44 @@ Test argument parser.
         self.assertIn("dynamic", available_module_names)
         self.assertIn("json", available_module_names)
 
+    def testCreateOutputModuleWarningsAndUnattended(self):
+        """Tests _CreateOutputModule warnings and unattended missing parameters."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = TestToolWithRecordedWarnings(output_writer=output_writer)
+
+        # Deprecated output format warning.
+        test_tool._output_format = "l2tcsv"
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_tool._output_filename = os.path.join(temp_directory, "out.csv")
+            options = test_lib.TestOptions()
+            output_module = test_tool._CreateOutputModule(options)
+            output_module.Close()
+            self.assertEqual(len(test_tool.warnings), 1)
+
+        # Unsupported additional and custom fields warnings on null output module.
+        test_tool = TestToolWithRecordedWarnings(output_writer=output_writer)
+        test_tool._output_format = "null"
+        test_tool._output_additional_fields = ["extra_field"]
+        test_tool._output_custom_fields = [("custom_key", "custom_value")]
+        output_module = test_tool._CreateOutputModule(test_lib.TestOptions())
+        output_module.Close()
+        self.assertEqual(len(test_tool.warnings), 2)
+
+        # Missing parameters in unattended mode raises BadConfigOption.
+        test_tool = TestToolWithOutputModuleOptions(output_writer=output_writer)
+        test_tool._output_format = _TestMissingParametersOutputModule.NAME
+        test_tool._unattended_mode = True
+        output_manager.OutputManager.RegisterOutput(_TestMissingParametersOutputModule)
+        try:
+            with self.assertRaisesRegex(
+                errors.BadConfigOption, "missing parameters: param1, param2"
+            ):
+                test_tool._CreateOutputModule(test_lib.TestOptions())
+        finally:
+            output_manager.OutputManager.DeregisterOutput(
+                _TestMissingParametersOutputModule
+            )
+
     def testParseOutputOptions(self):
         """Tests the _ParseOutputOptions function."""
         test_tool = TestToolWithOutputModuleOptions()
@@ -260,6 +353,56 @@ Test argument parser.
         test_tool._ParseOutputOptions(options)
         self.assertFalse(test_tool._output_dynamic_time)
         self.assertEqual(test_tool._output_time_zone, "CET")
+
+        # Unknown time zone raises BadConfigOption.
+        options.output_time_zone = "Bogus/Timezone"
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._ParseOutputOptions(options)
+
+        # Additional and custom fields.
+        options = test_lib.TestOptions()
+        options.additional_fields = "field1,field2"
+        options.custom_fields = "key1:val1,key2:val2"
+        test_tool = TestToolWithOutputModuleOptions()
+        test_tool._ParseOutputOptions(options)
+        self.assertEqual(test_tool._output_additional_fields, ["field1", "field2"])
+        self.assertEqual(
+            test_tool._output_custom_fields, [("key1", "val1"), ("key2", "val2")]
+        )
+
+        # Invalid custom field format raises BadConfigOption.
+        options = test_lib.TestOptions()
+        options.custom_fields = "invalid_field"
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._ParseOutputOptions(options)
+
+        # Non-existent custom formatter definitions path raises BadConfigOption.
+        options = test_lib.TestOptions()
+        options.custom_formatter_definitions_path = "/nonexistent/formatters.yaml"
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool._ParseOutputOptions(options)
+
+        # Valid custom formatter definitions file.
+        formatter_yaml = (
+            "type: 'conditional'\n"
+            "data_type: 'test:custom:event'\n"
+            "message:\n"
+            "- '{display_name}'\n"
+            "short_message:\n"
+            "- '{filename}'\n"
+            "short_source: 'TEST'\n"
+            "source: 'Test Source'\n"
+        )
+        with shared_test_lib.TempDirectory() as temp_directory:
+            formatter_path = os.path.join(temp_directory, "formatters.yaml")
+            with open(formatter_path, "w", encoding="utf-8") as file_object:
+                file_object.write(formatter_yaml)
+
+            options = test_lib.TestOptions()
+            options.custom_formatter_definitions_path = formatter_path
+            test_tool = TestToolWithOutputModuleOptions()
+            test_tool._ParseOutputOptions(options)
+            self.assertEqual(test_tool._output_custom_formatters_path, formatter_path)
 
     def testAddOutputOptions(self):
         """Tests the AddOutputOptions function."""
@@ -305,6 +448,19 @@ Test argument parser.
         expected_line = 'rawpy : native (or "raw") Python output.'
         self.assertIn(expected_line, lines)
 
+        # Test ListOutputModules when disabled output classes are present.
+        output_manager.OutputManager.RegisterOutput(
+            _TestDisabledOutputModule, disabled=True
+        )
+        try:
+            test_tool.ListOutputModules()
+        finally:
+            output_manager.OutputManager.DeregisterOutput(_TestDisabledOutputModule)
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Disabled Output Modules", output)
+        self.assertIn("fake_disabled : Fake disabled output module.", output)
+
 
 class TestToolWithProfilingOptions(tools.CLITool, tool_options.ProfilingOptions):
     """Tool to test the profiling options."""
@@ -349,8 +505,6 @@ class TestToolWithStorageFileOptions(tools.CLITool, tool_options.StorageFileOpti
 
 class StorageFileOptionsTest(test_lib.CLIToolTestCase):
     """Tests for the storage file options."""
-
-    # TODO: add test for _CheckStorageFile
 
 
 if __name__ == "__main__":
