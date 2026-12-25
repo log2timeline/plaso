@@ -4,6 +4,12 @@
 import collections
 import os
 import unittest
+from unittest import mock
+
+try:
+    import yara
+except ModuleNotFoundError:
+    yara = None
 
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -11,6 +17,7 @@ from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 from dfvfs.path import factory as path_spec_factory
 
+from plaso.analyzers import manager as analyzers_manager
 from plaso.containers import events
 from plaso.containers import sessions
 from plaso.engine import configurations
@@ -1472,6 +1479,23 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
         storage_writer.Close()
 
+    def testSetYaraRulesWithoutYaraAnalyzer(self):
+        """Tests _SetYaraRules when the Yara analyzer is not available."""
+        extraction_worker = worker.EventExtractionWorker()
+
+        with mock.patch.object(
+            analyzers_manager.AnalyzersManager,
+            "GetAnalyzerInstance",
+            side_effect=KeyError("yara"),
+        ):
+            with self.assertLogs("engine", level="WARNING") as log_context:
+                extraction_worker._SetYaraRules("rule dummy { condition: true }")
+
+        self.assertNotIn("yara", extraction_worker.GetAnalyzerNames())
+        self.assertEqual(len(log_context.output), 1)
+        self.assertIn("Missing optional dependency: yara", log_context.output[0])
+
+    @unittest.skipIf(yara is None, "missing yara support")
     def testExtractionWorkerYara(self):
         """Tests that the worker applies Yara matching code correctly."""
         yara_rule_path = self._GetTestFilePath(["rules.yara"])

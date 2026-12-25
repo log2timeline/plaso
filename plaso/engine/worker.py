@@ -1072,7 +1072,16 @@ class EventExtractionWorker:
         if not yara_rules_string:
             return
 
-        analyzer_object = analyzers_manager.AnalyzersManager.GetAnalyzerInstance("yara")
+        try:
+            analyzer_object = analyzers_manager.AnalyzersManager.GetAnalyzerInstance(
+                "yara"
+            )
+        except KeyError:
+            logger.warning(
+                "Missing optional dependency: yara, disabling Yara scanning."
+            )
+            return
+
         analyzer_object.SetRules(yara_rules_string)
         self._analyzers.append(analyzer_object)
 
