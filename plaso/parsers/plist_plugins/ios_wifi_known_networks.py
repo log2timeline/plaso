@@ -54,21 +54,21 @@ class IOSWiFiKnownNetworksPlistPlugin(interface.PlistPlugin):
           top_level (Optional[dict[str: object]]): entire plist file.
         """
         for network_values in top_level.values():
-            event_data = IOSWiFiKnownNetworksEventData()
-            event_data.added_time = self._GetDateTimeValueFromPlistKey(
-                network_values, "AddedAt"
-            )
+            added_time = self._GetDateTimeValueFromPlistKey(network_values, "AddedAt")
             # TODO: add support for JoinedByUserAt
             # TODO: add support for JoinedBySystemAt
             # TODO: add support for UpdatedAt
-            event_data.ssid = network_values.get("SSID").decode("utf8")
+            ssid = network_values.get("SSID").decode("utf8")
 
             for bssid_data in network_values.get("BSSList", []):
+                event_data = IOSWiFiKnownNetworksEventData()
+                event_data.added_time = added_time
                 event_data.bssid = bssid_data.get("BSSID")
                 event_data.channel = bssid_data.get("Channel")
                 event_data.last_associated_time = self._GetDateTimeValueFromPlistKey(
                     bssid_data, "LastAssociatedAt"
                 )
+                event_data.ssid = ssid
 
                 parser_mediator.ProduceEventData(event_data)
 
