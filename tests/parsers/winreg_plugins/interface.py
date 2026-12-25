@@ -189,6 +189,12 @@ class WindowsRegistryKeyWithValuesFilterTest(test_lib.RegistryPluginTestCase):
         path_filter = interface.WindowsRegistryKeyWithValuesFilter(("a", "MRUList"))
         self.assertEqual(path_filter.key_paths, [])
 
+    def testValueNames(self):
+        """Tests the value_names property."""
+        test_filter = interface.WindowsRegistryKeyWithValuesFilter(["a", "MRUList"])
+
+        self.assertEqual(test_filter.value_names, frozenset(["a", "MRUList"]))
+
     def testMatch(self):
         """Tests the Match function."""
         path_filter = interface.WindowsRegistryKeyWithValuesFilter(("a", "MRUList"))

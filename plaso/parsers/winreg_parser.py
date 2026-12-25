@@ -7,7 +7,6 @@ from dfwinreg import registry_searcher as dfwinreg_registry_searcher
 
 from plaso.engine import artifact_filters
 from plaso.lib import specification
-from plaso.filters import path_filter
 from plaso.parsers import interface
 from plaso.parsers import logger
 from plaso.parsers import manager
@@ -39,24 +38,28 @@ class WinRegistryParser(interface.FileObjectParser):
     def __init__(self):
         """Initializes a parser."""
         super().__init__()
-        self._path_filter = None
         self._plugins_per_key_path = {}
         self._plugins_without_key_paths = []
 
-    def _CanProcessKeyWithPlugin(self, registry_key, plugin):
+    def _CanProcessKeyWithPlugin(self, registry_key, plugin, value_names):
         """Determines if a plugin can process a Windows Registry key or its values.
 
         Args:
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
           plugin (WindowsRegistryPlugin): Windows Registry plugin.
+          value_names (frozenset[str]): names of the values in the key.
 
         Returns:
           bool: True if the Registry key can be processed with the plugin.
         """
         for registry_key_filter in plugin.FILTERS:
             # Skip filters that define key paths since they are already
-            # checked by the path filter.
+            # checked by the key path lookup.
             if getattr(registry_key_filter, "key_paths", []):
+                continue
+
+            # Skip filters for which the key does not have the required values.
+            if not registry_key_filter.value_names.issubset(value_names):
                 continue
 
             if registry_key_filter.Match(registry_key):
@@ -78,8 +81,6 @@ class WinRegistryParser(interface.FileObjectParser):
 
         if not self._plugin_classes:
             return
-
-        key_paths = []
 
         for plugin_name, plugin_class in self._plugin_classes.items():
             if plugin_name == self._default_plugin_name:
@@ -117,12 +118,6 @@ class WinRegistryParser(interface.FileObjectParser):
                         continue
 
                     self._plugins_per_key_path[lookup_path] = plugin_object
-
-                    key_paths.append(lookup_path)
-
-        self._path_filter = path_filter.PathFilterScanTree(
-            key_paths, case_sensitive=False, path_segment_separator="\\"
-        )
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -181,21 +176,22 @@ class WinRegistryParser(interface.FileObjectParser):
           win_registry (dfwinreg.WinRegistry): Windows Registry.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
         """
-        matching_plugin = None
-
         logger.debug(f"Parsing Windows Registry key: {registry_key.path:s}")
 
         normalized_key_path = self._NormalizeKeyPath(registry_key.path)
-        if self._path_filter and self._path_filter.CheckPath(normalized_key_path):
-            matching_plugin = self._plugins_per_key_path[normalized_key_path]
-        else:
+        matching_plugin = self._plugins_per_key_path.get(normalized_key_path)
+        if not matching_plugin and self._plugins_without_key_paths:
+            # Enumerate the values once instead of once per filter.
+            value_names = frozenset(
+                [registry_value.name for registry_value in registry_key.GetValues()]
+            )
             for plugin in self._plugins_without_key_paths:
                 profiling_name = "/".join([self.NAME, plugin.NAME])
 
                 parser_mediator.SampleFormatCheckStartTiming(profiling_name)
 
                 try:
-                    if self._CanProcessKeyWithPlugin(registry_key, plugin):
+                    if self._CanProcessKeyWithPlugin(registry_key, plugin, value_names):
                         matching_plugin = plugin
                         break
 

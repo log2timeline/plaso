@@ -2,6 +2,7 @@
 
 import abc
 
+from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import errors as dfwinreg_errors
 
 from plaso.containers import windows_events
@@ -15,6 +16,11 @@ class BaseWindowsRegistryKeyFilter:
     def key_paths(self):
         """List[str]: key paths defined by the filter."""
         return []
+
+    @property
+    def value_names(self):
+        """Set[str]: names of values a key must have to match the filter."""
+        return frozenset()
 
     # pylint: disable=redundant-returns-doc
     @abc.abstractmethod
@@ -175,8 +181,6 @@ class WindowsRegistryKeyPathSuffixFilter(BaseWindowsRegistryKeyFilter):
 class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
     """Windows Registry key with values filter."""
 
-    _EMPTY_SET = frozenset()
-
     def __init__(self, value_names):
         """Initializes a Windows Registry key filter.
 
@@ -185,6 +189,11 @@ class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
         """
         super().__init__()
         self._value_names = frozenset(value_names)
+
+    @property
+    def value_names(self):
+        """Set[str]: names of values a key must have to match the filter."""
+        return self._value_names
 
     def Match(self, registry_key):
         """Determines if a Windows Registry key matches the filter.
@@ -213,6 +222,16 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
     # List of Windows Registry key filters (instances of BaseWindowsRegistryKeyFilter)
     # that should match for the plugin to parse the Windows Registry key or its values.
     FILTERS = frozenset()
+
+    _INTEGER_OR_STRING_VALUE_TYPES = frozenset(
+        [
+            dfwinreg_definitions.REG_DWORD,
+            dfwinreg_definitions.REG_DWORD_BIG_ENDIAN,
+            dfwinreg_definitions.REG_EXPAND_SZ,
+            dfwinreg_definitions.REG_QWORD,
+            dfwinreg_definitions.REG_SZ,
+        ]
+    )
 
     def _GetValueDataFromKey(self, registry_key, value_name):
         """Retrieves the value data from a Registry value.
@@ -273,33 +292,31 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
         value_tuples = []
         for registry_value in registry_key.GetValues():
             value_name = registry_value.name or ""
-            if value_name.lower() in names_to_skip:
+            if names_to_skip and value_name.lower() in names_to_skip:
                 continue
 
+            data_type = registry_value.data_type
             data_type_string = registry_value.data_type_string
+            value_data = registry_value.data
 
-            if registry_value.data is None:
+            if value_data is None:
                 value_string = None
             else:
                 try:
-                    value_object = registry_value.GetDataAsObject()
+                    if data_type in self._INTEGER_OR_STRING_VALUE_TYPES:
+                        value_string = str(registry_value.GetDataAsObject())
 
-                    if registry_value.DataIsMultiString():
-                        value_string = ", ".join(value_object or [])
+                    elif data_type == dfwinreg_definitions.REG_MULTI_SZ:
+                        value_string = ", ".join(registry_value.GetDataAsObject() or [])
                         value_string = f"[{value_string:s}]"
 
-                    elif (
-                        registry_value.DataIsInteger() or registry_value.DataIsString()
-                    ):
-                        value_string = str(value_object)
-
                     elif parser_mediator.extract_winreg_binary_values:
-                        value_string = registry_value.data
+                        value_string = value_data
 
                     else:
                         # Add a place holder for remaining types such as REG_BINARY and
                         # REG_RESOURCE_REQUIREMENT_LIST.
-                        value_data_size = len(value_object)
+                        value_data_size = len(registry_value.GetDataAsObject())
                         value_string = f"({value_data_size:d} bytes)"
 
                 except dfwinreg_errors.WinRegistryValueError as exception:
@@ -308,7 +325,7 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
                         f"as object from value: {value_name:s} in key: "
                         f"{registry_key.path:s} with error: {exception!s}"
                     )
-                    value_data_size = len(registry_value.data)
+                    value_data_size = len(value_data)
                     value_string = f"({value_data_size:d} bytes)"
 
             value_tuples.append((value_name, data_type_string, value_string))

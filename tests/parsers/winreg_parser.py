@@ -3,12 +3,17 @@
 
 import unittest
 
+from unittest import mock
+
 from artifacts import reader as artifacts_reader
 from artifacts import registry as artifacts_registry
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
+
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
 
 from plaso.containers import events
 from plaso.engine import artifact_filters
@@ -36,6 +41,64 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
         """
         return f"winreg/{plugin_name:s}"
 
+    def _CreateTestKey(self, key_path, value_names):
+        """Creates a Windows Registry key for testing.
+
+        Args:
+          key_path (str): Windows Registry key path.
+          value_names (list[str]): names of the values.
+
+        Returns:
+          dfwinreg.WinRegistryKey: Windows Registry key.
+        """
+        _, _, name = key_path.rpartition("\\")
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            name, key_path_prefix="HKEY_LOCAL_MACHINE", relative_key_path=key_path
+        )
+        for value_name in value_names:
+            registry_key.AddValue(
+                dfwinreg_fake.FakeWinRegistryValue(
+                    value_name,
+                    data=b"\x01\x00\x00\x00",
+                    data_type=dfwinreg_definitions.REG_DWORD,
+                )
+            )
+        return registry_key
+
+    def _GetMatchingPluginName(self, parser, registry_key):
+        """Determines the name of the plugin a key is parsed with.
+
+        Args:
+          parser (WinRegistryParser): Windows Registry parser.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+
+        Returns:
+          str: name of the plugin.
+        """
+        parser_mediator = self._CreateParserMediator(self._CreateStorageWriter())
+        with mock.patch.object(parser, "_ParseKeyWithPlugin") as mock_method:
+            parser._ParseKey(parser_mediator, None, registry_key)
+
+        return mock_method.call_args[0][3].NAME
+
+    def testCanProcessKeyWithPlugin(self):
+        """Tests the _CanProcessKeyWithPlugin function."""
+        parser = winreg_parser.WinRegistryParser()
+        parser.EnablePlugins(["windows_services"])
+        plugin = parser._plugins_per_name["windows_services"]
+
+        value_names = frozenset(["ErrorControl", "Start", "Type"])
+        registry_key = self._CreateTestKey("\\System\\Test", value_names)
+        self.assertTrue(
+            parser._CanProcessKeyWithPlugin(registry_key, plugin, value_names)
+        )
+
+        value_names = frozenset(["Start"])
+        registry_key = self._CreateTestKey("\\System\\Test", value_names)
+        self.assertFalse(
+            parser._CanProcessKeyWithPlugin(registry_key, plugin, value_names)
+        )
+
     def testEnablePlugins(self):
         """Tests the EnablePlugins function."""
         parser = winreg_parser.WinRegistryParser()
@@ -51,6 +114,55 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
 
         parser.EnablePlugins(["appcompatcache"])
         self.assertEqual(len(parser._plugins_per_name), 1)
+
+    def testParseKey(self):
+        """Tests the _ParseKey function."""
+        parser = winreg_parser.WinRegistryParser()
+        parser.EnablePlugins(parser.ALL_PLUGINS)
+
+        # Test with a plugin that defines a key path, with different case and
+        # a specific control set.
+        registry_key = self._CreateTestKey(
+            "\\SYSTEM\\ControlSet001\\Control\\TimeZoneInformation", []
+        )
+        plugin_name = self._GetMatchingPluginName(parser, registry_key)
+        self.assertEqual(plugin_name, "windows_timezone")
+
+        # Test with a sub key of a key path defined by a plugin.
+        registry_key = self._CreateTestKey(
+            "\\System\\ControlSet001\\Control\\TimeZoneInformation\\Sub", []
+        )
+        plugin_name = self._GetMatchingPluginName(parser, registry_key)
+        self.assertEqual(plugin_name, "winreg_default")
+
+        # Test with plugins that define value names.
+        registry_key = self._CreateTestKey("\\Software\\Test", ["Start", "Type"])
+        plugin_name = self._GetMatchingPluginName(parser, registry_key)
+        self.assertEqual(plugin_name, "windows_services")
+
+        registry_key = self._CreateTestKey("\\Software\\Test", ["a", "MRUList"])
+        plugin_name = self._GetMatchingPluginName(parser, registry_key)
+        self.assertEqual(plugin_name, "mrulist_string")
+
+        # Test with a key for which a filter ignores the key path.
+        registry_key = self._CreateTestKey(
+            "\\Software\\Explorer\\DesktopStreamMRU", ["a", "MRUList"]
+        )
+        plugin_name = self._GetMatchingPluginName(parser, registry_key)
+        self.assertEqual(plugin_name, "winreg_default")
+
+    def testParseKeyEnumeratesValuesOnce(self):
+        """Tests the _ParseKey function enumerates the values of a key once."""
+        parser = winreg_parser.WinRegistryParser()
+        parser.EnablePlugins(parser.ALL_PLUGINS)
+
+        registry_key = self._CreateTestKey("\\Software\\Test", ["Value"])
+        with mock.patch.object(
+            registry_key, "GetValues", wraps=registry_key.GetValues
+        ) as mock_method:
+            self._GetMatchingPluginName(parser, registry_key)
+
+        self.assertEqual(mock_method.call_count, 1)
 
     def testParse(self):
         """Test the parse function on a Windows NT Registry file."""
