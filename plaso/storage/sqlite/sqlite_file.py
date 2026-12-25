@@ -46,7 +46,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         self.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
 
-    def _CheckStorageMetadata(self, metadata_values, check_readable_only=False):
+    @classmethod
+    def _CheckStorageMetadata(cls, metadata_values, check_readable_only=False):
         """Checks the storage metadata.
 
         Args:
@@ -66,7 +67,12 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             raise OSError(f"Unsupported compression format: {compression_format!s}")
 
     def _CreateAttributeContainerFromRow(
-        self, container_type, column_names, row, first_column_index
+        self,
+        container_type,
+        column_names,
+        row,
+        first_column_index,
+        column_types=None,
     ):
         """Creates an attribute container of a row in the database.
 
@@ -75,6 +81,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
           column_names (list[str]): names of the columns selected.
           row (sqlite.Row): row as a result from a SELECT query.
           first_column_index (int): index of the first column in row.
+          column_types (Optional[list[tuple[str, str]]]): pre-resolved column name
+              and data type pairs.
 
         Returns:
           AttributeContainer: attribute container.
@@ -82,7 +90,11 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
             return super()._CreateAttributeContainerFromRow(
-                container_type, column_names, row, first_column_index
+                container_type,
+                column_names,
+                row,
+                first_column_index,
+                column_types=column_types,
             )
 
         if self.compression_format == definitions.COMPRESSION_FORMAT_ZLIB:
@@ -184,6 +196,25 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 container.SetEventDataStreamIdentifier(event_data_stream_identifier)
 
         return container
+
+    def _GetCachedSchemaColumns(self, container_type):
+        """Retrieves cached sorted column names and types for a container type.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          tuple[list[str], list[tuple[str, str]]]: sorted column names and
+              column name/data type pairs.
+
+        Raises:
+          OSError: if the attribute container type is not supported.
+        """
+        schema = self._GetAttributeContainerSchema(container_type)
+        if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
+            return super()._GetCachedSchemaColumns(container_type)
+
+        return ["_data"], [("_data", "bytes")]
 
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
@@ -401,6 +432,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         Raises:
           OSError: when there is an error querying the storage file.
+          TypeError: if the filter expression is not supported.
         """
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
@@ -409,14 +441,22 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             )
         else:
             sql_filter_expression = None
+            filter_parameters = None
             if filter_expression:
                 expression_ast = ast.parse(filter_expression, mode="eval")
-                sql_filter_expression = sqlite_store.PythonAST2SQL(expression_ast.body)
+                if not isinstance(expression_ast.body, (ast.BoolOp, ast.Compare)):
+                    raise TypeError(expression_ast.body)
+
+                filter_parameters = []
+                sql_filter_expression = self._ast_to_sql_helper.ConvertNode(
+                    expression_ast.body, parameters=filter_parameters
+                )
 
             yield from self._GetAttributeContainersWithFilter(
                 container_type,
                 column_names=["_data"],
                 filter_expression=sql_filter_expression,
+                filter_parameters=filter_parameters,
             )
 
     def GetSortedEvents(self, time_range=None):
