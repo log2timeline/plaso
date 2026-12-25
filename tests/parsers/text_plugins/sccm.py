@@ -3,6 +3,8 @@
 
 import unittest
 
+import dfdatetime
+
 from dfvfs.file_io import fake_file_io
 from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context as dfvfs_context
@@ -79,6 +81,11 @@ class SCCMTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertEqual(number_of_warnings, 0)
 
+        # dfDateTime before 20261220 represents an offset of -330 minutes as -06:30.
+        time_zone_string = "-05:30"
+        if dfdatetime.__version__ < "20261220":
+            time_zone_string = "-06:30"
+
         # Test log entry with milliseconds precision and time zone offset.
         # time="19:33:19.766-330" date="11-28-2014"
         expected_event_values = {
@@ -91,7 +98,7 @@ class SCCMTextPluginTest(test_lib.TextPluginTestCase):
                 "4c06-a5a7-68eadf501337, Revision - 10, ContentPath - "
                 "C:\\Windows\\ccmcache\\u, Execution Context - System"
             ),
-            "written_time": "2014-11-28T19:33:19.766-06:30",
+            "written_time": f"2014-11-28T19:33:19.766{time_zone_string:s}",
         }
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
