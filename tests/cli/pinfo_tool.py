@@ -1015,10 +1015,10 @@ Storage files are different.
         output = output_writer.ReadOutput()
 
         json_dict = json.loads(f"{{{output:s}}}")
-        event_sources = json_dict["event_sources"]
-        self.assertEqual(len(event_sources), 2)
+        json_event_sources = json_dict["event_sources"]
+        self.assertEqual(len(json_event_sources), 2)
 
-        for event_source in event_sources.values():
+        for event_source in json_event_sources.values():
             self.assertEqual(event_source["__container_type__"], "event_source")
 
     # TODO: add test for _PrintTasksInformation.
