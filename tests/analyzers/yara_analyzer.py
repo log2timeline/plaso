@@ -3,12 +3,18 @@
 
 import unittest
 
+try:
+    import yara
+    from plaso.analyzers import yara_analyzer
+except ModuleNotFoundError:
+    yara = None
+
 from plaso.containers import analyzer_result
-from plaso.analyzers import yara_analyzer
 
 from tests import test_lib as shared_test_lib
 
 
+@unittest.skipIf(yara is None, "missing yara support")
 class YaraAnalyzerTest(shared_test_lib.BaseTestCase):
     """Test the Yara analyzer."""
 
