@@ -270,7 +270,9 @@ class EventDataExtractor:
 
         return parse_results
 
-    def ParseDataStream(self, parser_mediator, file_entry, data_stream_name):
+    def ParseDataStream(
+        self, parser_mediator, file_entry, data_stream_name, file_object=None
+    ):
         """Parses a data stream of a file entry with the enabled parsers.
 
         Args:
@@ -278,11 +280,14 @@ class EventDataExtractor:
               and other components, such as storage and dfVFS.
           file_entry (dfvfs.FileEntry): file entry.
           data_stream_name (str): data stream name.
+          file_object (Optional[dfvfs.FileIO]): file-like object of the data stream,
+              where None indicates that it should be opened.
 
         Raises:
           RuntimeError: if the file-like object or the parser object is missing.
         """
-        file_object = file_entry.GetFileObject(data_stream_name=data_stream_name)
+        if not file_object:
+            file_object = file_entry.GetFileObject(data_stream_name=data_stream_name)
         if not file_object:
             raise RuntimeError("Unable to retrieve file-like object from file entry.")
 

@@ -20,6 +20,7 @@ from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.engine import extractors
 from plaso.engine import logger
+from plaso.engine import memory_file_io
 from plaso.lib import definitions
 from plaso.lib import errors
 
@@ -132,6 +133,10 @@ class EventExtractionWorker:
     _FIREFOX_CACHE_DATA_FILE_RE = re.compile(r"^[0-9a-fA-F]{5}[dm][0-9]{2}$")
     _FIREFOX_CACHE2_DATA_FILE_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
+    # Maximum size of a data stream that is read into memory once, instead of
+    # separately by the analyzers, the signature scanners and every parser.
+    _MAXIMUM_IN_MEMORY_SIZE = 1024 * 1024
+
     _TYPES_WITH_ROOT_METADATA = frozenset([dfvfs_definitions.TYPE_INDICATOR_GZIP])
 
     def __init__(self, force_parser=False, parser_filter_expression=None):
@@ -169,7 +174,12 @@ class EventExtractionWorker:
         self.processing_status = definitions.STATUS_INDICATOR_IDLE
 
     def _AnalyzeDataStream(
-        self, file_entry, data_stream_name, display_name, event_data_stream
+        self,
+        file_entry,
+        data_stream_name,
+        display_name,
+        event_data_stream,
+        file_object=None,
     ):
         """Analyzes the contents of a specific data stream of a file entry.
 
@@ -185,6 +195,8 @@ class EventExtractionWorker:
               currently being analyzed.
           event_data_stream (EventDataStream): event data stream attribute
                container.
+          file_object (Optional[dfvfs.FileIO]): file-like object of the data stream,
+              where None indicates that it should be opened.
 
         Raises:
           RuntimeError: if the file-like object cannot be retrieved from
@@ -196,7 +208,10 @@ class EventExtractionWorker:
             self._processing_profiler.StartTiming("analyzing")
 
         try:
-            file_object = file_entry.GetFileObject(data_stream_name=data_stream_name)
+            if not file_object:
+                file_object = file_entry.GetFileObject(
+                    data_stream_name=data_stream_name
+                )
             if not file_object:
                 raise RuntimeError(
                     (
@@ -464,7 +479,7 @@ class EventExtractionWorker:
         return scanner_object
 
     def _ExtractContentFromDataStream(
-        self, parser_mediator, file_entry, data_stream_name
+        self, parser_mediator, file_entry, data_stream_name, file_object=None
     ):
         """Extracts content from a data stream.
 
@@ -474,6 +489,8 @@ class EventExtractionWorker:
           file_entry (dfvfs.FileEntry): file entry to extract its content.
           data_stream_name (str): name of the data stream whose content is to be
               extracted.
+          file_object (Optional[dfvfs.FileIO]): file-like object of the data stream,
+              where None indicates that it should be opened.
         """
         self.processing_status = definitions.STATUS_INDICATOR_EXTRACTING
 
@@ -481,7 +498,7 @@ class EventExtractionWorker:
             self._processing_profiler.StartTiming("extracting")
 
         self._event_data_extractor.ParseDataStream(
-            parser_mediator, file_entry, data_stream_name
+            parser_mediator, file_entry, data_stream_name, file_object=file_object
         )
         if self._processing_profiler:
             self._processing_profiler.StopTiming("extracting")
@@ -606,6 +623,40 @@ class EventExtractionWorker:
             return True
 
         return False
+
+    def _OpenDataStream(self, file_entry, data_stream_name):
+        """Opens a data stream of a file entry.
+
+        A small data stream is read into memory, so that its data is read once.
+
+        Args:
+          file_entry (dfvfs.FileEntry): file entry.
+          data_stream_name (str): name of the data stream.
+
+        Returns:
+          dfvfs.FileIO: file-like object or None if not available.
+        """
+        file_object = file_entry.GetFileObject(data_stream_name=data_stream_name)
+        if not file_object:
+            return None
+
+        file_size = file_object.get_size()
+        if not file_size or file_size > self._MAXIMUM_IN_MEMORY_SIZE:
+            return file_object
+
+        try:
+            file_object.seek(0, os.SEEK_SET)
+            data = file_object.read(file_size)
+        except (OSError, dfvfs_errors.BackEndError):
+            data = b""
+
+        # Use the original file-like object if not all data can be read, so that
+        # the read error or missing data is handled by the analyzers and parsers.
+        file_object.seek(0, os.SEEK_SET)
+        if len(data) != file_size:
+            return file_object
+
+        return memory_file_io.MemoryFileIO(file_object, data)
 
     def _ProcessArchiveType(self, parser_mediator, path_spec, type_indicator):
         """Processes a data stream containing an archive type such as: TAR or ZIP.
@@ -859,10 +910,13 @@ class EventExtractionWorker:
             f'"{data_stream_name:s}" of file entry: {display_name:s}'
         )
         event_data_stream = None
+        file_object = None
         if data_stream:
             display_name = parser_mediator.GetDisplayName()
 
-            path_spec = copy.deepcopy(file_entry.path_spec)
+            # Make the changes on a shallow copy of the path specification, so that
+            # the one of the file entry is not altered.
+            path_spec = copy.copy(file_entry.path_spec)
             if not data_stream.IsDefault():
                 path_spec.data_stream = data_stream.name
 
@@ -872,8 +926,13 @@ class EventExtractionWorker:
             if self._analyzers:
                 # Since AnalyzeDataStream generates event data stream attributes it
                 # needs to be called before producing events.
+                file_object = self._OpenDataStream(file_entry, data_stream_name)
                 self._AnalyzeDataStream(
-                    file_entry, data_stream.name, display_name, event_data_stream
+                    file_entry,
+                    data_stream.name,
+                    display_name,
+                    event_data_stream,
+                    file_object=file_object,
                 )
 
         parser_mediator.ProduceEventDataStream(event_data_stream)
@@ -893,11 +952,6 @@ class EventExtractionWorker:
             self.processing_status = definitions.STATUS_INDICATOR_IDLE
             return
 
-        # TODO: merge with previous deepcopy
-        path_spec = copy.deepcopy(file_entry.path_spec)
-        if data_stream and not data_stream.IsDefault():
-            path_spec.data_stream = data_stream.name
-
         compressed_stream_types = []
         if self._process_compressed_streams:
             compressed_stream_types = self._GetCompressedStreamTypes(
@@ -911,9 +965,8 @@ class EventExtractionWorker:
         else:
             results = []
             try:
-                file_object = file_entry.GetFileObject(
-                    data_stream_name=data_stream_name
-                )
+                if not file_object:
+                    file_object = self._OpenDataStream(file_entry, data_stream_name)
                 if file_object:
                     scan_state = pysigscan.scan_state()
                     self._archive_type_scanner.scan_file_object(scan_state, file_object)
@@ -949,7 +1002,10 @@ class EventExtractionWorker:
 
                 # Note that ZIP is also a compound format.
                 self._ExtractContentFromDataStream(
-                    parser_mediator, file_entry, data_stream.name
+                    parser_mediator,
+                    file_entry,
+                    data_stream.name,
+                    file_object=file_object,
                 )
             else:
                 if len(results) > 1:
@@ -960,7 +1016,10 @@ class EventExtractionWorker:
                     )
 
                 self._ExtractContentFromDataStream(
-                    parser_mediator, file_entry, data_stream.name
+                    parser_mediator,
+                    file_entry,
+                    data_stream.name,
+                    file_object=file_object,
                 )
 
     def _ProcessMetadataFile(self, parser_mediator, file_entry):

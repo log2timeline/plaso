@@ -4,8 +4,10 @@
 import collections
 import os
 import unittest
+from unittest import mock
 
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 from dfvfs.path import factory as path_spec_factory
@@ -13,6 +15,7 @@ from dfvfs.path import factory as path_spec_factory
 from plaso.containers import events
 from plaso.containers import sessions
 from plaso.engine import configurations
+from plaso.engine import memory_file_io
 from plaso.engine import profilers
 from plaso.engine import worker
 from plaso.lib import definitions
@@ -294,6 +297,44 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
         event_attribute = getattr(event_data_stream, "test_result", None)
         self.assertEqual(event_attribute, "is_vegetable")
+
+    def testOpenDataStream(self):
+        """Tests the _OpenDataStream function."""
+        extraction_worker = worker.EventExtractionWorker()
+
+        file_entry = self._GetTestFileEntry(["syslog", "syslog"])
+        file_size = file_entry.size
+
+        file_object = extraction_worker._OpenDataStream(file_entry, "")
+        self.assertIsInstance(file_object, memory_file_io.MemoryFileIO)
+        self.assertEqual(file_object.get_offset(), 0)
+        self.assertEqual(file_object.get_size(), file_size)
+
+        # The resolver context should reuse the opened file-like object.
+        self.assertIs(file_entry.GetFileObject(), file_object._file_object)
+        self.assertEqual(file_object.read(), file_entry.GetFileObject().read())
+
+        self.assertIsNone(extraction_worker._OpenDataStream(file_entry, "bogus"))
+
+        # A data stream larger than the maximum size should not be read.
+        with mock.patch.object(
+            extraction_worker, "_MAXIMUM_IN_MEMORY_SIZE", file_size - 1
+        ):
+            file_object = extraction_worker._OpenDataStream(file_entry, "")
+            self.assertNotIsInstance(file_object, memory_file_io.MemoryFileIO)
+
+        # A data stream that cannot be read entirely should be read by the analyzers
+        # and parsers.
+        for keyword_arguments in (
+            {"return_value": b"incomplete"},
+            {"side_effect": OSError},
+            {"side_effect": dfvfs_errors.BackEndError},
+        ):
+            with mock.patch.object(file_object, "read", **keyword_arguments):
+                result = extraction_worker._OpenDataStream(file_entry, "")
+
+            self.assertIs(result, file_object)
+            self.assertEqual(result.get_offset(), 0)
 
     def testCanSkipDataStream(self):
         """Tests the _CanSkipDataStream function."""
