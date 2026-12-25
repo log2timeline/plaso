@@ -50,6 +50,7 @@ extend-words = {
     "certifi" = "certifi",
     "CNA" = "CNA",
     "conectix" = "conectix",
+    "EVNT" = "EVNT",
     "exportfs" = "exportfs",
     "flor" = "flor",
     "IST" = "IST",
