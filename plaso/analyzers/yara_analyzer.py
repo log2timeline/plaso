@@ -1,16 +1,16 @@
 """Analyzer that matches Yara rules."""
 
-import yara
+import yara  # pylint: disable=import-error
 
 try:
-    from yara import Error as YaraError
+    from yara import Error as YaraError  # pylint: disable=import-error
 except ImportError:
-    from yara import YaraError
+    from yara import YaraError  # pylint: disable=import-error
 
 try:
-    from yara import TimeoutError as YaraTimeoutError
+    from yara import TimeoutError as YaraTimeoutError  # pylint: disable=import-error
 except ImportError:
-    from yara import YaraTimeoutError
+    from yara import YaraTimeoutError  # pylint: disable=import-error
 
 from plaso.analyzers import interface
 from plaso.analyzers import logger
