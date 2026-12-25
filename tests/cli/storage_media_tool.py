@@ -11,9 +11,9 @@ try:
 except ImportError:
     win32console = None
 
+from dfvfs.helpers import source_scanner
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
-from dfvfs.helpers import source_scanner
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 from dfvfs.volume import apfs_volume_system
@@ -26,6 +26,96 @@ from plaso.cli import tools
 from plaso.lib import errors
 
 from tests.cli import test_lib
+
+
+class _AttributeOverride:
+    """Context manager to temporarily override an attribute on an object."""
+
+    def __init__(self, target_object, attribute_name, replacement_value):
+        """Initializes an attribute override context manager.
+
+        Args:
+          target_object (object): object on which to override the attribute.
+          attribute_name (str): name of the attribute to override.
+          replacement_value (object): temporary value for the attribute.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._has_own_attribute = False
+        self._original_value = None
+        self._replacement_value = replacement_value
+        self._target_object = target_object
+
+    def __enter__(self):
+        """Overrides the target attribute."""
+        object_dict = getattr(self._target_object, "__dict__", None)
+        self._has_own_attribute = (
+            object_dict is not None and self._attribute_name in object_dict
+        )
+        if self._has_own_attribute:
+            self._original_value = object_dict[self._attribute_name]
+        else:
+            self._original_value = getattr(self._target_object, self._attribute_name)
+
+        setattr(self._target_object, self._attribute_name, self._replacement_value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        object_dict = getattr(self._target_object, "__dict__", None)
+        if self._has_own_attribute or object_dict is None:
+            setattr(self._target_object, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target_object, self._attribute_name)
+
+
+class _TestScanNode:
+    """Minimal scan node for testing.
+
+    Attributes:
+      parent_node (Optional[_TestScanNode]): parent scan node.
+      path_spec (Optional[dfvfs.PathSpec]): path specification.
+      sub_nodes (list[_TestScanNode]): sub scan nodes.
+      type_indicator (Optional[str]): type indicator.
+    """
+
+    def __init__(
+        self, path_spec=None, parent_node=None, sub_nodes=None, type_indicator=None
+    ):
+        """Initializes a test scan node.
+
+        Args:
+          path_spec (Optional[dfvfs.PathSpec]): path specification.
+          parent_node (Optional[_TestScanNode]): parent scan node.
+          sub_nodes (Optional[list[_TestScanNode]]): sub scan nodes.
+          type_indicator (Optional[str]): type indicator.
+        """
+        super().__init__()
+        self.parent_node = parent_node
+        self.path_spec = path_spec
+        self.sub_nodes = sub_nodes if sub_nodes is not None else []
+        self.type_indicator = type_indicator
+
+
+class _TestScanContext(source_scanner.SourceScannerContext):
+    """Source scanner context subclass with a configurable root scan node."""
+
+    def __init__(self, root_scan_node):
+        """Initializes a test scan context.
+
+        Args:
+          root_scan_node (object): scan node to return from GetRootScanNode.
+        """
+        super().__init__()
+        self._root_scan_node = root_scan_node
+        self.source_type = self.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
+
+    def GetRootScanNode(self):
+        """Retrieves the configured root scan node.
+
+        Returns:
+          object: configured root scan node.
+        """
+        return self._root_scan_node
 
 
 class StorageMediaToolMediatorTest(test_lib.CLIToolTestCase):
@@ -1233,7 +1323,7 @@ usage: storage_media_tool_test.py [--credential TYPE:DATA]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --credential TYPE:DATA
                         Define a credentials that can be used to unlock
                         encrypted volumes e.g. BitLocker. The credential is
@@ -1253,7 +1343,7 @@ usage: storage_media_tool_test.py [--partitions PARTITIONS]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --partitions, --partition PARTITIONS
                         Define partitions to be processed. A range of
                         partitions can be defined as: "3..5". Multiple
@@ -1278,7 +1368,7 @@ usage: storage_media_tool_test.py [--partitions PARTITIONS]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --partitions PARTITIONS, --partition PARTITIONS
                         Define partitions to be processed. A range of
                         partitions can be defined as: "3..5". Multiple
@@ -1303,7 +1393,7 @@ usage: storage_media_tool_test.py [--no_vss] [--vss_only]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --no_vss, --no-vss    Do not scan for Volume Shadow Snapshots (VSS). This
                         means that Volume Shadow Snapshots (VSS) are not
                         processed. WARNING: this option is deprecated use
@@ -1328,7 +1418,7 @@ usage: storage_media_tool_test.py [--no_vss] [--vss_only]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --no_vss, --no-vss    Do not scan for Volume Shadow Snapshots (VSS). This
                         means that Volume Shadow Snapshots (VSS) are not
                         processed. WARNING: this option is deprecated use
@@ -1599,6 +1689,152 @@ Test argument parser.
 
         with self.assertRaises(errors.SourceScannerError):
             test_tool.ScanSource(test_tool._source_path)
+
+    def testVolumeScannerEdgeCases(self):
+        """Tests StorageMediaToolVolumeScanner edge cases and error paths."""
+        test_scanner = storage_media_tool.StorageMediaToolVolumeScanner()
+        options = storage_media_tool.StorageMediaToolVolumeScannerOptions()
+        options.scan_mode = options.SCAN_MODE_ALL
+
+        # _ScanFileSystem with None / missing path_spec raises ScannerError.
+        with self.assertRaises(dfvfs_errors.ScannerError):
+            test_scanner._ScanFileSystem(None, [])
+        with self.assertRaises(dfvfs_errors.ScannerError):
+            test_scanner._ScanFileSystem(source_scanner.SourceScanNode(None), [])
+
+        # _ScanFileSystem skips current volume when snapshots_only is True
+        # and VSS exists.
+        test_scanner._snapshots_only = True
+        vss_sub_node = _TestScanNode(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_VSHADOW
+        )
+        parent_node = _TestScanNode(sub_nodes=[vss_sub_node])
+        fs_node = _TestScanNode(
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp"
+            ),
+            parent_node=parent_node,
+        )
+        base_path_specs = []
+        test_scanner._ScanFileSystem(fs_node, base_path_specs)
+        self.assertEqual(base_path_specs, [])
+        test_scanner._snapshots_only = False
+
+        # _GetBasePathSpecs when no partitions found raises ScannerError.
+        partition_node = _TestScanNode(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+            sub_nodes=[],
+        )
+        scan_context = _TestScanContext(partition_node)
+        with _AttributeOverride(
+            test_scanner,
+            "_GetPartitionIdentifiers",
+            lambda unused_node, unused_options: [],
+        ):
+            with self.assertRaisesRegex(
+                dfvfs_errors.ScannerError, "No partitions found."
+            ):
+                test_scanner._GetBasePathSpecs(scan_context, options)
+
+        # _ScanVolumeSystemRoot with unsupported volume system type raises ScannerError.
+        unsupported_node = _TestScanNode(
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp"
+            ),
+            type_indicator="UNSUPPORTED",
+        )
+        with self.assertRaisesRegex(
+            dfvfs_errors.ScannerError, "Unsupported volume system type:"
+        ):
+            test_scanner._ScanVolumeSystemRoot(
+                scan_context, unsupported_node, options, []
+            )
+
+        # _ScanVolumeSystemRoot on VSS when Open raises BackEndError.
+        def _RaiseBackEndError(unused_self, unused_path_spec):
+            raise dfvfs_errors.BackEndError("backend error")
+
+        vss_node = _TestScanNode(
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp"
+            ),
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_VSHADOW,
+        )
+        with _AttributeOverride(
+            vshadow_volume_system.VShadowVolumeSystem, "Open", _RaiseBackEndError
+        ):
+            base_path_specs = []
+            test_scanner._ScanVolumeSystemRoot(
+                scan_context, vss_node, options, base_path_specs
+            )
+            self.assertEqual(base_path_specs, [])
+
+        # _ScanVolumeSystemRoot on VSS prompts mediator for current volume.
+        test_file_path = self._GetTestFilePath(["vsstest.qcow2"])
+        if os.path.exists(test_file_path):
+            input_reader = tools.FileObjectInputReader(io.BytesIO(b"no\n"))
+            output_writer = test_lib.TestOutputWriter()
+            mediator = storage_media_tool.StorageMediaToolMediator(
+                input_reader=input_reader, output_writer=output_writer
+            )
+            prompting_scanner = storage_media_tool.StorageMediaToolVolumeScanner(
+                mediator=mediator
+            )
+            vss_options = storage_media_tool.StorageMediaToolVolumeScannerOptions()
+            vss_options.scan_mode = vss_options.SCAN_MODE_ALL
+            vss_options.snapshots = ["all"]
+            vss_scan_context = source_scanner.SourceScannerContext()
+            vss_scan_context.OpenSourcePath(test_file_path)
+            prompting_scanner._source_scanner.Scan(vss_scan_context)
+            root_node = self._GetTestScanNode(vss_scan_context)
+            vss_scan_node = root_node.sub_nodes[0]
+
+            base_path_specs = []
+            prompting_scanner._ScanVolumeSystemRoot(
+                vss_scan_context, vss_scan_node, vss_options, base_path_specs
+            )
+            self.assertTrue(vss_options.snapshots_only)
+            self.assertTrue(prompting_scanner._snapshots_only)
+            self.assertEqual(len(base_path_specs), 2)
+
+    def testParseVSSNoVSSAndScanSourceEdgeCases(self):
+        """Tests --no_vss warning and ScanSource edge cases."""
+        test_tool = storage_media_tool.StorageMediaTool()
+        options = test_lib.TestOptions()
+        options.no_vss = True
+        warnings_printed = []
+        with _AttributeOverride(
+            test_tool, "_PrintUserWarning", warnings_printed.append
+        ):
+            test_tool._ParseVSSProcessingOptions(options)
+        self.assertEqual(test_tool._vss_stores, "none")
+        self.assertEqual(len(warnings_printed), 1)
+
+        # ScanSource with vss_only=True, vss_stores="none", and empty base_path_specs.
+        test_tool = storage_media_tool.StorageMediaTool()
+        test_tool._vss_only = True
+        test_tool._vss_stores = "none"
+        recorded_options = []
+
+        def _GetBasePathSpecs(unused_self, unused_source_path, options=None):
+            recorded_options.append(options)
+            return []
+
+        with _AttributeOverride(
+            storage_media_tool.StorageMediaToolVolumeScanner,
+            "GetBasePathSpecs",
+            _GetBasePathSpecs,
+        ):
+            with self.assertRaisesRegex(
+                errors.SourceScannerError, "No supported file system found in source."
+            ):
+                test_tool.ScanSource("/tmp/test.raw")
+        self.assertEqual(len(recorded_options), 1)
+        called_options = recorded_options[0]
+        self.assertEqual(
+            called_options.scan_mode, called_options.SCAN_MODE_SNAPSHOTS_ONLY
+        )
+        self.assertEqual(called_options.snapshots, ["none"])
 
 
 if __name__ == "__main__":

@@ -93,9 +93,9 @@ class OLECFSummaryInformationEventData(events.EventData):
       keywords (str): keywords.
       last_printed_time (dfdatetime.DateTimeValues): date and time the document
           was last printed.
-      last_saved_by (str): name of user that last saved the document.
       last_save_time (dfdatetime.DateTimeValues): date and time the document was
           last saved.
+      last_saved_by (str): name of user that last saved the document.
       number_of_characters (int): number of characters without spaces in
           the document.
       number_of_pages (int): number of pages in the document.

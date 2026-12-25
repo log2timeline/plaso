@@ -3,8 +3,8 @@
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from plaso.containers import events
+from plaso.parsers import plist
 from plaso.parsers.plist_plugins import interface
-from plaso.parsers.plist import PlistParser
 
 
 class IOSSIMInfoEventData(events.EventData):
@@ -54,12 +54,12 @@ class IOSSIMInfoPlugin(interface.PlistPlugin):
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers
               and other components, such as storage and dfVFS.
-          match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
+          match (Optional[dict[str, object]]): keys extracted from PLIST_KEYS.
         """
         personal_wallet = match.get("PersonalWallet", {})
         for _, wallet_item in personal_wallet.items():
             info = wallet_item.get("info", {})
-            timestamp = timestamp = info.get("ts")
+            timestamp = info.get("ts")
 
             event_data = IOSSIMInfoEventData()
             event_data.cell_broadcast_version = info.get("cb_ver")
@@ -77,4 +77,4 @@ class IOSSIMInfoPlugin(interface.PlistPlugin):
             parser_mediator.ProduceEventData(event_data)
 
 
-PlistParser.RegisterPlugin(IOSSIMInfoPlugin)
+plist.PlistParser.RegisterPlugin(IOSSIMInfoPlugin)

@@ -3,9 +3,9 @@
 
 import unittest
 
-from plaso.parsers import presets
-from plaso.parsers import manager as parsers_manager
 from plaso.filters import parser_filter
+from plaso.parsers import manager as parsers_manager
+from plaso.parsers import presets
 
 from tests import test_lib as shared_test_lib
 

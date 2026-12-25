@@ -745,9 +745,9 @@ class PlistPlugin(plugins.BasePlugin):
     plugin.
 
     Attributes:
+      PLIST_KEY (set[str]): keys holding values that are necessary for processing.
       PLIST_PATH_FILTERS (set[PlistPathFilter]): plist path filters that should
            match for the plugin to process the plist.
-      PLIST_KEY (set[str]): keys holding values that are necessary for processing.
 
     Please note, PLIST_KEY is case sensitive and for a plugin to match a
     plist file needs to contain at minimum the number of keys needed for
@@ -804,7 +804,7 @@ class PlistPlugin(plugins.BasePlugin):
         example the name is the MAC address of a device or a UUID, it is possible
         to override the depth limit and use GetKeys to fetch from a deeper level.
 
-        E.g.
+        For example:
         Top_Level (root):                                             # depth = 0
         -- Key_Name_is_UUID_Generated_At_Install 1234-5678-8          # depth = 1
         ---- Interesting_SubKey_with_value_to_Process: [Values, ...]  # depth = 2

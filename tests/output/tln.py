@@ -88,8 +88,8 @@ class TLNFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
 
         self.assertEqual(notes_string, "File: OS: /var/log/syslog.1 inode: 12345678")
 
-    def test_FormatTimestamp(self):
-        """Tests the __FormatTimestamp function."""
+    def testFormatTimestamp(self):
+        """Tests the _FormatTimestamp function."""
         output_mediator = self._CreateOutputMediator()
         formatting_helper = tln.TLNFieldFormattingHelper()
 

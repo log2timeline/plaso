@@ -3,12 +3,11 @@
 import getpass
 import json
 import os
+import uuid
 
-from uuid import uuid4
-
+from plaso.cli import logger
 from plaso.cli.helpers import interface
 from plaso.cli.helpers import manager
-from plaso.cli import logger
 from plaso.lib import errors
 from plaso.output import shared_opensearch
 
@@ -32,7 +31,7 @@ class OpenSearchOutputArgumentsHelper(interface.ArgumentsHelper):
     ]
 
     _DEFAULT_FLUSH_INTERVAL = 1000
-    _DEFAULT_INDEX_NAME = uuid4().hex
+    _DEFAULT_INDEX_NAME = uuid.uuid4().hex
     _DEFAULT_PORT = 9200
     _DEFAULT_SERVER = "127.0.0.1"
 

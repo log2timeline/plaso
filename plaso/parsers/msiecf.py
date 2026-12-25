@@ -16,10 +16,10 @@ class MSIECFLeakEventData(events.EventData):
     """MSIECF leak event data.
 
     Attributes:
-      cached_filename (str): name of the cached file.
-      cached_file_size (int): size of the cached file.
       cache_directory_index (int): index of the cache directory.
       cache_directory_name (str): name of the cache directory.
+      cached_file_size (int): size of the cached file.
+      cached_filename (str): name of the cached file.
       offset (int): offset of the MSIECF item relative to the start of the file,
           from which the event data was extracted.
     """
@@ -60,19 +60,19 @@ class MSIECFURLEventData(events.EventData):
     Attributes:
       access_time (dfdatetime.DateTimeValues): date and time the MSIECF item was
           last accessed.
-      cached_filename (str): name of the cached file.
-      cached_file_size (int): size of the cached file.
       cache_directory_index (int): index of the cache directory.
       cache_directory_name (str): name of the cache directory.
+      cached_file_size (int): size of the cached file.
+      cached_filename (str): name of the cached file.
       creation_time (dfdatetime.DateTimeValues): date and time the MSIECF item
           was created.
       expiration_time (dfdatetime.DateTimeValues): date and time the MSIECF item
           expires.
       http_headers (str): HTTP headers.
-      modification_time (dfdatetime.DateTimeValues): date and time the MSIECF
-          item was last modified.
       last_visited_time (dfdatetime.DateTimeValues): date and time the MSIECF
           item was last visited.
+      modification_time (dfdatetime.DateTimeValues): date and time the MSIECF
+          item was last modified.
       number_of_hits (int): number of hits.
       offset (int): offset of the MSIECF item relative to the start of the file,
           from which the event data was extracted.

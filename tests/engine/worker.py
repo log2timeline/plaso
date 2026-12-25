@@ -2,7 +2,9 @@
 """Tests the event extraction worker."""
 
 import collections
+import contextlib
 import os
+import types
 import unittest
 from unittest import mock
 
@@ -11,10 +13,14 @@ try:
 except ModuleNotFoundError:
     yara = None
 
+from dfvfs.analyzer import analyzer as dfvfs_analyzer
+from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
+from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
-from dfvfs.path import factory as path_spec_factory
 
 from plaso.analyzers import manager as analyzers_manager
 from plaso.containers import events
@@ -23,11 +29,192 @@ from plaso.engine import configurations
 from plaso.engine import profilers
 from plaso.engine import worker
 from plaso.lib import definitions
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.storage.fake import writer as fake_writer
 
-from tests.analyzers import manager as analyzers_manager_test
 from tests import test_lib as shared_test_lib
+from tests.analyzers import manager as analyzers_manager_test
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, replacement):
+    """Temporarily replaces an attribute on a target object, class, or module.
+
+    Args:
+      target (object): object, class, or module to modify.
+      attribute_name (str): name of the attribute to replace.
+      replacement (object): temporary replacement value.
+
+    Yields:
+      None: control back to the context block.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is not None:
+        has_own_attribute = attribute_name in target_dict
+        original_value = target_dict[attribute_name] if has_own_attribute else None
+    else:
+        has_own_attribute = True
+        original_value = getattr(target, attribute_name)
+
+    setattr(target, attribute_name, replacement)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeDataStream:
+    """Fake dfVFS data stream for testing.
+
+    Attributes:
+      name (str): name of the data stream.
+    """
+
+    def __init__(self, is_default=True, name=""):
+        """Initializes a fake data stream.
+
+        Args:
+          is_default (Optional[bool]): True if this is the default data stream.
+          name (Optional[str]): name of the data stream.
+        """
+        self._is_default = is_default
+        self.name = name
+
+    def IsDefault(self):
+        """Determines if the data stream is the default data stream.
+
+        Returns:
+          bool: True if the data stream is the default data stream.
+        """
+        return self._is_default
+
+
+class _FakeFileEntry:
+    """Fake dfVFS file entry for testing worker edge cases.
+
+    Attributes:
+      data_streams (list[object]): data streams of the file entry.
+      entry_type (str): dfVFS file entry type.
+      name (str): name of the file entry.
+      path_spec (dfvfs.PathSpec): path specification of the file entry.
+      sub_file_entries (list[object]): sub file entries.
+      type_indicator (str): dfVFS type indicator.
+    """
+
+    def __init__(
+        self,
+        name="",
+        path_spec=None,
+        type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+        is_allocated=True,
+        is_file=True,
+        is_root=False,
+    ):
+        """Initializes a fake file entry.
+
+        Args:
+          name (Optional[str]): name of the file entry.
+          path_spec (Optional[dfvfs.PathSpec]): path specification.
+          type_indicator (Optional[str]): dfVFS type indicator.
+          is_allocated (Optional[bool]): True if the file entry is allocated.
+          is_file (Optional[bool]): True if the file entry is a file.
+          is_root (Optional[bool]): True if the file entry is the root.
+        """
+        self._file_object = None
+        self._is_allocated = is_allocated
+        self._is_allocated_error = None
+        self._is_file = is_file
+        self._is_root = is_root
+        self.data_streams = []
+        self.entry_type = dfvfs_definitions.FILE_ENTRY_TYPE_FILE
+        self.name = name
+        self.path_spec = path_spec
+        self.sub_file_entries = []
+        self.type_indicator = type_indicator
+
+    def GetFileObject(self, data_stream_name=""):
+        """Retrieves the file-like object.
+
+        Args:
+          data_stream_name (Optional[str]): name of the data stream.
+
+        Returns:
+          object: configured file object or None.
+        """
+        _ = data_stream_name
+        return self._file_object
+
+    def IsAllocated(self):
+        """Determines if the file entry is allocated.
+
+        Returns:
+          bool: True if the file entry is allocated.
+
+        Raises:
+          Exception: configured allocation error if set.
+        """
+        if self._is_allocated_error:
+            raise self._is_allocated_error
+        return self._is_allocated
+
+    def IsFile(self):
+        """Determines if the file entry is a file.
+
+        Returns:
+          bool: True if the file entry is a file.
+        """
+        return self._is_file
+
+    def IsRoot(self):
+        """Determines if the file entry is the root.
+
+        Returns:
+          bool: True if the file entry is the root.
+        """
+        return self._is_root
+
+
+class _RecordingProfiler:
+    """Fake processing profiler that records StartTiming and StopTiming calls.
+
+    Attributes:
+      started (list[str]): timing names passed to StartTiming.
+      stopped (list[str]): timing names passed to StopTiming.
+    """
+
+    def __init__(self):
+        """Initializes a recording profiler."""
+        self.started = []
+        self.stopped = []
+
+    def StartTiming(self, name):
+        """Records a StartTiming call.
+
+        Args:
+          name (str): timing phase name.
+        """
+        self.started.append(name)
+
+    def StopTiming(self, name):
+        """Records a StopTiming call.
+
+        Args:
+          name (str): timing phase name.
+        """
+        self.stopped.append(name)
+
+
+class _FakeArchiveTypeScanner:
+    """Fake pysigscan archive type scanner for testing."""
+
+    # pylint: disable=invalid-name
+    def scan_file_object(self, unused_scan_state, unused_file_object):
+        """No-op scan_file_object implementation."""
+        return
 
 
 class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
@@ -1344,6 +1531,367 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             self.assertEqual(event_data_stream.yara_match, expected_yara_match)
 
         storage_writer.Close()
+
+    def testAnalyzeDataStreamAndFileObjectEdgeCases(self):
+        """Tests _AnalyzeDataStream missing object and _AnalyzeFileObject limits."""
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+
+        # Missing file object raises RuntimeError.
+        bad_entry = _FakeFileEntry()
+        with self.assertRaises(RuntimeError):
+            extraction_worker._AnalyzeDataStream(
+                bad_entry, "", "missing", events.EventDataStream()
+            )
+
+        file_entry = self._GetTestFileEntry(["syslog", "syslog"])
+        file_object = file_entry.GetFileObject()
+
+        # Hashers-only early return when file exceeds hasher_file_size_limit.
+        extraction_worker._SetHashers("md5")
+        extraction_worker._hasher_file_size_limit = 1
+        eds = events.EventDataStream()
+        extraction_worker._AnalyzeFileObject(file_object, "syslog", eds)
+        self.assertIsNone(getattr(eds, "md5_hash", None))
+
+        # Mixed analyzers (hasher + non-incremental size-limited analyzer):
+        # skips non-incremental analyzer over SIZE_LIMIT and skips hasher over limit.
+        class _SmallNonIncrementalAnalyzer(analyzers_manager_test.TestAnalyzer):
+            INCREMENTAL_ANALYZER = False
+            SIZE_LIMIT = 1
+
+        small_analyzer = _SmallNonIncrementalAnalyzer()
+        normal_analyzer = analyzers_manager_test.TestAnalyzer()
+        extraction_worker._analyzers = [
+            extraction_worker._analyzers[0],
+            small_analyzer,
+            normal_analyzer,
+        ]
+        eds2 = events.EventDataStream()
+        extraction_worker._AnalyzeFileObject(file_object, "syslog", eds2)
+        # Hasher was skipped so it hashed zero bytes (empty MD5).
+        self.assertEqual(
+            getattr(eds2, "md5_hash", None), "d41d8cd98f00b204e9800998ecf8427e"
+        )
+        self.assertEqual(getattr(eds2, "test_result", None), "is_vegetable")
+
+        # Abort before loop (outer break) and abort mid-analyzers (inner break).
+        extraction_worker._abort = True
+        extraction_worker._AnalyzeFileObject(
+            file_object, "syslog", events.EventDataStream()
+        )
+
+        class _AbortingAnalyzer(analyzers_manager_test.TestAnalyzer):
+            def Analyze(self, data):
+                extraction_worker.SignalAbort()
+
+        extraction_worker._abort = False
+        extraction_worker._analyzers = [_AbortingAnalyzer(), normal_analyzer]
+        extraction_worker._AnalyzeFileObject(
+            file_object, "syslog", events.EventDataStream()
+        )
+
+    def testCanSkipDataStreamAndContentExtraction(self):
+        """Tests _CanSkipDataStream and _CanSkipContentExtraction edge cases."""
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+
+        # _CanSkipDataStream for non-file entries (default vs alternate stream).
+        non_file = _FakeFileEntry(is_file=False)
+        default_ds = _FakeDataStream(is_default=True)
+        alt_ds = _FakeDataStream(is_default=False)
+        self.assertTrue(extraction_worker._CanSkipDataStream(non_file, default_ds))
+        self.assertFalse(extraction_worker._CanSkipDataStream(non_file, alt_ds))
+
+        # _CanSkipContentExtraction with force_parser=True.
+        forced_worker = worker.EventExtractionWorker(
+            force_parser=True, parser_filter_expression="filestat"
+        )
+        self.assertFalse(
+            forced_worker._CanSkipContentExtraction(
+                self._GetTestFileEntry(["syslog", "syslog"])
+            )
+        )
+
+        # Build a fake file system with cache files, swap/hiberfil, and root.
+        fs_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        fs_builder.AddFile("/chrome/index", b"idx")
+        fs_builder.AddFile("/chrome/f_000001", b"data")
+        fs_builder.AddFile("/ff1/_CACHE_MAP_", b"map")
+        fs_builder.AddFile("/ff1/A/B/C/12345d01", b"data")
+        fs_builder.AddFile("/ff2/index", b"idx")
+        fs_builder.AddFile("/ff2/entries/" + ("a" * 40), b"data")
+        fs_builder.AddFile("/hiberfil.sys", b"hiber")
+        fs_builder.AddFile("/private/var/vm/sleepimage", b"sleep")
+        fs = fs_builder.file_system
+
+        for path in (
+            "/chrome/f_000001",
+            "/ff1/A/B/C/12345d01",
+            "/ff2/entries/" + ("a" * 40),
+            "/hiberfil.sys",
+            "/private/var/vm/sleepimage",
+        ):
+            fe = fs.GetFileEntryByPathSpec(fake_path_spec.FakePathSpec(location=path))
+            self.assertTrue(
+                extraction_worker._CanSkipContentExtraction(fe), msg=f"path={path:s}"
+            )
+
+        # Root path (empty path_segments) -> False.
+        root_fe = fs.GetFileEntryByPathSpec(fake_path_spec.FakePathSpec(location="/"))
+        self.assertFalse(extraction_worker._CanSkipContentExtraction(root_fe))
+
+        # Path spec with data_stream attribute -> False.
+        ads_path_spec = fake_path_spec.FakePathSpec(location="/hiberfil.sys")
+        ads_path_spec.data_stream = "ads"
+        ads_fe = _FakeFileEntry(path_spec=ads_path_spec)
+        self.assertFalse(extraction_worker._CanSkipContentExtraction(ads_fe))
+
+        # _IsMetadataFile for NTFS metadata file.
+        ntfs_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            location="\\$MFT",
+            parent=fake_path_spec.FakePathSpec(location="/disk.raw"),
+        )
+        ntfs_meta = _FakeFileEntry(
+            path_spec=ntfs_path_spec,
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_NTFS,
+        )
+        self.assertTrue(extraction_worker._IsMetadataFile(ntfs_meta))
+
+    def testWorkerErrorPathsAbortAndArchiveHandling(self):
+        """Tests error handling, abort checks, profilers, and archive branches."""
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+
+        storage_writer.Open()
+        try:
+            dummy_spec = self._GetTestFilePathSpec(["syslog", "syslog"])
+
+            # _ExtractMetadataFromFileEntry skips non-default data stream.
+            alt_ds = _FakeDataStream(is_default=False, name="alt")
+            file_entry = self._GetTestFileEntry(["syslog", "syslog"])
+            parser_mediator.SetFileEntry(file_entry)
+            extraction_worker._ExtractMetadataFromFileEntry(
+                parser_mediator, file_entry, alt_ds
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 0
+            )
+
+            # _GetCompressedStreamTypes OSError produces warning.
+            def _RaiseCompressError(*unused_args, **unused_kwargs):
+                raise OSError("compress err")
+
+            with _PatchAttribute(
+                dfvfs_analyzer.Analyzer,
+                "GetCompressedStreamTypeIndicators",
+                staticmethod(_RaiseCompressError),
+            ):
+                res = extraction_worker._GetCompressedStreamTypes(
+                    parser_mediator, dummy_spec
+                )
+            self.assertEqual(res, [])
+
+            # _GetStorageMediaImageTypes success and OSError.
+            def _RaiseImgError(*unused_args, **unused_kwargs):
+                raise OSError("img err")
+
+            with _PatchAttribute(
+                dfvfs_analyzer.Analyzer,
+                "GetStorageMediaImageTypeIndicators",
+                staticmethod(lambda *unused_args, **unused_kwargs: ["modi"]),
+            ):
+                self.assertEqual(
+                    extraction_worker._GetStorageMediaImageTypes(
+                        parser_mediator, dummy_spec
+                    ),
+                    ["modi"],
+                )
+            with _PatchAttribute(
+                dfvfs_analyzer.Analyzer,
+                "GetStorageMediaImageTypeIndicators",
+                staticmethod(_RaiseImgError),
+            ):
+                self.assertEqual(
+                    extraction_worker._GetStorageMediaImageTypes(
+                        parser_mediator, dummy_spec
+                    ),
+                    [],
+                )
+
+            # _ProcessArchiveType abort and MaximumRecursionDepth warning.
+            def _YieldThenRaise(*unused_args, **unused_kwargs):
+                yield dummy_spec
+                raise errors.MaximumRecursionDepth("too deep")
+
+            with _PatchAttribute(
+                extraction_worker._path_spec_extractor,
+                "ExtractPathSpecs",
+                _YieldThenRaise,
+            ):
+                extraction_worker._ProcessArchiveType(
+                    parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_TAR
+                )
+
+            extraction_worker.SignalAbort()
+            with _PatchAttribute(
+                extraction_worker._path_spec_extractor,
+                "ExtractPathSpecs",
+                lambda *unused_args, **unused_kwargs: iter([dummy_spec]),
+            ):
+                extraction_worker._ProcessArchiveType(
+                    parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_TAR
+                )
+            extraction_worker._abort = False
+
+            # _ProcessStorageMediaImageType abort and ScannerError warning.
+            def _RaiseScanError(*unused_args, **unused_kwargs):
+                raise dfvfs_errors.ScannerError("scan fail")
+
+            extraction_worker.SignalAbort()
+            with _PatchAttribute(
+                worker.EventExtractionWorkerVolumeScanner,
+                "GetBasePathSpecs",
+                lambda *unused_args, **unused_kwargs: [dummy_spec],
+            ):
+                extraction_worker._ProcessStorageMediaImageType(
+                    parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_MODI
+                )
+            extraction_worker._abort = False
+
+            with _PatchAttribute(
+                worker.EventExtractionWorkerVolumeScanner,
+                "GetBasePathSpecs",
+                _RaiseScanError,
+            ):
+                extraction_worker._ProcessStorageMediaImageType(
+                    parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_MODI
+                )
+
+            # _ProcessDirectory with profiler, unallocated, BackEndError, $OrphanFiles.
+            unalloc_entry = _FakeFileEntry(is_allocated=False)
+
+            err_entry = _FakeFileEntry(name="bad")
+            err_entry._is_allocated_error = dfvfs_errors.BackEndError("dir err")
+
+            orphan_entry = _FakeFileEntry(
+                name="$OrphanFiles",
+                type_indicator=dfvfs_definitions.TYPE_INDICATOR_TSK,
+            )
+
+            dir_entry = _FakeFileEntry(is_root=True, path_spec=dummy_spec)
+            dir_entry.sub_file_entries = [unalloc_entry, err_entry, orphan_entry]
+
+            recording_profiler = _RecordingProfiler()
+            extraction_worker.SetProcessingProfiler(recording_profiler)
+            extraction_worker._ProcessDirectory(parser_mediator, dir_entry)
+            extraction_worker.SetProcessingProfiler(None)
+            self.assertEqual(recording_profiler.started, ["collecting"])
+            self.assertEqual(recording_profiler.stopped, ["collecting"])
+
+            # _ProcessFileEntry skipping non-file default data stream and aborting.
+            default_ds = _FakeDataStream(is_default=True, name="")
+            non_file_entry = _FakeFileEntry(
+                is_file=False, is_root=True, path_spec=dummy_spec
+            )
+            non_file_entry.data_streams = [default_ds]
+            extraction_worker._ProcessFileEntry(parser_mediator, non_file_entry)
+
+            extraction_worker.SignalAbort()
+            extraction_worker._ProcessFileEntry(parser_mediator, non_file_entry)
+            extraction_worker._abort = False
+
+            # _ProcessFileEntryDataStream: skip content extraction (hiberfil.sys),
+            # non-default data stream, OSError on archive scan, zip archive, and
+            # multiple archive scan results.
+            fs_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            fs_builder.AddFile("/hiberfil.sys", b"hiber")
+            hiber_fe = fs_builder.file_system.GetFileEntryByPathSpec(
+                fake_path_spec.FakePathSpec(location="/hiberfil.sys")
+            )
+            parser_mediator.SetFileEntry(hiber_fe)
+            extraction_worker._ProcessFileEntryDataStream(
+                parser_mediator, hiber_fe, hiber_fe.GetDataStream("")
+            )
+            self.assertEqual(
+                extraction_worker.processing_status, definitions.STATUS_INDICATOR_IDLE
+            )
+
+            # Non-default data stream + OSError when GetFileObject runs for scanner.
+            def _RaiseNoStream(*unused_args, **unused_kwargs):
+                raise OSError("no stream")
+
+            def _NoOp(*unused_args, **unused_kwargs):
+                return
+
+            parser_mediator.SetFileEntry(file_entry)
+            with _PatchAttribute(file_entry, "GetFileObject", _RaiseNoStream):
+                with _PatchAttribute(
+                    extraction_worker, "_ExtractContentFromDataStream", _NoOp
+                ):
+                    extraction_worker._ProcessFileEntryDataStream(
+                        parser_mediator, file_entry, alt_ds
+                    )
+
+            # Zip archive processing when "zip" is in archive_types.
+            zip_spec = self._GetTestFilePathSpec(["syslog.zip"])
+            zip_fe = self._GetTestFileEntry(["syslog.zip"])
+            parser_mediator.SetFileEntry(zip_fe)
+            extraction_worker._SetArchiveTypes("zip,tar")
+            extraction_worker._ProcessFileEntryDataStream(
+                parser_mediator, zip_fe, zip_fe.GetDataStream("")
+            )
+            self.assertIsNotNone(zip_spec)
+
+            # Multiple archive scan results hits the len(results) > 1 debug branch.
+            fake_scan_state = types.SimpleNamespace(
+                scan_results=[
+                    types.SimpleNamespace(identifier="tar"),
+                    types.SimpleNamespace(identifier="zip"),
+                ]
+            )
+            parser_mediator.SetFileEntry(file_entry)
+            with _PatchAttribute(
+                worker.pysigscan, "scan_state", lambda: fake_scan_state
+            ):
+                with _PatchAttribute(
+                    extraction_worker,
+                    "_archive_type_scanner",
+                    _FakeArchiveTypeScanner(),
+                ):
+                    with _PatchAttribute(
+                        extraction_worker, "_ExtractContentFromDataStream", _NoOp
+                    ):
+                        extraction_worker._ProcessFileEntryDataStream(
+                            parser_mediator, file_entry, file_entry.GetDataStream("")
+                        )
+
+            # _ProcessMetadataFile abort inside data_streams loop.
+            extraction_worker.SignalAbort()
+            mft_fe = self._GetTestNTFSFileEntry(parser_mediator, "/$MFT")
+            parser_mediator.SetFileEntry(mft_fe)
+            extraction_worker._ProcessMetadataFile(parser_mediator, mft_fe)
+            extraction_worker._abort = False
+
+            # ProcessPathSpec when OpenFileEntry returns None logs warning.
+            with _PatchAttribute(
+                path_spec_resolver.Resolver,
+                "OpenFileEntry",
+                staticmethod(lambda *unused_args, **unused_kwargs: None),
+            ):
+                with self.assertLogs("engine", level="WARNING"):
+                    extraction_worker.ProcessPathSpec(parser_mediator, dummy_spec)
+            self.assertEqual(
+                extraction_worker.processing_status, definitions.STATUS_INDICATOR_IDLE
+            )
+        finally:
+            storage_writer.Close()
 
 
 if __name__ == "__main__":

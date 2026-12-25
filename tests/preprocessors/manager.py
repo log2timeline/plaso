@@ -7,15 +7,18 @@ from artifacts import reader as artifacts_reader
 from artifacts import registry as artifacts_registry
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.helpers import file_system_searcher
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import fake_path_spec
 from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import fake as dfwinreg_fake
 from dfwinreg import registry as dfwinreg_registry
 from dfwinreg import registry_searcher
 
+from plaso.containers import artifacts
+from plaso.lib import errors
 from plaso.preprocessors import interface
 from plaso.preprocessors import manager
-from plaso.preprocessors import mediator
+from plaso.preprocessors import mediator as preprocessors_mediator
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
@@ -40,6 +43,141 @@ class SecondTestArtifactPreprocessorPlugin(TestArtifactPreprocessorPlugin):
     """Second test artifact preprocessor plugin."""
 
     ARTIFACT_DEFINITION_NAME = "SecondTestArtifactDefinition"
+
+
+class _FailingFileSystemPlugin(interface.FileSystemArtifactPreprocessorPlugin):
+    """File system preprocessor plugin that always raises PreProcessFail."""
+
+    ARTIFACT_DEFINITION_NAME = "LinuxHostnameFile"
+
+    def _ParsePathSpecification(
+        self, mediator, searcher, file_system, path_specification, path_separator
+    ):
+        """Raises PreProcessFail."""
+        raise errors.PreProcessFail("fs failure")
+
+
+class _FailingKnowledgeBasePlugin(interface.KnowledgeBasePreprocessorPlugin):
+    """Knowledge base preprocessor plugin that always raises PreProcessFail."""
+
+    def Collect(self, mediator):
+        """Raises PreProcessFail."""
+        raise errors.PreProcessFail("kb failure")
+
+
+class _FailingWindowsRegistryPlugin(
+    interface.WindowsRegistryKeyArtifactPreprocessorPlugin
+):
+    """Windows Registry preprocessor plugin that always raises PreProcessFail."""
+
+    ARTIFACT_DEFINITION_NAME = "WindowsProductName"
+
+    def _ParseKey(self, mediator, registry_key, value_name):
+        """Raises PreProcessFail."""
+        raise errors.PreProcessFail("reg failure")
+
+
+class _TestNoneFileObjectFileEntry:
+    """File entry stub whose GetFileObject returns None."""
+
+    def GetFileObject(self):
+        """Returns None."""
+        return None
+
+
+class _TestFailingPathResolver:
+    """Windows path resolver stub that raises BackEndError."""
+
+    def ResolvePath(self, unused_path):
+        """Raises dfVFS BackEndError."""
+        raise dfvfs_errors.BackEndError("backend boom")
+
+
+class FileSystemWinRegistryFileReaderTest(shared_test_lib.BaseTestCase):
+    """Tests for FileSystemWinRegistryFileReader."""
+
+    # pylint: disable=protected-access
+
+    def testOpenAndOpenPathSpec(self):
+        """Tests _CreateWindowsPathResolver, _OpenPathSpec, and Open."""
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddDirectory("/Windows/System32/config")
+        file_system_builder.AddFile(
+            "/Windows/System32/config/INVALID", b"not a regf hive"
+        )
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+
+        # Default environment_variables=None.
+        reader = manager.FileSystemWinRegistryFileReader(
+            file_system_builder.file_system, mount_point
+        )
+        self.assertIsNone(reader._OpenPathSpec(None))
+
+        # Missing file entry returns None.
+        missing_spec = fake_path_spec.FakePathSpec(location="/does_not_exist")
+        self.assertIsNone(reader._OpenPathSpec(missing_spec))
+
+        # File entry returning None for GetFileObject() -> returns None.
+        fake_entry = _TestNoneFileObjectFileEntry()
+
+        def _ReturnFakeEntry(unused_path_spec):
+            """Returns the fake file entry."""
+            return fake_entry
+
+        original_get_file_entry = file_system_builder.file_system.GetFileEntryByPathSpec
+        file_system_builder.file_system.GetFileEntryByPathSpec = _ReturnFakeEntry
+        try:
+            self.assertIsNone(
+                reader._OpenPathSpec(
+                    fake_path_spec.FakePathSpec(location="/Windows/System32/config")
+                )
+            )
+        finally:
+            file_system_builder.file_system.GetFileEntryByPathSpec = (
+                original_get_file_entry
+            )
+
+        # Invalid REGF file logs warning and returns None.
+        invalid_spec = fake_path_spec.FakePathSpec(
+            location="/Windows/System32/config/INVALID"
+        )
+        with self.assertLogs("preprocessors", level="WARNING"):
+            self.assertIsNone(reader._OpenPathSpec(invalid_spec))
+
+        # Valid REGF file returns opened registry file.
+        test_file_path = self._GetTestFilePath(["NTUSER-RunTests.DAT"])
+        self._SkipIfPathNotExists(test_file_path)
+        file_system_builder.AddFileReadData(
+            "/Windows/System32/config/VALID", test_file_path
+        )
+        valid_spec = fake_path_spec.FakePathSpec(
+            location="/Windows/System32/config/VALID"
+        )
+        reg_file = reader._OpenPathSpec(valid_spec)
+        self.assertIsNotNone(reg_file)
+        reg_file.Close()
+
+        # Environment variables filtering and BackEndError handling in Open().
+        env_vars = [
+            artifacts.EnvironmentVariableArtifact(
+                case_sensitive=False, name="SystemRoot", value="C:\\Windows"
+            ),
+            artifacts.EnvironmentVariableArtifact(
+                case_sensitive=False, name="Path", value="C:\\Windows\\System32"
+            ),
+        ]
+        reader = manager.FileSystemWinRegistryFileReader(
+            file_system_builder.file_system,
+            mount_point,
+            environment_variables=env_vars,
+        )
+        original_path_resolver = reader._path_resolver
+        reader._path_resolver = _TestFailingPathResolver()
+        try:
+            with self.assertLogs("preprocessors", level="WARNING"):
+                self.assertIsNone(reader.Open("%SystemRoot%\\System32\\config\\SYSTEM"))
+        finally:
+            reader._path_resolver = original_path_resolver
 
 
 class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
@@ -97,7 +235,7 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
         searcher = file_system_searcher.FileSystemSearcher(file_system, mount_point)
 
         storage_writer = self._CreateTestStorageWriter()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
 
         manager.PreprocessPluginsManager.CollectFromFileSystem(
             registry, test_mediator, searcher, file_system
@@ -110,7 +248,7 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with an artifact definitions registry without definitions.
         registry = artifacts_registry.ArtifactDefinitionsRegistry()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
 
         with self.assertLogs("preprocessors", level="WARNING") as log_context:
             manager.PreprocessPluginsManager.CollectFromFileSystem(
@@ -164,7 +302,7 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
         searcher = registry_searcher.WinRegistrySearcher(win_registry)
 
         storage_writer = self._CreateTestStorageWriter()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
 
         manager.PreprocessPluginsManager.CollectFromWindowsRegistry(
             registry, test_mediator, searcher
@@ -180,7 +318,7 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with an artifact definitions registry without definitions.
         registry = artifacts_registry.ArtifactDefinitionsRegistry()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
 
         with self.assertLogs("preprocessors", level="WARNING") as log_context:
             manager.PreprocessPluginsManager.CollectFromWindowsRegistry(
@@ -278,7 +416,7 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
         mount_point = fake_path_spec.FakePathSpec(location="/")
 
         storage_writer = self._CreateTestStorageWriter()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
 
         manager.PreprocessPluginsManager.RunPlugins(
             registry, file_system, mount_point, test_mediator
@@ -293,6 +431,110 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
             "preprocessing_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testDeregisterPluginTypesAndErrors(self):
+        """Tests DeregisterPlugin for all plugin types and missing plugin KeyError."""
+        with self.assertRaises(KeyError):
+            manager.PreprocessPluginsManager.DeregisterPlugin(
+                TestArtifactPreprocessorPlugin
+            )
+
+        class _TempFSPlugin(_FailingFileSystemPlugin):
+            ARTIFACT_DEFINITION_NAME = "TempFSPluginForDeregister"
+
+        class _TempKBPlugin(_FailingKnowledgeBasePlugin):
+            pass
+
+        class _TempRegPlugin(_FailingWindowsRegistryPlugin):
+            ARTIFACT_DEFINITION_NAME = "TempRegPluginForDeregister"
+
+        for plugin_class in (_TempFSPlugin, _TempKBPlugin, _TempRegPlugin):
+            manager.PreprocessPluginsManager.RegisterPlugin(plugin_class)
+            manager.PreprocessPluginsManager.DeregisterPlugin(plugin_class)
+            self.assertNotIn(
+                (
+                    getattr(plugin_class, "ARTIFACT_DEFINITION_NAME", None)
+                    or plugin_class.__name__
+                ).lower(),
+                manager.PreprocessPluginsManager._plugins,
+            )
+
+    def testCollectErrorHandling(self):
+        """Tests warning logging when FS, KB, and Registry plugins fail."""
+        registry = self._CreateTestArtifactsRegistry()
+        file_system = self._CreateLinuxFileSystem()
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+        searcher = file_system_searcher.FileSystemSearcher(file_system, mount_point)
+
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
+
+        # File system plugin failure logs a warning.
+        class _TempFailingFS(_FailingFileSystemPlugin):
+            ARTIFACT_DEFINITION_NAME = "LinuxHostnameFile"
+
+        saved_fs = manager.PreprocessPluginsManager._file_system_plugins
+        try:
+            manager.PreprocessPluginsManager._file_system_plugins = {
+                "temp": _TempFailingFS()
+            }
+            with self.assertLogs("preprocessors", level="WARNING") as log_context:
+                manager.PreprocessPluginsManager.CollectFromFileSystem(
+                    registry, test_mediator, searcher, file_system
+                )
+            self.assertTrue(any("fs failure" in msg for msg in log_context.output))
+        finally:
+            manager.PreprocessPluginsManager._file_system_plugins = saved_fs
+
+        # Knowledge base plugin failure logs a warning.
+        saved_kb = manager.PreprocessPluginsManager._knowledge_base_plugins
+        try:
+            manager.PreprocessPluginsManager._knowledge_base_plugins = {
+                "temp": _FailingKnowledgeBasePlugin()
+            }
+            with self.assertLogs("preprocessors", level="WARNING") as log_context:
+                manager.PreprocessPluginsManager.CollectFromKnowledgeBase(test_mediator)
+            self.assertTrue(any("kb failure" in msg for msg in log_context.output))
+        finally:
+            manager.PreprocessPluginsManager._knowledge_base_plugins = saved_kb
+
+        # Windows Registry plugin failure logs a warning.
+        key_path_prefix = "HKEY_LOCAL_MACHINE\\Software"
+        microsoft_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Microsoft", key_path_prefix=key_path_prefix, relative_key_path="Microsoft"
+        )
+        windows_nt_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Windows NT",
+            key_path_prefix=key_path_prefix,
+            relative_key_path="Microsoft\\Windows NT",
+        )
+        current_version_key = dfwinreg_fake.FakeWinRegistryKey(
+            "CurrentVersion",
+            key_path_prefix=key_path_prefix,
+            relative_key_path="Microsoft\\Windows NT\\CurrentVersion",
+        )
+        windows_nt_key.AddSubkey(current_version_key.name, current_version_key)
+        microsoft_key.AddSubkey(windows_nt_key.name, windows_nt_key)
+        registry_file = dfwinreg_fake.FakeWinRegistryFile(
+            key_path_prefix=key_path_prefix
+        )
+        registry_file.AddKeyByPath("\\", microsoft_key)
+        win_registry = dfwinreg_registry.WinRegistry()
+        win_registry.MapFile(key_path_prefix, registry_file)
+        reg_searcher = registry_searcher.WinRegistrySearcher(win_registry)
+
+        saved_reg = manager.PreprocessPluginsManager._windows_registry_plugins
+        try:
+            manager.PreprocessPluginsManager._windows_registry_plugins = {
+                "temp": _FailingWindowsRegistryPlugin()
+            }
+            with self.assertLogs("preprocessors", level="WARNING") as log_context:
+                manager.PreprocessPluginsManager.CollectFromWindowsRegistry(
+                    registry, test_mediator, reg_searcher
+                )
+            self.assertTrue(any("reg failure" in msg for msg in log_context.output))
+        finally:
+            manager.PreprocessPluginsManager._windows_registry_plugins = saved_reg
 
 
 if __name__ == "__main__":

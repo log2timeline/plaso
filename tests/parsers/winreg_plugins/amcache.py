@@ -1,13 +1,25 @@
 #!/usr/bin/env python3
 """Tests for the AMCache Registry plugin."""
 
+import types
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
+from dfwinreg import fake as dfwinreg_fake
 from dfwinreg import regf as dfwinreg_regf
 
 from plaso.parsers.winreg_plugins import amcache
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _FakeErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value whose GetDataAsObject raises an error."""
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate corrupt value data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
 class AMCachePluginTest(test_lib.RegistryPluginTestCase):
@@ -135,6 +147,104 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 135)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testHelperAndErrorPaths(self):
+        """Tests value extraction, date parsing, and file reference edge cases."""
+        plugin = amcache.AMCachePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # pylint: disable=protected-access
+        # _GetValueDataAsObject: None data, binary data, and WinRegistryValueError.
+        empty_val = types.SimpleNamespace(data=None)
+        self.assertEqual(
+            plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Empty", empty_val),
+            "(empty)",
+        )
+        bin_val = dfwinreg_fake.FakeWinRegistryValue(
+            "Bin", data=b"\x01\x02", data_type=dfwinreg_definitions.REG_BINARY
+        )
+        self.assertEqual(
+            plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Bin", bin_val),
+            b"\x01\x02",
+        )
+        err_val = _FakeErrorWinRegistryValue(
+            "Err", data=b"\x01", data_type=dfwinreg_definitions.REG_SZ
+        )
+        with self.assertRaises(TypeError):
+            plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Err", err_val)
+
+        # _ParseApplicationSubKey with InstallDate and InstallDateMsi.
+        app_key = dfwinreg_fake.FakeWinRegistryKey("app|1")
+        app_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "InstallDate",
+                data="04/07/2014 15:18:49\x00".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        app_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "InstallDateMsi",
+                data="04/08/2014 16:20:00\x00".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        plugin._ParseApplicationSubKey(parser_mediator, app_key)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNotNone(event_data.installation_time)
+        self.assertIsNotNone(event_data.msi_installation_time)
+
+        # _ParseDateStringValue error cases.
+        int_val = dfwinreg_fake.FakeWinRegistryValue(
+            "LinkDate",
+            data=b"\x01\x00\x00\x00",
+            data_type=dfwinreg_definitions.REG_DWORD_LE,
+        )
+        self.assertEqual(
+            plugin._ParseDateStringValue(parser_mediator, "\\Root", int_val),
+            (None, False),
+        )
+        empty_str_val = dfwinreg_fake.FakeWinRegistryValue(
+            "LinkDate", data=b"", data_type=dfwinreg_definitions.REG_SZ
+        )
+        self.assertEqual(
+            plugin._ParseDateStringValue(parser_mediator, "\\Root", empty_str_val),
+            (None, False),
+        )
+        bad_fmt_val = dfwinreg_fake.FakeWinRegistryValue(
+            "LinkDate",
+            data="not-a-date\x00".encode("utf-16-le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        self.assertEqual(
+            plugin._ParseDateStringValue(parser_mediator, "\\Root", bad_fmt_val),
+            (None, False),
+        )
+        bad_cal_val = dfwinreg_fake.FakeWinRegistryValue(
+            "LinkDate",
+            data="99/99/2020 99:99:99\x00".encode("utf-16-le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        self.assertEqual(
+            plugin._ParseDateStringValue(parser_mediator, "\\Root", bad_cal_val),
+            (None, True),
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 4
+        )
+
+        # _ParseFileReferenceKey with FAT reference and invalid hex name.
+        fat_key = dfwinreg_fake.FakeWinRegistryKey("1a2b")
+        plugin._ParseFileReferenceKey(parser_mediator, fat_key)
+        fat_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(fat_event.file_reference, "6699")
+
+        invalid_ref_key = dfwinreg_fake.FakeWinRegistryKey("not_hex")
+        plugin._ParseFileReferenceKey(parser_mediator, invalid_ref_key)
+        invalid_event = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.assertIsNone(invalid_event.file_reference)
 
 
 if __name__ == "__main__":

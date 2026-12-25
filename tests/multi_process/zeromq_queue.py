@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the the zeromq queue."""
 
+import errno
 import os
 import pickle
+import threading
 import unittest
 
 import zmq
@@ -11,6 +13,193 @@ from plaso.lib import errors
 from plaso.multi_process import zeromq_queue
 
 from tests import test_lib as shared_test_lib
+
+
+class _AttributePatch:
+    """Context manager that temporarily replaces an attribute."""
+
+    def __init__(self, target, attribute_name, value):
+        """Initializes an attribute patch.
+
+        Args:
+          target (object): object or module whose attribute is replaced.
+          attribute_name (str): name of the attribute to replace.
+          value (object): temporary replacement value.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._had_attribute = False
+        self._original_value = None
+        self._target = target
+        self._value = value
+
+    def __enter__(self):
+        """Replaces the attribute."""
+        target_dict = getattr(self._target, "__dict__", None)
+        if target_dict is not None:
+            self._had_attribute = self._attribute_name in target_dict
+            if self._had_attribute:
+                self._original_value = target_dict[self._attribute_name]
+        else:
+            self._had_attribute = True
+            self._original_value = getattr(self._target, self._attribute_name)
+        setattr(self._target, self._attribute_name, self._value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        if self._had_attribute:
+            setattr(self._target, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target, self._attribute_name)
+
+
+class TestThread:
+    """Thread stand-in for testing.
+
+    Attributes:
+      join_calls (list[Optional[float]]): timeout values passed to join.
+    """
+
+    # The method names match those of threading.Thread.
+    # pylint: disable=invalid-name
+
+    def __init__(self, alive=True):
+        """Initializes a thread stand-in.
+
+        Args:
+          alive (Optional[bool]): value returned by is_alive.
+        """
+        super().__init__()
+        self._alive = alive
+        self.join_calls = []
+
+    def is_alive(self):
+        """Determines if the thread is alive.
+
+        Returns:
+          bool: True if the thread is alive.
+        """
+        return self._alive
+
+    def join(self, timeout=None):
+        """Records a join call.
+
+        Args:
+          timeout (Optional[float]): timeout in seconds.
+        """
+        self.join_calls.append(timeout)
+
+
+class TestZMQContext:
+    """ZeroMQ context stand-in for testing."""
+
+    # The method names match those of zmq.Context.
+    # pylint: disable=invalid-name
+
+    def __init__(self, zmq_socket):
+        """Initializes a ZeroMQ context stand-in.
+
+        Args:
+          zmq_socket (TestZMQSocket): socket returned by socket().
+        """
+        super().__init__()
+        self._zmq_socket = zmq_socket
+
+    def socket(self, socket_type):  # pylint: disable=unused-argument
+        """Returns the configured test socket.
+
+        Args:
+          socket_type (int): ZeroMQ socket type constant.
+
+        Returns:
+          TestZMQSocket: test socket.
+        """
+        return self._zmq_socket
+
+
+class TestZMQSocket:
+    """ZeroMQ socket stand-in for testing.
+
+    Attributes:
+      bound_addresses (list[str]): addresses passed to bind.
+      close_calls (list[object]): linger arguments passed to close.
+      hwm (int): high water mark configured on the socket.
+      poll_result (int): value returned by poll.
+      recv_error (Optional[Exception]): exception raised by recv_pyobj.
+      send_error (Optional[Exception]): default exception raised by send_pyobj.
+      send_errors (list[Optional[Exception]]): per-call exceptions (or None) for
+          send_pyobj. When exhausted, send_error is used.
+    """
+
+    # The method names match those of zmq.Socket.
+    # pylint: disable=invalid-name
+
+    def __init__(self):
+        """Initializes a ZeroMQ socket stand-in."""
+        super().__init__()
+        self.bound_addresses = []
+        self.close_calls = []
+        self.hwm = 0
+        self.poll_result = 0
+        self.recv_error = None
+        self.send_error = None
+        self.send_errors = []
+
+    def bind(self, address):
+        """Records a bind address.
+
+        Args:
+          address (str): socket address.
+        """
+        self.bound_addresses.append(address)
+
+    def close(self, linger=None):
+        """Records closing the socket.
+
+        Args:
+          linger (Optional[int]): linger period in milliseconds.
+        """
+        self.close_calls.append(linger)
+
+    def poll(self, timeout=None):  # pylint: disable=unused-argument
+        """Returns the configured poll result.
+
+        Args:
+          timeout (Optional[int]): poll timeout in milliseconds.
+
+        Returns:
+          int: poll event bitmask.
+        """
+        return self.poll_result
+
+    def recv_pyobj(self):
+        """Raises the configured receive error if set."""
+        if self.recv_error is not None:
+            raise self.recv_error
+
+    def send_pyobj(self, item, flags=0):  # pylint: disable=unused-argument
+        """Raises a configured send error if present.
+
+        Args:
+          item (object): item to send.
+          flags (Optional[int]): ZeroMQ send flags.
+        """
+        if self.send_errors:
+            error = self.send_errors.pop(0)
+            if error is not None:
+                raise error
+            return
+        if self.send_error is not None:
+            raise self.send_error
+
+    def setsockopt(self, option, value):  # pylint: disable=unused-argument
+        """Records setting a socket option.
+
+        Args:
+          option (int): ZeroMQ option constant.
+          value (object): option value.
+        """
+        return
 
 
 class CreateDirectoryOnUnpickle:
@@ -227,6 +416,351 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
             )
             self.assertIsNotNone(test_queue._zmq_socket)
             test_queue.Close()
+
+    def testConnectWithoutPortRaisesValueError(self):
+        """Tests that connect queues require a port."""
+        with self.assertRaises(ValueError):
+            zeromq_queue.ZeroMQPullConnectQueue(name="no_port", port=None)
+
+    def testIsBoundIsConnectedIsEmptyAndOpenAlreadyStarted(self):
+        """Tests IsBound, IsConnected, IsEmpty, and Open error handling."""
+        bind_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="test_bind", delay_open=True, linger_seconds=0
+        )
+        self.assertFalse(bind_queue.IsBound())
+        self.assertFalse(bind_queue.IsConnected())
+        self.assertFalse(bind_queue.IsEmpty())
+
+        bind_queue.Open()
+        try:
+            self.assertTrue(bind_queue.IsBound())
+            self.assertFalse(bind_queue.IsConnected())
+
+            with self.assertRaises(errors.QueueAlreadyStarted):
+                bind_queue.Open()
+
+            # Recreating socket closes the old socket.
+            old_socket = bind_queue._zmq_socket
+            bind_queue.port = None
+            bind_queue._CreateZMQSocket()
+            self.assertTrue(old_socket.closed)
+        finally:
+            bind_queue.Close(abort=True)
+            if bind_queue._zmq_socket:
+                bind_queue._zmq_socket.close(0)
+            if bind_queue._zmq_context:
+                bind_queue._zmq_context.term()
+
+        connect_queue = zeromq_queue.ZeroMQPullConnectQueue(
+            name="test_connect", delay_open=True, port=55555, linger_seconds=0
+        )
+        self.assertTrue(connect_queue.IsConnected())
+        self.assertFalse(connect_queue.IsBound())
+
+    def testCreateZMQSocketBindWithExplicitPort(self):
+        """Tests _CreateZMQSocket binding to an explicit port."""
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="explicit_port", delay_open=True, port=55555, linger_seconds=0
+        )
+        fake_socket = TestZMQSocket()
+        test_queue._zmq_context = TestZMQContext(fake_socket)
+
+        test_queue._CreateZMQSocket()
+        self.assertEqual(fake_socket.bound_addresses, ["tcp://127.0.0.1:55555"])
+
+    def testSendAndReceiveErrors(self):
+        """Tests _SendItem and _ReceiveItemOnActivity error handling."""
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="send_recv_err", delay_open=True, linger_seconds=0
+        )
+
+        # _SendItem: zmq.error.Again and ZMQError(EINTR).
+        fake_socket = TestZMQSocket()
+        fake_socket.send_error = zmq.error.Again()
+        self.assertFalse(test_queue._SendItem(fake_socket, "item"))
+
+        fake_socket.send_error = zmq.error.ZMQError(errno.EINTR)
+        self.assertFalse(test_queue._SendItem(fake_socket, "item", block=False))
+
+        # _ReceiveItemOnActivity: Again and ZMQError(EINTR) and QueueEmpty.
+        test_queue._zmq_socket = fake_socket
+        fake_socket.poll_result = 1
+
+        fake_socket.recv_error = zmq.error.Again()
+        with self.assertRaises(zmq.error.Again):
+            test_queue._ReceiveItemOnActivity(fake_socket)
+
+        fake_socket.recv_error = zmq.error.ZMQError(errno.EINTR)
+        with self.assertRaises(zmq.error.ZMQError):
+            test_queue._ReceiveItemOnActivity(fake_socket)
+
+        fake_socket.poll_result = 0
+        with self.assertRaises(errors.QueueEmpty):
+            test_queue._ReceiveItemOnActivity(fake_socket)
+
+    def testCloseErrorPaths(self):
+        """Tests ZeroMQQueue.Close error conditions."""
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="close_err", delay_open=True, linger_seconds=0
+        )
+        with self.assertRaises(RuntimeError):
+            test_queue.Close()
+
+        test_queue._closed_event = threading.Event()
+        test_queue._terminate_event = threading.Event()
+        test_queue.Close()
+        with self.assertRaises(errors.QueueAlreadyClosed):
+            test_queue.Close(abort=False)
+
+    def testPullQueueEdgeCases(self):
+        """Tests ZeroMQPullQueue PushItem and PopItem edge cases."""
+        test_queue = ZeroMQPullBindQueue(
+            name="pull_edge", delay_open=True, linger_seconds=0, timeout_seconds=0
+        )
+        with self.assertRaises(errors.WrongQueueType):
+            test_queue.PushItem("item")
+
+        # Missing events after socket creation raises RuntimeError.
+        test_queue._zmq_socket = TestZMQSocket()
+        with self.assertRaises(RuntimeError):
+            test_queue.PopItem()
+
+        # Delayed open + timeout -> QueueEmpty.
+        test_queue = ZeroMQPullBindQueue(
+            name="pull_timeout", delay_open=True, linger_seconds=0, timeout_seconds=0
+        )
+
+        def _SetupEvents():
+            test_queue._zmq_socket = TestZMQSocket()
+            test_queue._closed_event = threading.Event()
+            test_queue._terminate_event = threading.Event()
+            test_queue.port = 12345
+
+        def _RaiseQueueEmpty(unused_socket, deserialize=True):
+            _ = deserialize
+            raise errors.QueueEmpty()
+
+        def _RaiseKeyboardInterrupt(unused_socket, deserialize=True):
+            _ = deserialize
+            raise KeyboardInterrupt()
+
+        with (
+            _AttributePatch(test_queue, "_CreateZMQSocket", _SetupEvents),
+            _AttributePatch(test_queue, "_ReceiveItemOnActivity", _RaiseQueueEmpty),
+        ):
+            with self.assertRaises(errors.QueueEmpty):
+                test_queue.PopItem()
+
+        # KeyboardInterrupt closes with abort and re-raises.
+        with _AttributePatch(
+            test_queue, "_ReceiveItemOnActivity", _RaiseKeyboardInterrupt
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                test_queue.PopItem()
+        self.assertTrue(test_queue._terminate_event.is_set())
+
+        # When both closed and terminated, PopItem returns None.
+        self.assertIsNone(test_queue.PopItem())
+
+    def testPushQueueEdgeCases(self):
+        """Tests ZeroMQPushQueue PopItem and PushItem edge cases."""
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="push_edge", delay_open=True, linger_seconds=0, timeout_seconds=0
+        )
+        with self.assertRaises(errors.WrongQueueType):
+            test_queue.PopItem()
+
+        # Missing terminate event raises RuntimeError.
+        test_queue._zmq_socket = TestZMQSocket()
+        with self.assertRaises(RuntimeError):
+            test_queue.PushItem("item")
+
+        # Delayed open + _SendItem False -> QueueFull.
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="push_full", delay_open=True, linger_seconds=0, timeout_seconds=0
+        )
+
+        def _SetupEvents():
+            test_queue._zmq_socket = TestZMQSocket()
+            test_queue._closed_event = threading.Event()
+            test_queue._terminate_event = threading.Event()
+            test_queue.port = 12345
+
+        def _SendReturnsFalse(unused_socket, unused_item, block=True):
+            _ = block
+            return False
+
+        def _SendRaisesKeyboardInterrupt(unused_socket, unused_item, block=True):
+            _ = block
+            raise KeyboardInterrupt()
+
+        with (
+            _AttributePatch(test_queue, "_CreateZMQSocket", _SetupEvents),
+            _AttributePatch(test_queue, "_SendItem", _SendReturnsFalse),
+        ):
+            with self.assertRaises(errors.QueueFull):
+                test_queue.PushItem("item")
+
+        # KeyboardInterrupt closes with abort and re-raises.
+        with _AttributePatch(test_queue, "_SendItem", _SendRaisesKeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                test_queue.PushItem("item")
+        self.assertTrue(test_queue._terminate_event.is_set())
+
+    def testRequestQueueEdgeCases(self):
+        """Tests ZeroMQRequestQueue PushItem and PopItem edge cases."""
+        test_queue = ZeroMQRequestBindQueue(
+            name="req_edge", delay_open=True, linger_seconds=0, timeout_seconds=0
+        )
+        with self.assertRaises(errors.WrongQueueType):
+            test_queue.PushItem("item")
+
+        # Missing terminate event raises RuntimeError.
+        test_queue._zmq_socket = TestZMQSocket()
+        with self.assertRaises(RuntimeError):
+            test_queue.PopItem()
+
+        # Delayed open + send_pyobj Again -> recreates socket and receives item.
+        test_queue = ZeroMQRequestBindQueue(
+            name="req_again", delay_open=True, linger_seconds=0, timeout_seconds=10
+        )
+        fake_socket = TestZMQSocket()
+        fake_socket.send_errors = [zmq.error.Again(), None]
+
+        def _SetupEvents():
+            test_queue._zmq_socket = fake_socket
+            test_queue._closed_event = threading.Event()
+            test_queue._terminate_event = threading.Event()
+            test_queue.port = 12345
+
+        receive_outcomes = [errors.QueueEmpty(), "received"]
+
+        def _ReceiveOutcome(unused_socket, deserialize=True):
+            _ = deserialize
+            outcome = receive_outcomes.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        def _NoOp():
+            return
+
+        def _RaiseKeyboardInterrupt(unused_socket, deserialize=True):
+            _ = deserialize
+            raise KeyboardInterrupt()
+
+        with (
+            _AttributePatch(test_queue, "_CreateZMQSocket", _SetupEvents),
+            _AttributePatch(test_queue, "_ReceiveItemOnActivity", _ReceiveOutcome),
+        ):
+            item = test_queue.PopItem()
+        self.assertEqual(item, "received")
+
+        # send_pyobj Again past timeout -> raises QueueEmpty.
+        test_queue.timeout_seconds = 0
+        fake_socket.send_error = zmq.error.Again()
+        with _AttributePatch(test_queue, "_CreateZMQSocket", _NoOp):
+            with self.assertRaises(errors.QueueEmpty):
+                test_queue.PopItem()
+
+        # KeyboardInterrupt during receive closes with abort and re-raises.
+        fake_socket.send_error = None
+        with _AttributePatch(
+            test_queue, "_ReceiveItemOnActivity", _RaiseKeyboardInterrupt
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                test_queue.PopItem()
+        self.assertTrue(test_queue._terminate_event.is_set())
+
+        # Terminated queue returns None.
+        self.assertIsNone(test_queue.PopItem())
+
+    def testBufferedReplyQueueEdgeCases(self):
+        """Tests ZeroMQBufferedReplyQueue error paths and _ZeroMQResponder."""
+        test_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            name="buf_edge", delay_open=True, linger_seconds=0, timeout_seconds=1
+        )
+        with self.assertRaises(errors.WrongQueueType):
+            test_queue.PopItem()
+
+        # Close without events -> RuntimeError.
+        with self.assertRaises(RuntimeError):
+            test_queue.Close()
+
+        # PushItem without _closed_event -> RuntimeError.
+        with self.assertRaises(RuntimeError):
+            test_queue.PushItem("item")
+
+        # _ZeroMQResponder without events -> RuntimeError.
+        with self.assertRaises(RuntimeError):
+            test_queue._ZeroMQResponder(test_queue._queue)
+
+        # PushItem with _closed_event unset and no socket calls _CreateZMQSocket.
+        test_queue._closed_event = threading.Event()
+        test_queue._terminate_event = threading.Event()
+        create_calls = []
+
+        def _RecordCreate():
+            create_calls.append(True)
+
+        with _AttributePatch(test_queue, "_CreateZMQSocket", _RecordCreate):
+            test_queue.PushItem("item1")
+        self.assertEqual(len(create_calls), 1)
+
+        # Close when already closed -> QueueAlreadyClosed.
+        test_queue.Close(abort=False)
+        with self.assertRaises(errors.QueueAlreadyClosed):
+            test_queue.Close(abort=False)
+
+        # Close with abort=True when responder thread is still alive logs error.
+        fake_thread = TestThread(alive=True)
+        test_queue._zmq_thread = fake_thread
+        test_queue.Close(abort=True)
+        self.assertEqual(len(fake_thread.join_calls), 1)
+
+        def _RaiseQueueEmpty(unused_socket, deserialize=True):
+            _ = deserialize
+            raise errors.QueueEmpty()
+
+        def _ReceiveNone(unused_socket, deserialize=True):
+            _ = deserialize
+
+        def _SendFalse(unused_socket, unused_item, block=True):
+            _ = block
+            return False
+
+        # _ZeroMQResponder: closed queue with item, QueueEmpty breaks loop.
+        test_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            name="buf_resp1", delay_open=True, linger_seconds=0
+        )
+        test_queue._closed_event = threading.Event()
+        test_queue._closed_event.set()
+        test_queue._terminate_event = threading.Event()
+        fake_socket = TestZMQSocket()
+        test_queue._zmq_socket = fake_socket
+        test_queue._queue.put("item_a")
+
+        with _AttributePatch(test_queue, "_ReceiveItemOnActivity", _RaiseQueueEmpty):
+            test_queue._ZeroMQResponder(test_queue._queue)
+        self.assertEqual(len(fake_socket.close_calls), 1)
+
+        # _ZeroMQResponder: _SendItem returns False -> breaks loop.
+        test_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            name="buf_resp2", delay_open=True, linger_seconds=0
+        )
+        test_queue._closed_event = threading.Event()
+        test_queue._closed_event.set()
+        test_queue._terminate_event = threading.Event()
+        fake_socket = TestZMQSocket()
+        test_queue._zmq_socket = fake_socket
+        test_queue._queue.put("item_b")
+
+        with (
+            _AttributePatch(test_queue, "_ReceiveItemOnActivity", _ReceiveNone),
+            _AttributePatch(test_queue, "_SendItem", _SendFalse),
+        ):
+            test_queue._ZeroMQResponder(test_queue._queue)
+        self.assertEqual(len(fake_socket.close_calls), 1)
 
 
 if __name__ == "__main__":

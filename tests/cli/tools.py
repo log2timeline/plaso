@@ -1,17 +1,75 @@
 #!/usr/bin/env python3
 """Tests for the CLI tools classes."""
 
+import contextlib
 import io
 import locale
 import os
 import sys
+import types
 import unittest
 from unittest import mock
+
+import pytz
+
+import plaso
 
 from plaso.cli import tools
 from plaso.lib import errors
 
 from tests.cli import test_lib
+
+
+class FakeResource:
+    """Fake resource module for testing."""
+
+    RLIM_INFINITY = -1
+    RLIMIT_DATA = 2
+
+    def __init__(self):
+        """Initializes a fake resource module."""
+        super().__init__()
+        self.raise_value_error = False
+        self.setrlimit_calls = []
+
+    # pylint: disable=invalid-name
+    def getrlimit(self, unused_resource_type):
+        """Retrieves a fake resource limit.
+
+        Returns:
+          tuple[int, int]: soft and hard resource limits.
+        """
+        return (1024, 1024)
+
+    # pylint: disable=invalid-name
+    def setrlimit(self, resource_type, limits):
+        """Records or raises on a setrlimit call.
+
+        Args:
+          resource_type (int): resource identifier.
+          limits (tuple[int, int]): soft and hard resource limits.
+
+        Raises:
+          ValueError: when raise_value_error is True.
+        """
+        self.setrlimit_calls.append((resource_type, limits))
+        if self.raise_value_error:
+            raise ValueError("cannot lower limit")
+
+
+class FakeStdout(io.StringIO):
+    """StringIO subclass that counts flush calls."""
+
+    def __init__(self):
+        """Initializes a fake stdout buffer."""
+        super().__init__()
+        self.flush_calls = 0
+
+    # pylint: disable=invalid-name
+    def flush(self):
+        """Flushes the buffer and increments the call counter."""
+        self.flush_calls += 1
+        super().flush()
 
 
 class CLIToolTest(test_lib.CLIToolTestCase):
@@ -24,7 +82,7 @@ usage: tool_test.py [-h] [--troubles] [-V]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --troubles     Show troubleshooting information.
   -V, --version  Show the version information.
   -h, --help     Show this help message and exit.
@@ -35,7 +93,7 @@ usage: tool_test.py [-d] [-q] [-u]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   -d, --debug       Enable debug output.
   -q, --quiet       Disable informational output.
   -u, --unattended  Enable unattended mode and do not ask the user for
@@ -53,6 +111,78 @@ Test argument parser.
                         Timezone : UTC Offset
 --------------------------------------------------------------------------------
 """
+
+    def testInitializeEncodingFallbacks(self):
+        """Tests __init__ preferred encoding fallback paths."""
+
+        def _EmptyEncoding(unused_do_setlocale=True):
+            return ""
+
+        def _BytesEncoding(unused_do_setlocale=True):
+            return b"utf-8"
+
+        original_getpreferredencoding = locale.getpreferredencoding
+        try:
+            locale.getpreferredencoding = _EmptyEncoding
+            test_tool = tools.CLITool()
+            self.assertEqual(test_tool.preferred_encoding, "utf-8")
+
+            locale.getpreferredencoding = _BytesEncoding
+            test_tool = tools.CLITool()
+            self.assertEqual(test_tool.preferred_encoding, "utf-8")
+        finally:
+            locale.getpreferredencoding = original_getpreferredencoding
+
+    def testEnforceProcessMemoryLimit(self):
+        """Tests the _EnforceProcessMemoryLimit function."""
+        test_tool = tools.CLITool()
+        fake_resource = FakeResource()
+
+        original_resource = tools.resource
+        tools.resource = fake_resource
+        try:
+            test_tool._EnforceProcessMemoryLimit(0)
+            self.assertEqual(fake_resource.setrlimit_calls, [(2, (-1, -1))])
+
+            fake_resource.raise_value_error = True
+            with self.assertLogs("cli", level="WARNING") as log_context:
+                test_tool._EnforceProcessMemoryLimit(None)
+            self.assertTrue(
+                any("Unable to set memory limit" in msg for msg in log_context.output)
+            )
+        finally:
+            tools.resource = original_resource
+
+    def testGetPathSpecificationString(self):
+        """Tests the _GetPathSpecificationString function."""
+        test_tool = tools.CLITool()
+        self.assertEqual(test_tool._GetPathSpecificationString(None), "N/A")
+
+    def testPrintAndWaitUserWarning(self):
+        """Tests _PrintUserWarning and _WaitUserWarning functions."""
+        test_tool = tools.CLITool()
+
+        stderr_buffer = io.StringIO()
+        with contextlib.redirect_stderr(stderr_buffer):
+            test_tool._PrintUserWarning("something went wrong")
+        self.assertTrue(test_tool._has_user_warning)
+        self.assertIn("WARNING: something went wrong", stderr_buffer.getvalue())
+
+        sleep_calls = []
+
+        def _RecordSleep(seconds):
+            sleep_calls.append(seconds)
+
+        stdout_buffer = io.StringIO()
+        original_sleep = tools.time.sleep
+        tools.time.sleep = _RecordSleep
+        try:
+            with contextlib.redirect_stdout(stdout_buffer):
+                test_tool._WaitUserWarning()
+        finally:
+            tools.time.sleep = original_sleep
+        self.assertEqual(sleep_calls, [15])
+        self.assertIn("Waiting for 15 second", stdout_buffer.getvalue())
 
     def testEncodeString(self):
         """Tests the _EncodeString function."""
@@ -136,6 +266,23 @@ Test argument parser.
 
         cli_tool.CheckOutDated()
 
+        stderr_buffer = io.StringIO()
+        original_version = plaso.__version__
+        plaso.__version__ = "20200101"
+        try:
+            with (
+                contextlib.redirect_stderr(stderr_buffer),
+                self.assertLogs("cli", level="WARNING") as log_context,
+            ):
+                cli_tool.CheckOutDated()
+        finally:
+            plaso.__version__ = original_version
+        self.assertTrue(cli_tool._has_user_warning)
+        self.assertIn("more than 6 months old", stderr_buffer.getvalue())
+        self.assertTrue(
+            any("more than 6 months old" in msg for msg in log_context.output)
+        )
+
     def testGetCommandLineArguments(self):
         """Tests the GetCommandLineArguments function."""
         cli_tool = tools.CLITool()
@@ -143,6 +290,25 @@ Test argument parser.
 
         command_line_arguments = cli_tool.GetCommandLineArguments()
         self.assertIsNotNone(command_line_arguments)
+
+        original_argv = sys.argv
+        original_stdin = sys.stdin
+        fake_stdin = types.SimpleNamespace(encoding=None)
+        try:
+            sys.argv = []
+            self.assertEqual(cli_tool.GetCommandLineArguments(), "")
+
+            sys.argv = [b"tool", b"arg"]
+            sys.stdin = fake_stdin
+            self.assertEqual(cli_tool.GetCommandLineArguments(), "tool arg")
+
+            sys.argv = [b"tool", b"\xff\xfe"]
+            with self.assertLogs("cli", level="ERROR"):
+                result = cli_tool.GetCommandLineArguments()
+            self.assertEqual(result, "tool \\xff\\xfe")
+        finally:
+            sys.argv = original_argv
+            sys.stdin = original_stdin
 
     def testListTimeZones(self):
         """Tests the ListTimeZones function."""
@@ -153,6 +319,26 @@ Test argument parser.
 
         string = output_writer.ReadOutput()
         self.assertTrue(string[:4], self._EXPECTED_TIME_ZONE_OPTIONS)
+
+        original_all_timezones = pytz.all_timezones
+        original_timezone = pytz.timezone
+
+        def _FlakyTimezone(name):
+            if name == "UTC":
+                raise AssertionError("bad zone")
+            return original_timezone(name)
+
+        pytz.all_timezones = ["UTC", "US/Eastern"]
+        pytz.timezone = _FlakyTimezone
+        try:
+            with self.assertLogs("cli", level="ERROR") as log_context:
+                cli_tool.ListTimeZones()
+        finally:
+            pytz.all_timezones = original_all_timezones
+            pytz.timezone = original_timezone
+        self.assertTrue(
+            any("Unable to determine information" in msg for msg in log_context.output)
+        )
 
     def testParseNumericOption(self):
         """Tests the ParseNumericOption function."""
@@ -229,6 +415,23 @@ Test argument parser.
 
             with self.assertRaises(errors.BadConfigOption):
                 cli_tool.ParseStringOption(options, "test")
+
+        # Test bytes value when sys.stdin.encoding is None.
+        fake_stdin = types.SimpleNamespace(encoding=None)
+        options = test_lib.TestOptions()
+        options.test = b"hello"
+        original_stdin = sys.stdin
+        sys.stdin = fake_stdin
+        try:
+            self.assertEqual(cli_tool.ParseStringOption(options, "test"), "hello")
+        finally:
+            sys.stdin = original_stdin
+
+        # Test non-string / non-bytes option raises BadConfigOption.
+        options = test_lib.TestOptions()
+        options.test = 12345
+        with self.assertRaises(errors.BadConfigOption):
+            cli_tool.ParseStringOption(options, "test")
 
     def testPrintSeparatorLine(self):
         """Tests the PrintSeparatorLine function."""
@@ -345,6 +548,21 @@ class StdinInputReaderTest(unittest.TestCase):
         """Tests the __init__ function."""
         input_reader = tools.StdinInputReader()
         self.assertIsNotNone(input_reader)
+
+    def testRead(self):
+        """Tests the Read function."""
+        fake_stdout = FakeStdout()
+        original_stdin = sys.stdin
+        original_stdout = sys.stdout
+        sys.stdin = io.StringIO("line1\n")
+        sys.stdout = fake_stdout
+        try:
+            input_reader = tools.StdinInputReader()
+            self.assertEqual(input_reader.Read(), "line1\n")
+        finally:
+            sys.stdin = original_stdin
+            sys.stdout = original_stdout
+        self.assertEqual(fake_stdout.flush_calls, 1)
 
 
 class FileObjectOutputWriterTest(unittest.TestCase):

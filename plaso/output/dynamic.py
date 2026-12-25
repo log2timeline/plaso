@@ -1,8 +1,8 @@
 """Dynamic selected delimiter separated values output module."""
 
 import datetime
-import pytz
 
+import pytz
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from plaso.output import formatting_helper

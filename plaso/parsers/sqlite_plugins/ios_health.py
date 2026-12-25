@@ -15,7 +15,7 @@ class IOSHealthAchievementsEventData(events.EventData):
       earned_date (str): Date the achievement was earned.
       synchronization_provenance (int): synchronization provenance.
       template_unique_name (str): Unique name of the achievement template.
-      value_canonical_unit (str): Unit of the value (e.g., "count").
+      value_canonical_unit (str): unit of the value, for example "count".
       value_in_canonical_unit (float): Value of the achievement in canonical units.
     """
 
@@ -207,7 +207,7 @@ class IOSHealthStepsEventData(events.EventData):
     """iOS Health steps (sample) event data.
 
     Attributes:
-      device (str): device used to record the data (e.g. Apple Watch).
+      device (str): device used to record the data, for example "Apple Watch".
       duration (float): duration in seconds.
       end_time (dfdatetime.DateTimeValues): date and time the sample ended.
       number_of_steps (float): total number of steps.

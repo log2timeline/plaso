@@ -5,9 +5,9 @@ import os
 from dfvfs.helpers import file_system_searcher
 
 from plaso.containers import artifacts
+from plaso.helpers.windows import languages
 from plaso.lib import dtfabric_helper
 from plaso.lib import errors
-from plaso.helpers.windows import languages
 from plaso.preprocessors import interface
 from plaso.preprocessors import manager
 

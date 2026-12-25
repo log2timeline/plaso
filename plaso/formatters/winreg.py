@@ -30,7 +30,8 @@ class WindowsRegistryValuesFormatterHelper(interface.CustomEventFormatterHelper)
                 if not data:
                     data = "(empty)"
                 elif isinstance(data, bytes):
-                    data = f"({len(data):d} bytes)"
+                    data_size = len(data)
+                    data = f"({data_size:d} bytes)"
 
                 string_parts.append(f"{name:s}: [{data_type:s}] {data!s}")
 

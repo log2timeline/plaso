@@ -10,8 +10,8 @@ from plaso.lib import definitions
 from plaso.storage import time_range as storage_time_range
 from plaso.storage.fake import writer as fake_writer
 
-from tests.storage import test_lib
 from tests.containers import test_lib as containers_test_lib
+from tests.storage import test_lib
 
 
 class FakeStorageWriterTest(test_lib.StorageTestCase):

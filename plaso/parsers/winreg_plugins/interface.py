@@ -13,7 +13,7 @@ class BaseWindowsRegistryKeyFilter:
 
     @property
     def key_paths(self):
-        """List[str]: key paths defined by the filter."""
+        """list[str]: key paths defined by the filter."""
         return []
 
     # pylint: disable=redundant-returns-doc

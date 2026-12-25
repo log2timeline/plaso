@@ -230,8 +230,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         event,
         event_data,
         event_data_stream,
-        event_tag=None,
         deduplicate_events=True,
+        event_tag=None,
         resolve_event_tag=True,
     ):
         """Exports an event using an output module.
@@ -242,10 +242,10 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           event (EventObject): event.
           event_data (EventData): event data.
           event_data_stream (EventDataStream): event data stream.
-          event_tag (Optional[EventTag]): event tag, or None if the event tag
-              should be resolved when the export buffer is flushed.
           deduplicate_events (Optional[bool]): True if events should be
               deduplicated.
+          event_tag (Optional[EventTag]): event tag, or None if the event tag
+              should be resolved when the export buffer is flushed.
           resolve_event_tag (Optional[bool]): True if the event tag should be
               resolved when the export buffer is flushed.
         """

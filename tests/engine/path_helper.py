@@ -518,7 +518,7 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(sanitized_path_segments, expected_sanitized_segments)
 
         # Test with a path segment containing the path separator.
-        path_segments = [f"test{os.path.sep}dir", "file.txt"]
+        path_segments = [f"test{os.path.sep:s}dir", "file.txt"]
         expected_sanitized_segments = ["test_dir", "file.txt"]
         sanitized_path_segments = path_helper.PathHelper.SanitizePathSegments(
             path_segments

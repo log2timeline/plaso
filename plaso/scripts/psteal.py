@@ -11,8 +11,8 @@ See additional details here:
   https://plaso.readthedocs.io/en/latest/sources/user/Creating-a-timeline.html#using-psteal
 """
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 import sys
 

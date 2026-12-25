@@ -1,22 +1,206 @@
 #!/usr/bin/env python3
 """Tests for the multi-processing worker process."""
 
+import os
 import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import context
+from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.containers import sessions
 from plaso.containers import tasks
 from plaso.engine import configurations
+from plaso.engine import process_info
 from plaso.engine import worker
 from plaso.lib import definitions
+from plaso.lib import errors
 from plaso.multi_process import extraction_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
 
 from tests import test_lib as shared_test_lib
 from tests.multi_process import test_lib
+
+
+class _AttributePatch:
+    """Context manager that temporarily replaces an attribute."""
+
+    def __init__(self, target, attribute_name, value):
+        """Initializes an attribute patch.
+
+        Args:
+          target (object): object or module whose attribute is replaced.
+          attribute_name (str): name of the attribute to replace.
+          value (object): temporary replacement value.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._had_attribute = False
+        self._original_value = None
+        self._target = target
+        self._value = value
+
+    def __enter__(self):
+        """Replaces the attribute."""
+        target_dict = getattr(self._target, "__dict__", None)
+        if target_dict is not None:
+            self._had_attribute = self._attribute_name in target_dict
+            if self._had_attribute:
+                self._original_value = target_dict[self._attribute_name]
+        else:
+            self._had_attribute = True
+            self._original_value = getattr(self._target, self._attribute_name)
+        setattr(self._target, self._attribute_name, self._value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        if self._had_attribute:
+            setattr(self._target, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target, self._attribute_name)
+
+
+class TestFileEntry:
+    """File entry stand-in for testing.
+
+    Attributes:
+      path_spec (dfvfs.PathSpec): path specification.
+    """
+
+    def __init__(self, path_spec, file_system):
+        """Initializes a file entry stand-in.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification.
+          file_system (object): file system returned by GetFileSystem.
+        """
+        super().__init__()
+        self._file_system = file_system
+        self.path_spec = path_spec
+
+    def GetFileSystem(self):
+        """Retrieves the file system.
+
+        Returns:
+          object: file system.
+        """
+        return self._file_system
+
+
+class TestMemoryProfiler:
+    """Memory profiler for testing.
+
+    Attributes:
+      samples (list[tuple[str, int]]): recorded (profile_name, used_memory)
+          samples.
+    """
+
+    def __init__(self):
+        """Initializes a memory profiler for testing."""
+        super().__init__()
+        self.samples = []
+
+    def Sample(self, profile_name, used_memory):
+        """Takes a sample for profiling.
+
+        Args:
+          profile_name (str): name of the profile to sample.
+          used_memory (int): amount of used memory in bytes.
+        """
+        self.samples.append((profile_name, used_memory))
+
+
+class TestTasksProfiler:
+    """Tasks profiler for testing.
+
+    Attributes:
+      samples (list[tuple[Task, str]]): recorded (task, status) samples.
+    """
+
+    def __init__(self):
+        """Initializes a tasks profiler for testing."""
+        super().__init__()
+        self.samples = []
+
+    def Sample(self, task, status):
+        """Takes a sample of the status of a task for profiling.
+
+        Args:
+          task (Task): task.
+          status (str): status.
+        """
+        self.samples.append((task, status))
+
+
+class TestTaskQueue(plaso_queue.Queue):
+    """Task queue for testing.
+
+    Attributes:
+      close_calls (list[bool]): abort values passed to Close.
+    """
+
+    def __init__(self, items=None, pop_error=None, close_error=None):
+        """Initializes a task queue for testing.
+
+        Args:
+          items (Optional[list[object]]): items to return from PopItem.
+          pop_error (Optional[Exception]): exception to raise from PopItem.
+          close_error (Optional[Exception]): exception to raise from Close.
+        """
+        super().__init__()
+        self._close_error = close_error
+        self._items = list(items) if items is not None else []
+        self._pop_error = pop_error
+        self.close_calls = []
+
+    def Close(self, abort=False):
+        """Closes the queue.
+
+        Args:
+          abort (Optional[bool]): whether the Close is the result of an abort
+              condition. If True, queue contents may be lost.
+        """
+        self.close_calls.append(abort)
+        if self._close_error is not None:
+            raise self._close_error
+
+    def IsEmpty(self):
+        """Determines if the queue is empty.
+
+        Returns:
+          bool: True if the queue is empty.
+        """
+        return not self._items
+
+    def Open(self):
+        """Opens the queue."""
+        return
+
+    def PopItem(self):
+        """Pops an item off the queue.
+
+        Returns:
+          object: item from the queue.
+
+        Raises:
+          QueueEmpty: when the queue is empty.
+        """
+        if self._pop_error is not None:
+            raise self._pop_error
+        if not self._items:
+            raise errors.QueueEmpty()
+        return self._items.pop(0)
+
+    def PushItem(self, item, block=True):  # pylint: disable=unused-argument
+        """Pushes an item onto the queue.
+
+        Args:
+          item (object): item to add.
+          block (Optional[bool]): whether to block if the queue is full.
+        """
+        self._items.append(item)
 
 
 class TestEventExtractionWorker(worker.EventExtractionWorker):
@@ -277,6 +461,273 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
                 None, configuration, [], [], None, name="TestWorker"
             )
             test_process.SignalAbort()
+            self.assertTrue(test_process._abort)
+
+            # SignalAbort with extraction worker and parser mediator set.
+            extraction_worker = TestEventExtractionWorker()
+            task_storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(task_storage_writer)
+            test_process._extraction_worker = extraction_worker
+            test_process._parser_mediator = parser_mediator
+            test_process.SignalAbort()
+            self.assertTrue(extraction_worker._abort)
+            self.assertTrue(parser_mediator._abort)
+
+    def testCacheFileSystem(self):
+        """Tests the _CacheFileSystem function."""
+        configuration = configurations.ProcessingConfiguration()
+        test_process = extraction_process.ExtractionWorkerProcess(
+            None, configuration, [], [], None, name="TestWorker"
+        )
+
+        fs1, fs2, fs3, fs4 = object(), object(), object(), object()
+        test_process._CacheFileSystem(fs1)
+        test_process._CacheFileSystem(fs2)
+        test_process._CacheFileSystem(fs3)
+        self.assertEqual(test_process._file_system_cache, [fs1, fs2, fs3])
+
+        # Re-caching an existing entry when full moves it to the end.
+        test_process._CacheFileSystem(fs1)
+        self.assertEqual(test_process._file_system_cache, [fs2, fs3, fs1])
+
+        # Caching a new entry when full evicts the oldest entry.
+        test_process._CacheFileSystem(fs4)
+        self.assertEqual(test_process._file_system_cache, [fs3, fs1, fs4])
+
+    def testCreateParserMediator(self):
+        """Tests the _CreateParserMediator function."""
+        configuration = configurations.ProcessingConfiguration()
+        test_process = extraction_process.ExtractionWorkerProcess(
+            None, configuration, [], [], None, name="TestWorker"
+        )
+        resolver_context = context.Context()
+        mediator = test_process._CreateParserMediator(
+            resolver_context, configuration, [], []
+        )
+        self.assertIsNotNone(mediator)
+
+    def testGetStatusWithWorkerProcessInfoAndProfiler(self):
+        """Tests _GetStatus with worker, mediator, process info, and profiler."""
+        configuration = configurations.ProcessingConfiguration()
+        test_process = extraction_process.ExtractionWorkerProcess(
+            None, configuration, [], [], None, name="TestWorker"
+        )
+        task_storage_writer = self._CreateStorageWriter()
+        test_process._parser_mediator = self._CreateParserMediator(task_storage_writer)
+        test_process._extraction_worker = TestEventExtractionWorker()
+        test_process._process_information = process_info.ProcessInfo(os.getpid())
+        memory_profiler = TestMemoryProfiler()
+        test_process._memory_profiler = memory_profiler
+
+        status_attributes = test_process._GetStatus()
+        self.assertEqual(status_attributes["identifier"], "TestWorker")
+        self.assertEqual(len(memory_profiler.samples), 1)
+        self.assertEqual(memory_profiler.samples[0][0], "main")
+
+    def testProcessPathSpecEdgeCases(self):
+        """Tests _ProcessPathSpec for None file entry, caching, and debug output."""
+        test_file_path = self._GetTestFilePath(["testdir", "filter_1.txt"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.debug_output = True
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            task_storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(task_storage_writer)
+            extraction_worker = TestEventExtractionWorker()
+
+            def _OpenNoneFileEntry(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+
+            # OpenFileEntry returning None logs warning and returns cleanly.
+            with _AttributePatch(
+                path_spec_resolver.Resolver, "OpenFileEntry", _OpenNoneFileEntry
+            ):
+                test_process._ProcessPathSpec(
+                    extraction_worker, parser_mediator, path_spec
+                )
+            self.assertEqual(parser_mediator._number_of_extraction_warnings, 0)
+
+            # Non-system-level, non-GZIP path spec caches the file system.
+            tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_TSK,
+                location="/test",
+                parent=path_spec,
+            )
+            fake_file_system = object()
+            fake_file_entry = TestFileEntry(tsk_path_spec, fake_file_system)
+            recording_worker = TestFileEntryRecordingExtractionWorker()
+
+            def _OpenFakeFileEntry(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+                return fake_file_entry
+
+            with _AttributePatch(
+                path_spec_resolver.Resolver, "OpenFileEntry", _OpenFakeFileEntry
+            ):
+                test_process._ProcessPathSpec(
+                    recording_worker, parser_mediator, tsk_path_spec
+                )
+            self.assertIn(fake_file_system, test_process._file_system_cache)
+            self.assertEqual(recording_worker.processed_locations, ["/test"])
+
+            # Exception with debug_output=True produces warning and logs exception.
+            test_process._ProcessPathSpec(None, parser_mediator, path_spec)
+            self.assertEqual(parser_mediator._number_of_extraction_warnings, 1)
+
+    def testProcessTaskWithProfilersAndFinalizeError(self):
+        """Tests _ProcessTask with profilers enabled and finalize OSError."""
+        session = sessions.Session()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.profiling.directory = temp_directory
+            configuration.profiling.profilers = set(["serializers", "storage"])
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._extraction_worker = TestEventExtractionWorker()
+            task_storage_writer = self._CreateStorageWriter()
+            test_process._parser_mediator = self._CreateParserMediator(
+                task_storage_writer
+            )
+            tasks_profiler = TestTasksProfiler()
+            test_process._StartProfiling(configuration.profiling)
+            test_process._tasks_profiler = tasks_profiler
+
+            task = tasks.Task(session_identifier=session.identifier)
+            try:
+                # Omit the processed subdirectory so finalization raises OSError.
+                test_process._ProcessTask(task)
+            finally:
+                test_process._tasks_profiler = None
+                test_process._StopProfiling()
+
+            self.assertEqual(
+                tasks_profiler.samples,
+                [
+                    (task, "processing_started"),
+                    (task, "processing_completed"),
+                ],
+            )
+
+    def testMainDirect(self):
+        """Tests _Main directly in-process for normal, empty, and error paths."""
+        session = sessions.Session()
+
+        # 1. Normal execution with credentials, profilers, one task, then QueueAbort.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+            configuration.parser_filter_expression = "filestat"
+            configuration.profiling.directory = temp_directory
+            configuration.profiling.profilers = set(
+                [
+                    "analyzers",
+                    "memory",
+                    "processing",
+                    "serializers",
+                    "storage",
+                    "tasks",
+                ]
+            )
+            credential = configurations.CredentialConfiguration()
+            credential.credential_type = "password"
+            credential.credential_data = "secret"
+            credential.path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_directory
+            )
+            configuration.credentials = [credential]
+
+            task = tasks.Task(session_identifier=session.identifier)
+            fake_queue = TestTaskQueue(items=[task, plaso_queue.QueueAbort()])
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                fake_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+
+            set_credential_calls = []
+
+            def _RecordSetCredential(path_spec, credential_type, credential_data):
+                set_credential_calls.append(
+                    (path_spec, credential_type, credential_data)
+                )
+
+            with _AttributePatch(
+                path_spec_resolver.Resolver.key_chain,
+                "SetCredential",
+                _RecordSetCredential,
+            ):
+                test_process._Main()
+
+            self.assertEqual(
+                set_credential_calls,
+                [
+                    (
+                        credential.path_spec,
+                        credential.credential_type,
+                        credential.credential_data,
+                    )
+                ],
+            )
+            self.assertEqual(
+                test_process._status, definitions.STATUS_INDICATOR_COMPLETED
+            )
+            self.assertEqual(fake_queue.close_calls, [False])
+
+        # 2. QueueEmpty and QueueAlreadyClosed on Close.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.parser_filter_expression = "filestat"
+
+            fake_queue = TestTaskQueue(
+                pop_error=errors.QueueEmpty(),
+                close_error=errors.QueueAlreadyClosed(),
+            )
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                fake_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+            test_process._Main()
+
+            self.assertEqual(
+                test_process._status, definitions.STATUS_INDICATOR_COMPLETED
+            )
+            self.assertEqual(fake_queue.close_calls, [False])
+
+        # 3. Unhandled exception in loop -> abort path.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.parser_filter_expression = "filestat"
+
+            fake_queue = TestTaskQueue(pop_error=RuntimeError("worker crash"))
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                fake_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+            test_process._Main()
+
+            self.assertTrue(test_process._abort)
+            self.assertEqual(test_process._status, definitions.STATUS_INDICATOR_ABORTED)
+            self.assertEqual(fake_queue.close_calls, [True])
 
 
 if __name__ == "__main__":

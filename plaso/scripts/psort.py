@@ -8,14 +8,14 @@ See additional details here:
   https://plaso.readthedocs.io/en/latest/sources/user/Using-psort.html
 """
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 import sys
 
 from plaso import dependencies
-from plaso.cli import tools as cli_tools
 from plaso.cli import psort_tool
+from plaso.cli import tools as cli_tools
 from plaso.lib import errors
 
 

@@ -1,8 +1,8 @@
 """Shared functions and classes for testing."""
 
 import os
-import shutil
 import re
+import shutil
 import tempfile
 import unittest
 

@@ -253,7 +253,7 @@ class ParsersManager:
                     data_format = getattr(plugin_class, "DATA_FORMAT", "")
                     if data_format:
                         if data_format.endswith(" file"):
-                            description = f"Parser for {data_format}s."
+                            description = f"Parser for {data_format:s}s."
                         else:
                             description = f"Parser for {data_format:s}."
 
@@ -316,7 +316,7 @@ class ParsersManager:
             data_format = getattr(parser_class, "DATA_FORMAT", "")
             if data_format:
                 if data_format.endswith(" file"):
-                    description = f"Parser for {data_format}s."
+                    description = f"Parser for {data_format:s}s."
                 else:
                     description = f"Parser for {data_format:s}."
 

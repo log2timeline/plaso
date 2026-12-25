@@ -4,6 +4,8 @@
 import collections
 import unittest
 
+import requests
+
 from dfvfs.path import fake_path_spec
 
 from plaso.analysis import hash_tagging
@@ -11,10 +13,44 @@ from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import events
 from plaso.containers import reports
 from plaso.lib import definitions
+from plaso.lib import errors
 from plaso.storage.fake import writer as fake_writer
 
 from tests.analysis import test_lib
 from tests.containers import test_lib as containers_test_lib
+
+
+class _FakeHTTPResponse:
+    """Fake HTTP response for testing."""
+
+    def __init__(self, json_data=None, status_error=None):
+        """Initializes a fake HTTP response.
+
+        Args:
+          json_data (Optional[dict[str, object]]): JSON data to return.
+          status_error (Optional[Exception]): error raised by raise_for_status.
+        """
+        self._json_data = json_data
+        self._status_error = status_error
+
+    # pylint: disable=invalid-name
+    def json(self):
+        """Returns the decoded JSON response body.
+
+        Returns:
+          dict[str, object]: decoded JSON data.
+        """
+        return self._json_data
+
+    # pylint: disable=invalid-name
+    def raise_for_status(self):
+        """Raises the configured HTTP error, if any.
+
+        Raises:
+          Exception: configured status error.
+        """
+        if self._status_error:
+            raise self._status_error
 
 
 class TestHashTaggingAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
@@ -225,6 +261,96 @@ class HashTaggingAnalysisPluginTest(test_lib.AnalysisPluginTestCase):
 
         with self.assertRaises(ValueError):
             plugin.SetLookupHash("bogus")
+
+    def testMakeRequestAndDecodeJSON(self):
+        """Tests the _MakeRequestAndDecodeJSON function."""
+        # pylint: disable=protected-access
+        plugin = TestHashTaggingAnalysisPlugin()
+
+        with self.assertRaises(ValueError):
+            plugin._MakeRequestAndDecodeJSON("https://example.com", "DELETE")
+
+        fake_response = _FakeHTTPResponse(json_data={"status": "ok"})
+        http_error_response = _FakeHTTPResponse(status_error=requests.HTTPError("500"))
+        get_calls = []
+        post_calls = []
+
+        def _FakeGet(url, **kwargs):
+            get_calls.append((url, kwargs))
+            return fake_response
+
+        def _FakePost(url, **kwargs):
+            post_calls.append((url, kwargs))
+            return fake_response
+
+        def _RaiseConnectionError(unused_url, **unused_kwargs):
+            raise requests.ConnectionError("connection failed")
+
+        def _ReturnHTTPErrorResponse(unused_url, **unused_kwargs):
+            return http_error_response
+
+        original_get = requests.get
+        original_post = requests.post
+        try:
+            requests.get = _FakeGet
+            result = plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
+            self.assertEqual(result, {"status": "ok"})
+            self.assertEqual(len(get_calls), 1)
+
+            requests.post = _FakePost
+            result = plugin._MakeRequestAndDecodeJSON(
+                "https://example.com", "post", json={"a": 1}
+            )
+            self.assertEqual(result, {"status": "ok"})
+            self.assertEqual(len(post_calls), 1)
+
+            requests.get = _RaiseConnectionError
+            with self.assertRaises(errors.ConnectionError):
+                plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
+
+            requests.post = _ReturnHTTPErrorResponse
+            with self.assertRaises(errors.ConnectionError):
+                plugin._MakeRequestAndDecodeJSON("https://example.com", "POST")
+        finally:
+            requests.get = original_get
+            requests.post = original_post
+
+    def testProduceEventTagInvalidLabelAndUnknownHash(self):
+        """Tests invalid label fallback, unknown hash handling, and batch flush."""
+        # pylint: disable=protected-access
+        plugin = TestHashTaggingAnalysisPlugin()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        mediator = analysis_mediator.AnalysisMediator()
+        mediator.SetStorageWriter(storage_writer)
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        storage_writer.AddAttributeContainer(event_data_stream)
+        event_data.SetEventDataStreamIdentifier(event_data_stream.GetIdentifier())
+        storage_writer.AddAttributeContainer(event_data)
+        event.SetEventDataIdentifier(event_data.GetIdentifier())
+        storage_writer.AddAttributeContainer(event)
+
+        # Invalid label falls back to error_<plugin_name>.
+        with self.assertLogs("analysis", level="ERROR"):
+            labels = plugin._ProduceEventTag(
+                mediator, event.GetIdentifier(), ["invalid label!"], self._EVENT_1_HASH
+            )
+        self.assertEqual(labels, ["error_hash_tagging_test"])
+
+        # Unknown hash in _ProcessHashAnalysis logs an error without crashing.
+        unknown_analysis = hash_tagging.HashAnalysis("unknown_digest", True)
+        with self.assertLogs("analysis", level="ERROR"):
+            plugin._ProcessHashAnalysis(mediator, unknown_analysis)
+
+        # Remaining batch of hashes is flushed during CompileReport.
+        plugin = TestHashTaggingAnalysisPlugin()
+        plugin._hashes_per_batch = 10
+        storage_writer = self._AnalyzeEvents(self._TEST_EVENTS, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_tag"), 1)
 
 
 if __name__ == "__main__":

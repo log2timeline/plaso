@@ -2,6 +2,7 @@
 
 import glob
 import os
+
 import pytz
 
 from plaso.engine import path_helper

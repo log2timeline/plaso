@@ -6,12 +6,85 @@ import unittest
 import pyparsing
 
 from plaso.lib import errors
+from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import android_logcat
 from plaso.parsers.text_plugins import dpkg
-from plaso.parsers import text_parser
+from plaso.parsers.text_plugins import interface
 from plaso.parsers.text_plugins import postgresql
 
 from tests.parsers import test_lib
+
+
+class _FakeTextReader:
+    """Fake text reader that raises a configured error on ReadLines."""
+
+    def __init__(self, read_lines_error):
+        """Initializes a fake text reader."""
+        self._read_lines_error = read_lines_error
+
+    def ReadLines(self):
+        """Raises the configured error."""
+        raise self._read_lines_error
+
+
+class _FailOnSecondReadTextReader(text_parser.EncodedTextReader):
+    """Encoded text reader that raises UnicodeDecodeError on the second read."""
+
+    def __init__(self, file_object, encoding="utf-8"):
+        """Initializes a test text reader."""
+        super().__init__(file_object, encoding=encoding)
+        self._read_count = 0
+
+    def ReadLines(self):
+        """Reads lines on the first call and raises UnicodeDecodeError after."""
+        self._read_count += 1
+        if self._read_count == 1:
+            return super().ReadLines()
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+
+class _FailingGrammar:
+    """Fake pyparsing grammar whose scan_string raises a configured error."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, exception):
+        """Initializes a failing grammar."""
+        self._exception = exception
+
+    def scan_string(self, unused_string, **unused_kwargs):
+        """Raises the configured exception."""
+        raise self._exception
+
+
+class _FailingScanDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin whose _ScanFirstLineMatch raises ParseException."""
+
+    # pylint: disable=unused-argument
+    def _ScanFirstLineMatch(self, string):
+        """Raises pyparsing.ParseException."""
+        raise pyparsing.ParseException("bad", 0, "parse failed")
+
+
+class _EmptyVerificationDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin with an empty verification grammar."""
+
+    VERIFICATION_GRAMMAR = pyparsing.Empty()
+
+
+class _NoEncodingDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin without an explicit encoding."""
+
+    ENCODING = None
+
+
+class _FailingHeaderDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin whose _ParseHeader raises UnicodeDecodeError."""
+
+    # pylint: disable=unused-argument
+    def _ParseHeader(self, parser_mediator, text_reader):
+        """Raises UnicodeDecodeError."""
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid header byte")
 
 
 class TextPluginTest(test_lib.ParserTestCase):
@@ -346,6 +419,215 @@ class TextPluginTest(test_lib.ParserTestCase):
         self.assertEqual(warning_messages, ["error decoding 0xff at offset: 38"])
 
         self.assertIsNone(plugin._parser_mediator)
+
+    def testEncodingErrorHandlerInvalidException(self):
+        """Tests _EncodingErrorHandler with an unsupported exception type."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        with self.assertRaises(TypeError):
+            plugin._EncodingErrorHandler(ValueError("not unicode"))
+
+    def testGetDecimalValueFromStructure(self):
+        """Tests _GetDecimalValueFromStructure with valid and invalid values."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        self.assertEqual(plugin._GetDecimalValueFromStructure({"num": "42"}, "num"), 42)
+        self.assertIsNone(plugin._GetDecimalValueFromStructure({"num": "abc"}, "num"))
+        self.assertIsNone(plugin._GetDecimalValueFromStructure({}, "num"))
+        self.assertEqual(plugin._GetStringValueFromStructure({"s": " hi "}, "s"), "hi")
+        self.assertIsNone(plugin._GetStringValueFromStructure({"s": "   "}, "s"))
+
+    def testParseLinesEdgeCases(self):
+        """Tests _ParseLines with decode errors and mediator abort."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        # Initial ReadLines raises UnicodeDecodeError.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        text_reader = _FakeTextReader(
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        )
+        plugin._ParseLines(parser_mediator, text_reader)
+
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 1)
+        self.assertIn("unable to read and decode log line", warning_messages[0])
+
+        # Subsequent ReadLines inside loop raises UnicodeDecodeError.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject(
+            "dpkg.log",
+            "".join([self._DPKG_LINE, self._DPKG_LINE]).encode("utf-8"),
+        )
+        failing_reader = _FailOnSecondReadTextReader(file_object, encoding="utf-8")
+        plugin._ParseLines(parser_mediator, failing_reader)
+
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 1)
+        self.assertIn("unable to read and decode log line", warning_messages[0])
+
+        # Abort flag stops loop immediately.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        long_bad_line = ("x" * 100) + "\n"
+        file_object = self._CreateFileObject("dpkg.log", long_bad_line.encode("utf-8"))
+        real_reader = text_parser.EncodedTextReader(file_object, encoding="utf-8")
+        plugin._ParseLines(parser_mediator, real_reader)
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 1)
+        self.assertIn("...", warning_messages[0])
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        file_object = self._CreateFileObject(
+            "dpkg.log", self._DPKG_LINE.encode("utf-8")
+        )
+        real_reader = text_parser.EncodedTextReader(file_object, encoding="utf-8")
+        plugin._ParseLines(parser_mediator, real_reader)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+    def testScanFirstLineMatchFatalException(self):
+        """Tests _ScanFirstLineMatch re-raises unrelated ParseFatalException."""
+        plugin = dpkg.DpkgTextPlugin()
+        plugin._pyparsing_first_line_grammar = _FailingGrammar(
+            pyparsing.ParseFatalException("abc", 0, "other fatal")
+        )
+        with self.assertRaises(pyparsing.ParseFatalException):
+            plugin._ScanFirstLineMatch("abc\ndef\n")
+
+    def testParseStringErrors(self):
+        """Tests _ParseString error paths."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        # ParseException raised during scan is wrapped in errors.ParseError.
+        with self.assertRaises(errors.ParseError):
+            _FailingScanDpkgPlugin()._ParseString("bad\n")
+
+        # Match starting on a subsequent line when ignoreExprs forces fallback.
+        plugin._pyparsing_grammar.ignore(pyparsing.Literal("##"))
+        try:
+            with self.assertRaises(errors.ParseError):
+                plugin._ParseString("bogus\n" + self._DPKG_LINE)
+        finally:
+            plugin._pyparsing_grammar.ignoreExprs.clear()
+
+        # No match without newline hits StopIteration branch.
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseString("bogus_without_newline")
+
+        # Missing key of line structure.
+        plugin._SetLineStructures([("only", pyparsing.Group(pyparsing.Literal("x")))])
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseString("x\n")
+
+    def testVerifyStringEmptyMatch(self):
+        """Tests _VerifyString when grammar matches empty ParseResults."""
+        plugin = _EmptyVerificationDpkgPlugin()
+
+        with self.assertRaises(errors.ParseError):
+            plugin._VerifyString("anything")
+
+    def testProcessFallbackEncodingAndErrors(self):
+        """Tests Process fallback codepage and UnicodeDecodeError handling."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        # Fallback to parser_mediator.GetCodePage() when ENCODING is None.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject(
+            "dpkg.log", self._DPKG_LINE.encode("utf-8")
+        )
+        _NoEncodingDpkgPlugin().Process(parser_mediator, file_object=file_object)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+
+        # UnicodeDecodeError in initial ReadLines inside Process.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject(
+            "dpkg.log", self._DPKG_LINE.encode("utf-8")
+        )
+
+        def _FailReadLines(unused_self):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+        original_read_lines = text_parser.EncodedTextReader.ReadLines
+        try:
+            text_parser.EncodedTextReader.ReadLines = _FailReadLines
+            plugin.Process(parser_mediator, file_object=file_object)
+        finally:
+            text_parser.EncodedTextReader.ReadLines = original_read_lines
+
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 1)
+        self.assertIn("unable to read and decode log line", warning_messages[0])
+
+        # UnicodeDecodeError in _ParseHeader inside Process.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject(
+            "dpkg.log", self._DPKG_LINE.encode("utf-8")
+        )
+        _FailingHeaderDpkgPlugin().Process(parser_mediator, file_object=file_object)
+
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 1)
+        self.assertIn("unable to parser header", warning_messages[0])
+
+    def testTextPluginWithLineContinuationParseStringErrors(self):
+        """Tests TextPluginWithLineContinuation._ParseString paths."""
+
+        class _TestContinuationPlugin(interface.TextPluginWithLineContinuation):
+            _LINE_STRUCTURES = [("item", pyparsing.Literal("ok"))]
+
+            def _ParseRecord(self, parser_mediator, key, structure):
+                return
+
+            def CheckRequiredFormat(self, parser_mediator, text_reader):
+                return True
+
+        plugin = _TestContinuationPlugin()
+
+        # No match returns full string as line continuation.
+        key, value, start, end = plugin._ParseString("continuation\n")
+        self.assertEqual(key, "_line_continuation")
+        self.assertEqual(value, "continuation\n")
+        self.assertEqual((start, end), (0, 13))
+
+        # Match at start == 0.
+        key, value, start, end = plugin._ParseString("ok\n")
+        self.assertEqual(key, "item")
+        self.assertEqual(value.as_list(), ["ok"])
+        self.assertEqual((start, end), (0, 2))
+
+        # Match at start > 0 yields continuation first, then cached match.
+        key, value, start, end = plugin._ParseString("prefix ok\n")
+        self.assertEqual(key, "_line_continuation")
+        self.assertEqual(value, "prefix ")
+        self.assertEqual((start, end), (0, 7))
+
+        key, value, start, end = plugin._ParseString("ok\n")
+        self.assertEqual(key, "item")
+        self.assertEqual(value.as_list(), ["ok"])
+        self.assertEqual((start, end), (0, 2))
+
+        # Missing key when Group has no results name.
+        plugin._SetLineStructures([("item", pyparsing.Group(pyparsing.Literal("ok")))])
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseString("ok\n")
+
+        # ParseException raised by scan_string is converted to errors.ParseError.
+        plugin._pyparsing_grammar = _FailingGrammar(
+            pyparsing.ParseException("bad", 0, "parse failed")
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseString("bad\n")
 
 
 if __name__ == "__main__":

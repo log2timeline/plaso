@@ -1274,7 +1274,7 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         """
         return self._SYSLOG_SEVERITY[priority & 0x07]
 
-    def _PriorityToFacility(self, priority: int) -> str:
+    def _PriorityToFacility(self, priority):
         """Converts a syslog protocol 23 or RFC3164 priority to facility.
 
         Facility is derived from the 5 most significant bits of the priority

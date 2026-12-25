@@ -667,12 +667,12 @@ class EventFilterExpressionParser:
         Returns:
           str: next state, which is None.
         """
-        logger.debug(f"Storing operator {repr(string)!s}")
+        logger.debug(f"Storing operator {string!r}")
         self._current_expression.SetOperator(string)
 
         return None
 
-    def _StringEscape(self, string="", match="", **unused_kwargs):
+    def _StringEscape(self, match="", string="", **unused_kwargs):
         """Escapes backslashes found inside an expression string.
 
         Backslashes followed by anything other than [\\'"rnbt.ws] will raise
@@ -681,9 +681,9 @@ class EventFilterExpressionParser:
         Note that this function is used as a callback by _GetNextToken.
 
         Args:
-          string (Optional[str]): expression string.
           match (Optional[re.MatchObject]): the regular expression match object,
               where match.group(1) contains the escaped code.
+          string (Optional[str]): expression string.
 
         Returns:
           str: next state, which is None.
@@ -760,13 +760,13 @@ class EventFilterExpressionParser:
           ParseError: if the string is not hex escaped.
         """
         logger.debug(f"HexEscape matched {string:s}.")
-        hex_string = match.group(1)
+        hex_value = match.group(1)
         try:
-            hex_string = binascii.unhexlify(hex_string)
+            hex_string = binascii.unhexlify(hex_value)
             hex_string = hex_string.decode("utf-8")
             self._string += hex_string
         except (TypeError, ValueError):
-            raise errors.ParseError(f"Invalid hex escape {match.group(1):s}.")
+            raise errors.ParseError(f"Invalid hex escape {hex_value:s}.")
 
         return None
 

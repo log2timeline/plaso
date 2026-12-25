@@ -571,8 +571,8 @@ class ZeroMQBufferedQueue(ZeroMQQueue):
 
     def __init__(
         self,
-        buffer_timeout_seconds=2,
         buffer_max_size=10000,
+        buffer_timeout_seconds=2,
         delay_open=True,
         linger_seconds=10,
         maximum_items=1000,

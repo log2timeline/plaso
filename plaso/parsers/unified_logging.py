@@ -209,9 +209,9 @@ class LogEntry:
       signpost_type (str): signpost type.
       sub_system (str): sub system.
       thread_identifier (int): thread identifier.
+      time_zone_name (str): name of the time zone.
       timestamp (int): number of nanoseconds since January 1, 1970
           00:00:00.000000000.
-      time_zone_name (str): name of the time zone.
       trace_identifier (int): trace identifier.
       ttl (int): Time to live (TTL) value.
     """
@@ -1825,7 +1825,7 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
         )
 
         return (
-            f"__##__signpost.telemetry#____#number{self._number}"
+            f"__##__signpost.telemetry#____#number{self._number:d}"
             f"#_##_#{string_value:s}##__##"
         )
 
@@ -1859,7 +1859,7 @@ class SignpostTelemetryStringFormatStringDecoder(BaseFormatStringDecoder):
             return "<decode: unsupported value>"
 
         return (
-            f"__##__signpost.telemetry#____#string{self._number}"
+            f"__##__signpost.telemetry#____#string{self._number:d}"
             f"#_##_#{string_value:s}##__##"
         )
 
@@ -2027,7 +2027,7 @@ class WindowsNTSecurityIdentifierFormatStringDecoder(
         )
 
         return (
-            f"S-{security_identifier.revision_number}-"
+            f"S-{security_identifier.revision_number:d}-"
             f"{authority:d}-{sub_authorities:s}"
         )
 

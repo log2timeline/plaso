@@ -8,9 +8,9 @@ import time
 from dfvfs.lib import definitions as dfvfs_definitions
 
 from plaso.containers import tasks
-from plaso.lib import definitions
 from plaso.engine import processing_status
 from plaso.engine import profilers
+from plaso.lib import definitions
 from plaso.multi_process import logger
 
 
@@ -282,13 +282,13 @@ class TaskManager:
     def _UpdateLatestProcessingTimeIfIdle(self):
         """Updates the latest processing time when no task is queued or processing.
 
-        Workers do not report a task when they have nothing to process, hence the
-        task inactive time should only start when a task becomes available.
-        Otherwise a task created after the workers were idle for longer than
-        the task inactive time is abandoned before a worker can process it.
+        Workers do not report a task when they have nothing to process, hence the task
+        inactive time should only start when a task becomes available. Otherwise a task
+        created after the workers were idle for longer than the task inactive time is
+        abandoned before a worker can process it.
 
-        This method does not lock the manager and should be called by a method
-        holding the manager lock.
+        This method does not lock the manager and should be called by a method holding
+        the manager lock.
         """
         if not self._tasks_queued and not self._tasks_processing:
             self._latest_task_processing_time = int(

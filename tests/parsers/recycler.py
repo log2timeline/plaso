@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the Windows recycler parsers."""
 
+import struct
 import unittest
 
+from dfvfs.helpers import fake_file_system_builder
+
+from plaso.lib import errors
 from plaso.parsers import recycler
 
 from tests.parsers import test_lib
@@ -71,6 +75,71 @@ class WinRecycleBinParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def _CreateFileEntryAndObject(self, filename, data):
+        """Creates a fake file entry and file object.
+
+        Args:
+          filename (str): filename.
+          data (bytes): file contents.
+
+        Returns:
+          tuple[dfvfs.FileEntry, dfvfs.FileIO]: file entry and file object.
+        """
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(f"/{filename:s}", data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            f"/{filename:s}"
+        )
+        return file_entry, file_entry.GetFileObject()
+
+    def testParseErrors(self):
+        """Tests the Parse function with invalid and truncated $I files."""
+        parser = recycler.WinRecycleBinParser()
+
+        # Filename not starting with $I.
+        storage_writer = self._CreateStorageWriter()
+        file_entry, file_object = self._CreateFileEntryAndObject(
+            "not_a_recycle_file", b"\x00" * 32
+        )
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Truncated file header.
+        storage_writer = self._CreateStorageWriter()
+        file_entry, file_object = self._CreateFileEntryAndObject("$Ishort", b"\x00" * 8)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Unsupported format version.
+        storage_writer = self._CreateStorageWriter()
+        header = struct.pack("<QQQ", 99, 1024, 0)
+        file_entry, file_object = self._CreateFileEntryAndObject("$Ibadver", header)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Truncated original filename produces a warning and corrupted event.
+        storage_writer = self._CreateStorageWriter()
+        header = struct.pack("<QQQI", 2, 1024, 0, 50)
+        file_entry, file_object = self._CreateFileEntryAndObject("$Itrunc", header)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.Parse(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
 
 class WinRecyclerInfo2ParserTest(test_lib.ParserTestCase):
     """Tests for the Windows Recycler INFO2 parser."""
@@ -107,6 +176,102 @@ class WinRecyclerInfo2ParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def _CreateFileEntryAndObject(self, filename, data):
+        """Creates a fake file entry and file object.
+
+        Args:
+          filename (str): filename.
+          data (bytes): file contents.
+
+        Returns:
+          tuple[dfvfs.FileEntry, dfvfs.FileIO]: file entry and file object.
+        """
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(f"/{filename:s}", data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            f"/{filename:s}"
+        )
+        return file_entry, file_entry.GetFileObject()
+
+    def testParseEdgeCasesAndErrors(self):
+        """Tests INFO2 edge cases, short filename, and error handling."""
+        parser = recycler.WinRecyclerInfo2Parser()
+
+        # Filename not starting with INFO2 returns without events.
+        storage_writer = self._CreateStorageWriter()
+        file_entry, file_object = self._CreateFileEntryAndObject("OTHER", b"\x00" * 20)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.Parse(parser_mediator, file_object)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # Truncated INFO2 file header raises WrongParser.
+        storage_writer = self._CreateStorageWriter()
+        file_entry, file_object = self._CreateFileEntryAndObject("INFO2", b"\x00" * 4)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Unsupported format signature (unknown1 != 5).
+        storage_writer = self._CreateStorageWriter()
+        header = struct.pack("<IIIII", 9, 0, 0, 280, 0)
+        file_entry, file_object = self._CreateFileEntryAndObject("INFO2", header)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.Parse(parser_mediator, file_object)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Unsupported file entry size.
+        storage_writer = self._CreateStorageWriter()
+        header = struct.pack("<IIIII", 5, 0, 0, 100, 0)
+        file_entry, file_object = self._CreateFileEntryAndObject("INFO2", header)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.Parse(parser_mediator, file_object)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # 800-byte record with invalid UTF-8 ASCII name and distinct Unicode name.
+        storage_writer = self._CreateStorageWriter()
+        header = struct.pack("<IIIII", 5, 1, 0, 800, 0)
+        ascii_name = b"C:\\SHORT\x81~1.TXT" + b"\x00" * (260 - 15)
+        entry_meta = struct.pack("<IIQI", 1, 2, 0, 512)
+        unicode_name = "C:\\LongFileName.txt\x00".encode("utf-16-le")
+        unicode_field = unicode_name + b"\x00" * (520 - len(unicode_name))
+        file_entry, file_object = self._CreateFileEntryAndObject(
+            "INFO2", header + ascii_name + entry_meta + unicode_field
+        )
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.Parse(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.original_filename, "C:\\LongFileName.txt")
+        self.assertEqual(event_data.short_filename, "C:\\SHORT\\x81~1.TXT")
+
+        # Direct _ParseInfo2Record error paths (truncated base and unicode parts).
+        # pylint: disable=protected-access
+        file_object = self._CreateFileObject("INFO2", b"\x00" * 10)
+        with self.assertRaises(errors.ParseError):
+            parser._ParseInfo2Record(parser_mediator, file_object, 0, 10)
+
+        file_object = self._CreateFileObject("INFO2", b"\x00" * 300)
+        with self.assertRaises(errors.ParseError):
+            parser._ParseInfo2Record(parser_mediator, file_object, 0, 300)
 
 
 if __name__ == "__main__":

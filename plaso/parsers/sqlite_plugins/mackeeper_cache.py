@@ -197,7 +197,8 @@ class MacKeeperCachePlugin(interface.SQLitePlugin):
             if body.startswith("//") and "{" in body:
                 body_dict = self._ExtractJQuery(body)
                 title, _, _ = body.partition("{")
-                body = f"{title[2]:s} <{self._DictToListOfStrings(body_dict)!s}>"
+                body_values = self._DictToListOfStrings(body_dict)
+                body = f"{title[2]:s} <{body_values!s}>"
         else:
             body = "No text."
 

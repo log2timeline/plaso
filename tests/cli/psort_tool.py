@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the psort CLI tool."""
 
+import argparse
 import io
 import os
 import sys
@@ -12,14 +13,68 @@ except ImportError:
     resource = None
 
 from plaso.cli import psort_tool
+from plaso.cli import views
 from plaso.cli.helpers import interface as helpers_interface
 from plaso.cli.helpers import manager as helpers_manager
 from plaso.lib import errors
 from plaso.output import dynamic
 from plaso.output import manager as output_manager
+from plaso.storage import factory as storage_factory
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class _AttributeOverride:
+    """Context manager to temporarily override an attribute on an object."""
+
+    def __init__(self, target_object, attribute_name, replacement_value):
+        """Initializes an attribute override context manager.
+
+        Args:
+          target_object (object): object on which to override the attribute.
+          attribute_name (str): name of the attribute to override.
+          replacement_value (object): temporary value for the attribute.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._has_own_attribute = False
+        self._original_value = None
+        self._replacement_value = replacement_value
+        self._target_object = target_object
+
+    def __enter__(self):
+        """Overrides the target attribute."""
+        object_dict = getattr(self._target_object, "__dict__", None)
+        self._has_own_attribute = (
+            object_dict is not None and self._attribute_name in object_dict
+        )
+        if self._has_own_attribute:
+            self._original_value = object_dict[self._attribute_name]
+        else:
+            self._original_value = getattr(self._target_object, self._attribute_name)
+
+        setattr(self._target_object, self._attribute_name, self._replacement_value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        object_dict = getattr(self._target_object, "__dict__", None)
+        if self._has_own_attribute or object_dict is None:
+            setattr(self._target_object, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target_object, self._attribute_name)
+
+
+class _FailingStorageFile:
+    """Storage file stub whose Open method raises OSError."""
+
+    def Open(self, **unused_kwargs):
+        """Raises OSError when opened.
+
+        Raises:
+          OSError: always raised to simulate an open failure.
+        """
+        raise OSError("cannot open")
 
 
 class TestInputReader:
@@ -31,7 +86,7 @@ class TestInputReader:
         self.read_called = False
 
     def Read(self):
-        """Mock a read operation by user."""
+        """Reads test input."""
         self.read_called = True
         return "foobar"
 
@@ -43,7 +98,7 @@ class TestOutputModuleArgumentHelper(helpers_interface.ArgumentsHelper):
 
     @classmethod
     def AddArguments(cls, argument_group):
-        """Mock the add argument section."""
+        """Adds arguments for testing."""
         return
 
     @classmethod
@@ -106,7 +161,7 @@ usage: psort_test.py [--temporary_directory DIRECTORY]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --temporary_directory, --temporary-directory DIRECTORY
                         Path to the directory that should be used to store
                         temporary files created during processing.
@@ -130,7 +185,7 @@ usage: psort_test.py [--temporary_directory DIRECTORY]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --temporary_directory DIRECTORY, --temporary-directory DIRECTORY
                         Path to the directory that should be used to store
                         temporary files created during processing.
@@ -156,7 +211,7 @@ usage: psort_test.py [--process_memory_limit SIZE]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --process_memory_limit, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -189,7 +244,7 @@ usage: psort_test.py [--process_memory_limit SIZE]
 
 Test argument parser.
 
-{test_lib.ARGPARSE_OPTIONS}:
+{test_lib.ARGPARSE_OPTIONS:s}:
   --process_memory_limit SIZE, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -354,6 +409,70 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertTrue(output.startswith("ERROR: Invalid worker timeout: 0.000000"))
 
+        # Test UnicodeEncodeError while parsing arguments.
+        def _RaiseUnicodeEncodeError(unused_self, unused_args=None):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        with _AttributeOverride(
+            argparse.ArgumentParser, "parse_args", _RaiseUnicodeEncodeError
+        ):
+            result = test_tool.ParseArguments(["--help"])
+        self.assertFalse(result)
+        output = output_writer.ReadOutput()
+        self.assertIn("usage:", output)
+
+        # Test successful ParseArguments with ASCII preferred encoding warning.
+        test_tool = psort_tool.PsortTool(output_writer=output_writer)
+        test_tool.preferred_encoding = "ascii"
+        warnings_printed = []
+        wait_calls = []
+
+        with (
+            _AttributeOverride(test_tool, "_PrintUserWarning", warnings_printed.append),
+            _AttributeOverride(
+                test_tool, "_WaitUserWarning", lambda: wait_calls.append(True)
+            ),
+        ):
+            result = test_tool.ParseArguments(["--analysis", "list", "--use-markdown"])
+        self.assertTrue(result)
+        self.assertTrue(test_tool.list_analysis_plugins)
+        self.assertEqual(
+            test_tool._views_format_type, views.ViewsFactory.FORMAT_TYPE_MARKDOWN
+        )
+        self.assertEqual(len(warnings_printed), 1)
+        self.assertEqual(len(wait_calls), 1)
+
+    def testCheckStorageFile(self):
+        """Tests the _CheckStorageFile function."""
+        test_tool = psort_tool.PsortTool()
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(temp_directory)
+
+        with _AttributeOverride(os, "access", lambda unused_path, unused_mode: False):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(test_file_path, check_readable_only=False)
+
+        with _AttributeOverride(
+            storage_factory.StorageFactory,
+            "CreateStorageFile",
+            staticmethod(lambda unused_format: None),
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(test_file_path, check_readable_only=True)
+
+        failing_storage_file = _FailingStorageFile()
+        with _AttributeOverride(
+            storage_factory.StorageFactory,
+            "CreateStorageFile",
+            staticmethod(lambda unused_format: failing_storage_file),
+        ):
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._CheckStorageFile(test_file_path, check_readable_only=True)
+
     def testParseOptions(self):
         """Tests the ParseOptions function."""
         output_writer = test_lib.TestBinaryOutputWriter(encoding="utf-8")
@@ -400,6 +519,63 @@ Test argument parser.
 
         with self.assertRaises(errors.BadConfigOption):
             test_tool.ParseOptions(options)
+
+        # Test warning when data_location is not determined.
+        test_tool = psort_tool.PsortTool(output_writer=output_writer)
+        options = test_lib.TestOptions()
+        options.output_format = "null"
+        options.status_view_interval = 0.5
+        options.storage_file = self._GetTestFilePath(["psort_test.plaso"])
+        orig_parse = helpers_manager.ArgumentHelperManager.ParseOptions
+
+        def _ParseOptionsWithoutDataLocation(opts, config_obj, names=None):
+            if names == ["data_location"]:
+                config_obj._data_location = None
+                return
+            orig_parse(opts, config_obj, names=names)
+
+        with (
+            _AttributeOverride(
+                helpers_manager.ArgumentHelperManager,
+                "ParseOptions",
+                staticmethod(_ParseOptionsWithoutDataLocation),
+            ),
+            self.assertLogs("cli", level="WARNING") as log_context,
+        ):
+            test_tool.ParseOptions(options)
+        self.assertTrue(
+            any("data location" in message for message in log_context.output)
+        )
+
+    def testProcessStorageErrorsAnalysisAndQuiet(self):
+        """Tests ProcessStorage error handling, analysis plugins, and quiet mode."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psort_tool.PsortTool(output_writer=output_writer)
+        test_tool._storage_file_path = test_file_path
+
+        with _AttributeOverride(
+            storage_factory.StorageFactory,
+            "CreateStorageReaderForFile",
+            staticmethod(lambda unused_path: None),
+        ):
+            with self.assertRaises(RuntimeError):
+                test_tool.ProcessStorage()
+
+        test_tool._output_format = "null"
+        test_tool._quiet_mode = True
+        test_tool._analysis_plugins = {"tagging": object()}
+        analyze_calls = []
+
+        def _RecordAnalyzeEvents(session, configuration, status_update_callback=None):
+            analyze_calls.append((session, configuration, status_update_callback))
+
+        with _AttributeOverride(test_tool, "_AnalyzeEvents", _RecordAnalyzeEvents):
+            test_tool.ProcessStorage()
+        self.assertEqual(len(analyze_calls), 1)
+        self.assertEqual(output_writer.ReadOutput(), "")
 
     def testProcessStorageWithMissingParameters(self):
         """Tests the ProcessStorage function with parameters missing."""

@@ -3,8 +3,8 @@
 import os
 
 from dfdatetime import webkit_time as dfdatetime_webkit_time
-from dfvfs.resolver import resolver as path_spec_resolver
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.containers import events
 from plaso.lib import dtfabric_helper

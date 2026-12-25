@@ -43,9 +43,9 @@ class MsieWebCacheContainerEventData(events.EventData):
     Attributes:
       access_count (int): access count.
       access_time (dfdatetime.DateTimeValues): last access date and time.
-      cached_filename (str): name of the cached file.
-      cached_file_size (int): size of the cached file.
       cache_identifier (int): cache identifier.
+      cached_file_size (int): size of the cached file.
+      cached_filename (str): name of the cached file.
       container_identifier (int): container identifier.
       creation_time (dfdatetime.DateTimeValues): creation date and time.
       entry_identifier (int): entry identifier.
@@ -94,8 +94,8 @@ class MsieWebCacheCookieData(events.EventData):
       container_identifier (int): container identifier.
       cookie_hash (str): a similarity hash of the cookie contents
       cookie_name (str): name of the cookie
-      cookie_value_raw (str): raw value of cookie in hex
       cookie_value (str): value of the cookie encoded in ascii
+      cookie_value_raw (str): raw value of cookie in hex
       entry_identifier (int): entry identifier.
       expiration_time (dfdatetime.DateTimeValues): expiration date and time.
       flags (int): an representation of cookie flags

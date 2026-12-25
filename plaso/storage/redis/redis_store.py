@@ -262,16 +262,16 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         """
         redis_hash_name = self._GetRedisHashName(container_type)
 
+        filter_ast = None
         if filter_expression:
-            expression_ast = ast.parse(filter_expression, mode="eval")
-            filter_expression = compile(expression_ast, "<string>", mode="eval")
+            filter_ast = ast.parse(filter_expression, mode="eval").body
 
         for redis_key, json_string in self._redis_client.hscan_iter(redis_hash_name):
             json_dict = json.loads(json_string)
 
             container = self._json_serializer.ConvertJSONToAttributeContainer(json_dict)
             # TODO: map filter expression to Redis native filter.
-            if container.MatchesExpression(filter_expression):
+            if container.MatchesExpression(filter_ast):
                 key = redis_key.decode("utf8")
                 identifier = containers_interface.AttributeContainerIdentifier()
                 identifier.CopyFromString(key)
@@ -301,7 +301,7 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
           bool: True if the store contains the specified type of attribute
               containers.
         """
-        return self._attribute_container_sequence_numbers[container_type] > 0
+        return self._attribute_container_sequence_numbers[container_type.lower()] > 0
 
     # pylint: disable=arguments-differ
     def Open(

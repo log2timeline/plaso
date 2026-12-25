@@ -596,7 +596,7 @@ class PathFilterScanTreeNode:
 
     @property
     def path_segments(self):
-        """List[str]: path segments."""
+        """list[str]: path segments."""
         return self._path_segments.keys()
 
     def AddPathSegment(

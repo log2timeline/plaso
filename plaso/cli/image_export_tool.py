@@ -1066,9 +1066,8 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             raise errors.UserAbort(exception)
 
         self._output_writer.Write("Export started.\n")
-        self._output_writer.Write(
-            f"Destination directory: " f"{os.path.realpath(self._destination_path):s}\n"
-        )
+        destination_path = os.path.realpath(self._destination_path)
+        self._output_writer.Write(f"Destination directory: {destination_path:s}\n")
 
         try:
             if not os.path.isdir(self._destination_path):

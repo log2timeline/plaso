@@ -2,10 +2,10 @@
 
 import os
 
-from plaso.lib import errors
+from plaso.analysis import tagging
 from plaso.cli.helpers import interface
 from plaso.cli.helpers import manager
-from plaso.analysis import tagging
+from plaso.lib import errors
 
 
 class TaggingAnalysisArgumentsHelper(interface.ArgumentsHelper):

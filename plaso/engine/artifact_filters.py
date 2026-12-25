@@ -376,24 +376,24 @@ class ArtifactDefinitionsFiltersHelper:
     def BuildFindSpecs(
         self,
         artifact_filter_names,
-        environment_variables=None,
-        user_accounts=None,
         enable_artifacts_map=False,
+        environment_variables=None,
         original_registry_artifact_filter_names=None,
+        user_accounts=None,
     ):
         """Builds find specifications from artifact definitions.
 
         Args:
           artifact_filter_names (list[str]): names of artifact definitions that are
               used for filtering file system and Windows Registry key paths.
-          environment_variables (list[EnvironmentVariableArtifact]): environment
-              variables.
-          user_accounts (Optional[list[UserAccountArtifact]]): user accounts.
           enable_artifacts_map (Optional[bool]): True if the artifacts path map
               should be generated. Defaults to False.
+          environment_variables (list[EnvironmentVariableArtifact]): environment
+              variables.
           original_registry_artifact_filter_names (Optional[set[str]]): Set of
               original registry filter names, used in case registry hive files
               are being requested as a result of a previous filter.
+          user_accounts (Optional[list[UserAccountArtifact]]): user accounts.
         """
         find_specs = {}
         for name in artifact_filter_names:

@@ -419,9 +419,9 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
                 raw_data_block = zlib.decompress(
                     raw_data_block, wbits=zlib.MAX_WBITS | 16
                 )
-            except zlib.error as zlib_error:
+            except zlib.error as exception:
                 raise errors.ParseError(
-                    f"Error decompressing data block: {zlib_error!s}"
+                    f"Error decompressing data block: {exception!s}"
                 )
 
             data_block_stream = io.BytesIO(raw_data_block)

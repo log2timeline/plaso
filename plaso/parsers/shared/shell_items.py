@@ -157,7 +157,7 @@ class ShellItemsParser:
             else:
                 path_segment = f"{{{shell_item.shell_folder_identifier:s}}}"
 
-            path_segment = f"<{path_segment}>"
+            path_segment = f"<{path_segment:s}>"
 
         elif isinstance(shell_item, pyfwsi.users_property_view):
             path_segment = "<Users property view>"
@@ -214,7 +214,7 @@ class ShellItemsParser:
         return self._path_segments[-1]
 
     def ParseByteStream(
-        self, parser_mediator, byte_stream, parent_path_segments=None, codepage="cp1252"
+        self, parser_mediator, byte_stream, codepage="cp1252", parent_path_segments=None
     ):
         """Parses the shell items from the byte stream.
 
@@ -222,9 +222,9 @@ class ShellItemsParser:
           parser_mediator (ParserMediator): mediates interactions between parsers
               and other components, such as storage and dfVFS.
           byte_stream (bytes): shell items data.
+          codepage (Optional[str]): byte stream codepage.
           parent_path_segments (Optional[list[str]]): parent shell item path
               segments.
-          codepage (Optional[str]): byte stream codepage.
         """
         if parent_path_segments and isinstance(parent_path_segments, list):
             self._path_segments = list(parent_path_segments)

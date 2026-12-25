@@ -2,12 +2,14 @@
 """Tests for the extractor classes."""
 
 import collections
+import contextlib
 import os
 import shutil
 import unittest
 
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -18,6 +20,177 @@ from plaso.parsers import mediator as parsers_mediator
 
 from tests import test_lib as shared_test_lib
 from tests.engine import test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, replacement):
+    """Temporarily replaces an attribute on a target object, class, or module.
+
+    Args:
+      target (object): object, class, or module to modify.
+      attribute_name (str): name of the attribute to replace.
+      replacement (object): temporary replacement value.
+
+    Yields:
+      None: control back to the context block.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is not None:
+        has_own_attribute = attribute_name in target_dict
+        original_value = target_dict[attribute_name] if has_own_attribute else None
+    else:
+        has_own_attribute = True
+        original_value = getattr(target, attribute_name)
+
+    setattr(target, attribute_name, replacement)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeFileEntry:
+    """Fake dfVFS file entry for testing error and special-entry handling.
+
+    Attributes:
+      data_streams (list[object]): data streams of the file entry.
+      name (str): name of the file entry.
+      path_spec (dfvfs.PathSpec): path specification of the file entry.
+      type_indicator (str): dfVFS type indicator.
+    """
+
+    def __init__(
+        self,
+        name="",
+        path_spec=None,
+        type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+        is_allocated=True,
+        is_directory=False,
+        is_root=False,
+    ):
+        """Initializes a fake file entry.
+
+        Args:
+          name (Optional[str]): name of the file entry.
+          path_spec (Optional[dfvfs.PathSpec]): path specification.
+          type_indicator (Optional[str]): dfVFS type indicator.
+          is_allocated (Optional[bool]): True if the file entry is allocated.
+          is_directory (Optional[bool]): True if the file entry is a directory.
+          is_root (Optional[bool]): True if the file entry is the root.
+        """
+        self._file_object = None
+        self._is_allocated = is_allocated
+        self._is_allocated_error = None
+        self._is_device = False
+        self._is_directory = is_directory
+        self._is_file = False
+        self._is_link = False
+        self._is_root = is_root
+        self._sub_file_entries = []
+        self._sub_file_entries_error = None
+        self.data_streams = []
+        self.name = name
+        self.path_spec = path_spec
+        self.type_indicator = type_indicator
+
+    @property
+    def sub_file_entries(self):
+        """list[_FakeFileEntry]: sub file entries.
+
+        Raises:
+          Exception: configured sub_file_entries error if set.
+        """
+        if self._sub_file_entries_error:
+            raise self._sub_file_entries_error
+        return self._sub_file_entries
+
+    def GetFileObject(self, data_stream_name=""):
+        """Retrieves the file-like object.
+
+        Args:
+          data_stream_name (Optional[str]): name of the data stream.
+
+        Returns:
+          object: configured file object or None.
+        """
+        _ = data_stream_name
+        return self._file_object
+
+    def IsAllocated(self):
+        """Determines if the file entry is allocated.
+
+        Returns:
+          bool: True if the file entry is allocated.
+
+        Raises:
+          Exception: configured allocation error if set.
+        """
+        if self._is_allocated_error:
+            raise self._is_allocated_error
+        return self._is_allocated
+
+    def IsDevice(self):
+        """Determines if the file entry is a device.
+
+        Returns:
+          bool: True if the file entry is a device.
+        """
+        return self._is_device
+
+    def IsDirectory(self):
+        """Determines if the file entry is a directory.
+
+        Returns:
+          bool: True if the file entry is a directory.
+        """
+        return self._is_directory
+
+    def IsFile(self):
+        """Determines if the file entry is a file.
+
+        Returns:
+          bool: True if the file entry is a file.
+        """
+        return self._is_file
+
+    def IsLink(self):
+        """Determines if the file entry is a link.
+
+        Returns:
+          bool: True if the file entry is a link.
+        """
+        return self._is_link
+
+    def IsRoot(self):
+        """Determines if the file entry is the root.
+
+        Returns:
+          bool: True if the file entry is the root.
+        """
+        return self._is_root
+
+
+class _FailingFileSystem:
+    """Fake dfVFS file system whose GetFileEntryByPathSpec raises an error."""
+
+    def __init__(self, error):
+        """Initializes a failing file system.
+
+        Args:
+          error (Exception): exception to raise on GetFileEntryByPathSpec.
+        """
+        self._error = error
+
+    def GetFileEntryByPathSpec(self, unused_path_spec):
+        """Raises the configured error.
+
+        Raises:
+          Exception: configured error.
+        """
+        raise self._error
 
 
 class EventDataExtractorTest(test_lib.EngineTestCase):
@@ -248,6 +421,40 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         # Test with an object that is not a parser.
         with self.assertRaises(TypeError):
             test_extractor._ParseFileEntryWithParser(parser_mediator, None, file_entry)
+
+        # Test parser raising OSError / BackEndError returns _PARSE_RESULT_FAILURE.
+        def _RaiseOSError(*unused_args, **unused_kwargs):
+            raise OSError("read error")
+
+        def _RaiseBackEndError(*unused_args, **unused_kwargs):
+            raise dfvfs_errors.BackEndError("backend error")
+
+        parser = test_extractor._parsers["recycle_bin_info2"]
+        with _PatchAttribute(parser, "Parse", _RaiseOSError):
+            with self.assertLogs("engine", level="WARNING"):
+                result = test_extractor._ParseFileEntryWithParser(
+                    parser_mediator,
+                    parser,
+                    file_entry,
+                    file_object=file_entry.GetFileObject(),
+                )
+        self.assertEqual(result, test_extractor._PARSE_RESULT_FAILURE)
+
+        # Failure in _ParseFileEntryWithParsers short-circuits and returns FAILURE.
+        with _PatchAttribute(parser, "Parse", _RaiseBackEndError):
+            with self.assertLogs("engine", level="WARNING"):
+                result = test_extractor._ParseFileEntryWithParsers(
+                    parser_mediator,
+                    ["recycle_bin_info2", "recycle_bin"],
+                    file_entry,
+                    file_object=file_entry.GetFileObject(),
+                )
+        self.assertEqual(result, test_extractor._PARSE_RESULT_FAILURE)
+
+        # Missing file_object in ParseDataStream raises RuntimeError.
+        empty_file_entry = _FakeFileEntry()
+        with self.assertRaises(RuntimeError):
+            test_extractor.ParseDataStream(parser_mediator, empty_file_entry, "")
 
     def testParseFileEntryWithParsers(self):
         """Tests the _ParseFileEntryWithParsers function."""
@@ -987,6 +1194,55 @@ class PathSpecExtractorTest(test_lib.EngineTestCase):
 
         self.assertEqual(len(path_specs), len(expected_paths))
         self.assertEqual(sorted(paths), sorted(expected_paths))
+
+    def testExtractPathSpecsErrorAndSpecialEntryHandling(self):
+        """Tests error handling and special entries in PathSpecExtractor."""
+        test_extractor = extractors.PathSpecExtractor()
+        dummy_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/dummy"
+        )
+
+        # Sub-entry raising BackEndError on IsAllocated, TSK $OrphanFiles, and
+        # sub-directory raising BackEndError during recursion.
+        bad_entry = _FakeFileEntry(path_spec=dummy_spec)
+        bad_entry._is_allocated_error = dfvfs_errors.BackEndError("alloc err")
+
+        orphan_entry = _FakeFileEntry(
+            name="$OrphanFiles",
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_TSK,
+        )
+
+        failing_subdir = _FakeFileEntry(is_directory=True, path_spec=dummy_spec)
+        failing_subdir._sub_file_entries_error = dfvfs_errors.BackEndError("subdir err")
+
+        root_entry = _FakeFileEntry(is_root=True)
+        root_entry._sub_file_entries = [bad_entry, orphan_entry, failing_subdir]
+
+        with self.assertLogs("engine", level="WARNING"):
+            specs = list(test_extractor._ExtractPathSpecsFromDirectory(root_entry))
+        self.assertEqual(specs, [dummy_spec])
+
+        # BackEndError raised inside _ExtractPathSpecsFromFileSystem is logged.
+        fake_fs = _FailingFileSystem(dfvfs_errors.BackEndError("fs err"))
+        with _PatchAttribute(
+            path_spec_resolver.Resolver,
+            "OpenFileSystem",
+            staticmethod(lambda *unused_args, **unused_kwargs: fake_fs),
+        ):
+            with self.assertLogs("engine", level="WARNING"):
+                specs = list(test_extractor._ExtractPathSpecsFromFileSystem(dummy_spec))
+        self.assertEqual(specs, [])
+
+        # ExtractPathSpecs with non-file/non-dir/non-device entry logs warning.
+        special_entry = _FakeFileEntry()
+        with _PatchAttribute(
+            path_spec_resolver.Resolver,
+            "OpenFileEntry",
+            staticmethod(lambda *unused_args, **unused_kwargs: special_entry),
+        ):
+            with self.assertLogs("engine", level="WARNING"):
+                specs = list(test_extractor.ExtractPathSpecs(dummy_spec))
+        self.assertEqual(specs, [])
 
 
 if __name__ == "__main__":

@@ -12,10 +12,10 @@ class SkypeAccountEventData(events.EventData):
 
     Attributes:
       account_display_name (str): display name of the account.
-      authentication_request_time (dfdatetime.DateTimeValues): date and time the account
-          was last requested to authenticate.
       authentication_request_sent_time (dfdatetime.DateTimeValues): date and time the
           last authentication request was sent.
+      authentication_request_time (dfdatetime.DateTimeValues): date and time the account
+          was last requested to authenticate.
       country (str): home country of the account holder.
       email (str): registered email address of the account holder.
       fullname (str): full name of the account holder.
@@ -147,9 +147,9 @@ class SkypeTransferFileEventData(events.EventData):
       start_time (dfdatetime.DateTimeValues): date and time the file transfer was
           started.
       transfer_status (int): file transfer status.
-      transferred_filename (str): name of the file transferred.
       transferred_file_path (str): path of the file transferred.
       transferred_file_size (int): size of the file transferred.
+      transferred_filename (str): name of the file transferred.
     """
 
     DATA_TYPE = "skype:event:transferfile"

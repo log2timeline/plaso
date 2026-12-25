@@ -220,12 +220,11 @@ class LinuxTimeZonePlugin(interface.FileEntryArtifactPreprocessorPlugin):
 class LinuxTimeZoneDebianPlugin(interface.FileArtifactPreprocessorPlugin):
     """Linux time zone plugin for the /etc/timezone file.
 
-    The /etc/timezone file, used by Debian-based distributions, contains the
-    IANA time zone name, for example "Europe/Zurich". This is preferred over
-    the time zone abbreviation that LinuxTimeZonePlugin derives from a copied
-    /etc/localtime file, for example "CET", which is ambiguous. This plugin is
-    registered after LinuxTimeZonePlugin so that the IANA name, when present,
-    takes precedence.
+    The /etc/timezone file, used by Debian-based distributions, contains the IANA time
+    zone name, for example "Europe/Zurich". This is preferred over the time zone
+    abbreviation that LinuxTimeZonePlugin derives from a copied /etc/localtime file, for
+    example "CET", which is ambiguous. This plugin is registered after
+    LinuxTimeZonePlugin so that the IANA name, when present, takes precedence.
     """
 
     ARTIFACT_DEFINITION_NAME = "LinuxTimezoneFile"

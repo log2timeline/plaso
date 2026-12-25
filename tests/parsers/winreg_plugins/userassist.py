@@ -1,11 +1,27 @@
 #!/usr/bin/env python3
 """Tests for the UserAssist Windows Registry plugin."""
 
+import codecs
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
+
+from plaso.lib import errors
 from plaso.parsers.winreg_plugins import userassist
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _TestUserAssistPluginWithReadError(userassist.UserAssistPlugin):
+    """Test UserAssist plugin whose _ReadStructureFromByteStream fails."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises ParseError to simulate a corrupt UserAssist entry."""
+        raise errors.ParseError("corrupt entry")
 
 
 class UserAssistPluginTest(test_lib.RegistryPluginTestCase):
@@ -121,6 +137,125 @@ class UserAssistPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testExtractEventsErrorPaths(self):
+        """Tests ExtractEvents warnings for invalid keys and values."""
+        plugin = userassist.UserAssistPlugin()
+
+        # Missing Version value.
+        key_no_version = dfwinreg_fake.FakeWinRegistryKey("GUID")
+        storage_writer = self._ParseKeyWithPlugin(key_no_version, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Non-integer Version value.
+        key_bad_ver_type = dfwinreg_fake.FakeWinRegistryKey("GUID")
+        key_bad_ver_type.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "Version",
+                data="3\x00".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        storage_writer = self._ParseKeyWithPlugin(key_bad_ver_type, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Unsupported Version value (4).
+        key_bad_ver = dfwinreg_fake.FakeWinRegistryKey("GUID")
+        key_bad_ver.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "Version",
+                data=b"\x04\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        storage_writer = self._ParseKeyWithPlugin(key_bad_ver, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Missing Count subkey.
+        key_no_count = dfwinreg_fake.FakeWinRegistryKey("GUID")
+        key_no_count.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "Version",
+                data=b"\x03\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        storage_writer = self._ParseKeyWithPlugin(key_no_count, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Count subkey with non-binary value, wrong-size binary, and parse error.
+        key_with_count = dfwinreg_fake.FakeWinRegistryKey("GUID")
+        key_with_count.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "Version",
+                data=b"\x03\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        count_subkey = dfwinreg_fake.FakeWinRegistryKey("Count")
+        count_subkey.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "NonBinary",
+                data="abc\x00".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        count_subkey.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "WrongSize",
+                data=b"\x00\x01",
+                data_type=dfwinreg_definitions.REG_BINARY,
+            )
+        )
+        count_subkey.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "ParseError",
+                data=b"\x00" * 16,
+                data_type=dfwinreg_definitions.REG_BINARY,
+            )
+        )
+        key_with_count.AddSubkey("Count", count_subkey)
+
+        error_plugin = _TestUserAssistPluginWithReadError()
+        storage_writer = self._ParseKeyWithPlugin(key_with_count, error_plugin)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+        )
+
+        # Version 5 known folder substitution and Windows path expansion.
+        v5_key = dfwinreg_fake.FakeWinRegistryKey("GUID")
+        v5_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "Version",
+                data=b"\x05\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        v5_count = dfwinreg_fake.FakeWinRegistryKey("Count")
+        rot13_name = codecs.encode(
+            "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe", "rot-13"
+        )
+        v5_count.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                rot13_name,
+                data=b"\x00" * 72,
+                data_type=dfwinreg_definitions.REG_BINARY,
+            )
+        )
+        v5_key.AddSubkey("Count", v5_count)
+        storage_writer = self._ParseKeyWithPlugin(v5_key, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.value_name, "%WINDIR%\\System32\\cmd.exe")
 
 
 if __name__ == "__main__":

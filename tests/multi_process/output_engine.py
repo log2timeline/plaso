@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the output and formatting multi-processing engine."""
 
+import contextlib
 import io
 import os
 import unittest
@@ -10,6 +11,7 @@ from plaso.containers import events
 from plaso.engine import configurations
 from plaso.filters import event_filter
 from plaso.lib import definitions
+from plaso.lib import errors
 from plaso.multi_process import output_engine
 from plaso.output import dynamic
 from plaso.output import interface as output_interface
@@ -19,6 +21,66 @@ from plaso.storage import factory as storage_factory
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.multi_process import test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is None:
+        has_original = True
+        original_value = getattr(target, attribute_name)
+    elif attribute_name in target_dict:
+        has_original = True
+        original_value = target_dict[attribute_name]
+    else:
+        has_original = False
+        original_value = None
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_original:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeOutputMediator:
+    """Fake output mediator for testing message formatter loading."""
+
+    def __init__(self):
+        """Initializes a fake output mediator."""
+        super().__init__()
+        self.directory_error = None
+        self.file_calls = []
+        self.file_errors = []
+
+    def ReadMessageFormattersFromDirectory(self, unused_path):
+        """Reads message formatters from a directory."""
+        if self.directory_error is not None:
+            raise self.directory_error
+
+    def ReadMessageFormattersFromFile(self, path, override_existing=False):
+        """Reads message formatters from a file.
+
+        Args:
+          path (str): path of the formatters file.
+          override_existing (Optional[bool]): True if existing formatters
+              should be overridden.
+        """
+        self.file_calls.append((path, override_existing))
+        if self.file_errors:
+            error = self.file_errors.pop(0)
+            if error is not None:
+                raise error
 
 
 class TestOutputModule(output_interface.OutputModule):
@@ -188,6 +250,19 @@ class PsortEventHeapTest(test_lib.MultiProcessingTestCase):
         event_heap.PushEvent(event, event_data, event_data_stream)
 
         self.assertEqual(len(event_heap._heap), 1)
+
+        # Test pushing an event missing _event_values_hash and timestamp_desc.
+        event_missing = events.EventObject()
+        event_missing.timestamp_desc = None
+        event_data_missing = events.EventData()
+        event_data_missing._event_values_hash = None
+
+        event_heap.PushEvent(event_missing, event_data_missing, None)
+        self.assertEqual(len(event_heap._heap), 2)
+
+        popped_items = list(event_heap.PopEvents())
+        hashes = [item[0] for item in popped_items]
+        self.assertIn("UNKNOWN", hashes)
 
 
 class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
@@ -676,6 +751,208 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             ]
         )
         self.assertEqual(lines[14], expected_line)
+
+    def testInternalCreateOutputMediatorInvalidLanguage(self):
+        """Tests _CreateOutputMediator with an invalid preferred language."""
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.preferred_language = 123
+
+        test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+        def _RaiseKeyError(unused_self, unused_language_tag):
+            raise KeyError("bad")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file)
+
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                temp_file
+            )
+            try:
+                with _PatchAttribute(
+                    output_mediator.OutputMediator,
+                    "SetPreferredLanguageIdentifier",
+                    _RaiseKeyError,
+                ):
+                    mediator = test_engine._CreateOutputMediator(
+                        storage_reader, configuration
+                    )
+                self.assertIsNotNone(mediator)
+            finally:
+                storage_reader.Close()
+
+    def testInternalReadMessageFormattersErrors(self):
+        """Tests _ReadMessageFormatters error paths and file/custom modes."""
+        test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            # Missing both formatters directory and file.
+            fake_mediator = _FakeOutputMediator()
+            with self.assertRaises(errors.BadConfigOption):
+                test_engine._ReadMessageFormatters(fake_mediator, temp_directory, None)
+
+            # Formatters file exists: success and KeyError.
+            formatters_file = os.path.join(temp_directory, "formatters.yaml")
+            with open(formatters_file, "w", encoding="utf-8") as file_object:
+                file_object.write("")
+
+            custom_file = os.path.join(temp_directory, "custom.yaml")
+            with open(custom_file, "w", encoding="utf-8") as file_object:
+                file_object.write("")
+
+            test_engine._ReadMessageFormatters(
+                fake_mediator, temp_directory, custom_file
+            )
+            self.assertEqual(
+                fake_mediator.file_calls,
+                [(formatters_file, False), (custom_file, True)],
+            )
+
+            # Custom formatters file raising KeyError.
+            fake_mediator.file_errors = [None, KeyError("bad custom")]
+            with self.assertRaises(errors.BadConfigOption):
+                test_engine._ReadMessageFormatters(
+                    fake_mediator, temp_directory, custom_file
+                )
+
+            # Formatters file raising KeyError.
+            fake_mediator.file_errors = [KeyError("bad file")]
+            with self.assertRaises(errors.BadConfigOption):
+                test_engine._ReadMessageFormatters(fake_mediator, temp_directory, None)
+
+            # Formatters directory exists and raises KeyError.
+            formatters_dir = os.path.join(temp_directory, "formatters")
+            os.mkdir(formatters_dir)
+            fake_mediator.directory_error = KeyError("bad dir")
+            with self.assertRaises(errors.BadConfigOption):
+                test_engine._ReadMessageFormatters(fake_mediator, temp_directory, None)
+
+    def testInternalExportEventsWithFilterLimitTimeSliceAndNoStream(self):
+        """Tests _ExportEvents with filter, limit, time_slice, and no stream."""
+        test_events = [
+            {
+                "data_type": "test:event",
+                "text": "before",
+                "timestamp": 5134324320,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            {
+                "data_type": "test:event",
+                "text": "match",
+                "timestamp": 5134324321,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            {
+                "data_type": "test:event",
+                "text": "after1",
+                "timestamp": 5134324322,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            {
+                "data_type": "test:event",
+                "text": "after2",
+                "timestamp": 5134324323,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+        ]
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            storage_file = storage_factory.StorageFactory.CreateStorageFile(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_file.Open(path=temp_file, read_only=False)
+            for (
+                event,
+                event_data,
+                _,
+            ) in containers_test_lib.CreateEventsFromValues(test_events):
+                # Do not set event_data_stream identifier to cover None branch.
+                storage_file.AddAttributeContainer(event_data)
+                event.SetEventDataIdentifier(event_data.GetIdentifier())
+                storage_file.AddAttributeContainer(event)
+            storage_file.Close()
+
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                temp_file
+            )
+            try:
+                # Filter without time slicer (filtered event counted, limit hit).
+                test_filter = event_filter.EventObjectFilter()
+                test_filter.CompileFilter('text is "match"')
+                test_filter.limit = 1
+
+                output_module = TestOutputModule()
+                test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+                test_engine._ExportEvents(
+                    storage_reader, output_module, event_filter=test_filter
+                )
+                self.assertEqual(len(output_module.events), 1)
+                self.assertEqual(
+                    test_engine._events_status.number_of_filtered_events, 1
+                )
+
+                # Time slice with event_timestamp set and time slicer forward entries.
+                test_filter_slicer = event_filter.EventObjectFilter()
+                test_filter_slicer.CompileFilter('text is "match"')
+                time_slice = time_slices.TimeSlice(5134324321, duration=1)
+
+                output_module = TestOutputModule()
+                test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+                test_engine._ExportEvents(
+                    storage_reader,
+                    output_module,
+                    event_filter=test_filter_slicer,
+                    time_slice=time_slice,
+                    use_time_slicer=True,
+                )
+                # "before" (1 back) + "match" + "after1" (1 forward); "after2" skipped.
+                self.assertEqual(len(output_module.events), 3)
+                self.assertGreater(
+                    test_engine._events_status.number_of_events_from_time_slice, 0
+                )
+            finally:
+                storage_reader.Close()
+
+    def testInternalFlushExportBufferMACBFollowedByNonMACB(self):
+        """Tests _FlushExportBuffer flushing a MACB group before a non-MACB event."""
+        test_events = [
+            {
+                "data_type": "test:event",
+                "md5_hash": "11111111111111111111111111111111",
+                "timestamp": 5134324321,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_CREATION,
+            },
+            {
+                "data_type": "test:event",
+                "md5_hash": "22222222222222222222222222222222",
+                "timestamp": 5134324321,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+        ]
+
+        output_module = TestOutputModule()
+        test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+        events_list = list(containers_test_lib.CreateEventsFromValues(test_events))
+        # Ensure MACB event sorts before non-MACB event in the heap.
+        events_list[0][1]._event_values_hash = "aaaa"
+        events_list[1][1]._event_values_hash = "zzzz"
+        for event, event_data, event_data_stream in events_list:
+            test_engine._export_event_heap.PushEvent(
+                event, event_data, event_data_stream
+            )
+
+        test_engine._FlushExportBuffer(
+            None,
+            output_module,
+            deduplicate_events=False,
+            resolve_event_tag=False,
+        )
+        self.assertEqual(len(output_module.macb_groups), 1)
+        self.assertEqual(len(output_module.events), 2)
 
 
 if __name__ == "__main__":

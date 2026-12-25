@@ -195,6 +195,89 @@ class GCPLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatAndAdditionalFields(self):
+        """Tests CheckRequiredFormat and additional GCP protoPayload branches."""
+        # pylint: disable=protected-access
+        plugin = gcp_log.GCPLogJSONLPlugin()
+
+        # CheckRequiredFormat missing fields and invalid timestamp.
+        self.assertFalse(plugin.CheckRequiredFormat({"logName": "test"}))
+        self.assertFalse(
+            plugin.CheckRequiredFormat({"timestamp": "2024-01-01T00:00:00Z"})
+        )
+        self.assertFalse(
+            plugin.CheckRequiredFormat(
+                {"logName": "test", "timestamp": "not-a-timestamp"}
+            )
+        )
+        self.assertTrue(
+            plugin.CheckRequiredFormat(
+                {"logName": "test", "timestamp": "2024-01-01T00:00:00Z"}
+            )
+        )
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Record covering serviceAccountKeyName, principalSubject delegation,
+        # firewall denieds, policyDeltas, and compute request without @type.
+        record1 = {
+            "logName": "projects/p1/logs/cloudaudit.googleapis.com%2Factivity",
+            "timestamp": "2024-05-01T12:00:00.000000Z",
+            "protoPayload": {
+                "serviceName": "compute.googleapis.com",
+                "authenticationInfo": {
+                    "serviceAccountKeyName": "//iam.googleapis.com/keys/123",
+                    "serviceAccountDelegationInfo": [
+                        {
+                            "firstPartyPrincipal": {
+                                "principalSubject": "serviceAccount:sub@p1.iam"
+                            }
+                        }
+                    ],
+                },
+                "request": {
+                    "alloweds": [{"IPProtocol": "tcp", "ports": ["443"]}],
+                    "denieds": [{"IPProtocol": "udp", "ports": ["53"]}],
+                },
+                "serviceData": {
+                    "policyDelta": {
+                        "bindingDeltas": [
+                            {
+                                "action": "ADD",
+                                "member": "user:alice@example.com",
+                                "role": "roles/editor",
+                            }
+                        ]
+                    }
+                },
+            },
+        }
+        plugin._ParseRecord(parser_mediator, record1)
+
+        # Record covering compute.googleapis.com with no request field.
+        record2 = {
+            "logName": "projects/p1/logs/cloudaudit.googleapis.com%2Factivity",
+            "timestamp": "2024-05-01T12:01:00.000000Z",
+            "protoPayload": {"serviceName": "compute.googleapis.com"},
+        }
+        plugin._ParseRecord(parser_mediator, record2)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.service_account_key_name, "//iam.googleapis.com/keys/123"
+        )
+        self.assertEqual(event_data.delegation_chain, "serviceAccount:sub@p1.iam")
+        self.assertEqual(
+            event_data.firewall_rules,
+            ["ALLOW: tcp ['443']", "DENY: udp ['53']"],
+        )
+        self.assertEqual(
+            event_data.policy_deltas,
+            ["ADD user:alice@example.com with role roles/editor"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

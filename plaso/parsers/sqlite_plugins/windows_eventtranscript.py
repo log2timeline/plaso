@@ -16,8 +16,8 @@ class WindowsEventTranscriptEventData(events.EventData):
       application_version (str): Application version.
       compressed_payload_size (int): Size of the compressed payload.
       event_keywords (int): Event keywords
-      event_name_hash (int): Hash of full event name.
       event_name (str): Diagnosis full event name.
+      event_name_hash (int): Hash of full event name.
       friendly_logging_binary_name (str): Friendly name for logging binary.
       ikey (str): iKey
       is_core (int): Boolean value represented as an integer.

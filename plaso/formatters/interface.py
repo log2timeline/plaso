@@ -482,9 +482,10 @@ class ConditionalEventFormatter(EventFormatter):
         """Creates a format string map.
 
         The format string pieces map is a list containing the attribute name
-        per format string piece. E.g. ["Description: {description}"] would be
-        mapped to: [0] = "description". If the string piece does not contain
-        an attribute name it is treated as text that does not needs formatting.
+        per format string piece. For example, ["Description: {description}"]
+        would be mapped to: [0] = "description". If the string piece does not
+        contain an attribute name it is treated as text that does not need
+        formatting.
 
         Args:
           format_string_pieces (list[str]): format string pieces.

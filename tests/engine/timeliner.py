@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the event data timeliner."""
 
+import decimal
 import unittest
 
 from dfdatetime import semantic_time as dfdatetime_semantic_time
@@ -9,12 +10,68 @@ from dfdatetime import time_elements as dfdatetime_time_elements
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
+from plaso.containers import artifacts
 from plaso.containers import events
 from plaso.engine import timeliner
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
 from tests.engine import test_lib
+
+
+class _FakeDateTime:
+    """Fake date and time object for testing error and bounds handling.
+
+    Attributes:
+      is_delta (bool): True if the date and time value is a delta.
+      is_local_time (bool): True if the date and time value is in local time.
+    """
+
+    is_delta = False
+    is_local_time = False
+
+    def __init__(self, timestamp=None, error=None):
+        """Initializes a fake date and time object.
+
+        Args:
+          timestamp (Optional[int]): Plaso timestamp to return.
+          error (Optional[Exception]): exception to raise on GetPlasoTimestamp.
+        """
+        self._error = error
+        self._timestamp = timestamp
+
+    def GetPlasoTimestamp(self):
+        """Retrieves the Plaso timestamp.
+
+        Returns:
+          int: Plaso timestamp or None.
+
+        Raises:
+          Exception: configured error if set.
+        """
+        if self._error:
+            raise self._error
+        return self._timestamp
+
+
+class _OverflowEventDataTimeliner(timeliner.EventDataTimeliner):
+    """Event data timeliner whose _AddEvent raises OverflowError."""
+
+    # pylint: disable=unused-argument
+    def _AddEvent(
+        self,
+        storage_writer,
+        parser_name,
+        event_data,
+        event,
+        labels,
+    ):
+        """Raises OverflowError when adding an event.
+
+        Raises:
+          OverflowError: always raised.
+        """
+        raise OverflowError("overflow")
 
 
 class TestEventData1(events.EventData):
@@ -500,6 +557,164 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
         event_data_timeliner.SetPreferredTimeZone(None)
 
         self.assertIsNone(event_data_timeliner._preferred_time_zone)
+
+        with self.assertRaises(ValueError):
+            event_data_timeliner.SetPreferredTimeZone("Bogus/TimeZone")
+
+    def testGetEventErrorAndTimeZoneHandling(self):
+        """Tests _GetEvent error handling, bounds checks, and local time zones."""
+        parent_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/disk.raw"
+        )
+        child_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK, location="/file", parent=parent_spec
+        )
+        bad_parent_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/bad.raw"
+        )
+        bad_child_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK,
+            location="/bad",
+            parent=bad_parent_spec,
+        )
+
+        sys_config_ok = artifacts.SystemConfigurationArtifact(
+            time_zone="Europe/Amsterdam"
+        )
+        sys_config_ok.path_specs = [child_spec]
+
+        sys_config_bad = artifacts.SystemConfigurationArtifact(
+            time_zone="Bogus/SystemZone"
+        )
+        sys_config_bad.path_specs = [bad_child_spec]
+
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH,
+            system_configurations=[sys_config_ok, sys_config_bad],
+        )
+
+        event_data = TestEventData1()
+        storage_writer = self._CreateStorageWriter(event_data)
+
+        # decimal.InvalidOperation from GetPlasoTimestamp -> InvalidTime.
+        bad_decimal_dt = _FakeDateTime(error=decimal.InvalidOperation("bad"))
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, None, bad_decimal_dt, "Test Time"
+        )
+        self.assertIsInstance(event.date_time, dfdatetime_semantic_time.InvalidTime)
+        self.assertEqual(event.timestamp, 0)
+
+        # GetPlasoTimestamp returning None -> InvalidTime.
+        none_dt = _FakeDateTime(timestamp=None)
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, None, none_dt, "Test Time"
+        )
+        self.assertIsInstance(event.date_time, dfdatetime_semantic_time.InvalidTime)
+
+        # Timestamp out of 64-bit bounds -> InvalidTime.
+        oob_dt = _FakeDateTime(timestamp=1 << 65)
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, None, oob_dt, "Test Time"
+        )
+        self.assertIsInstance(event.date_time, dfdatetime_semantic_time.InvalidTime)
+
+        # Local time with valid time_zone_hint.
+        local_dt = dfdatetime_time_elements.TimeElementsInMicroseconds(
+            time_elements_tuple=(2020, 1, 15, 12, 0, 0, 0)
+        )
+        local_dt.is_local_time = True
+        local_dt.time_zone_hint = "America/New_York"
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, None, local_dt, "Test Time"
+        )
+        self.assertFalse(event.date_time.is_local_time)
+        self.assertEqual(event.date_time.time_zone_offset, -300)
+
+        # Local time with invalid time_zone_hint and valid system config time zone.
+        event_data_stream = events.EventDataStream()
+        event_data_stream.path_spec = child_spec
+        local_dt_bad_hint = dfdatetime_time_elements.TimeElementsInMicroseconds(
+            time_elements_tuple=(2020, 1, 15, 12, 0, 0, 0)
+        )
+        local_dt_bad_hint.is_local_time = True
+        local_dt_bad_hint.time_zone_hint = "Bogus/Hint"
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, event_data_stream, local_dt_bad_hint, "Test"
+        )
+        self.assertEqual(event.date_time.time_zone_offset, 60)
+
+        # Local time with invalid system config time zone falls back to UTC.
+        bad_stream = events.EventDataStream()
+        bad_stream.path_spec = bad_child_spec
+        local_dt_bad_sys = dfdatetime_time_elements.TimeElementsInMicroseconds(
+            time_elements_tuple=(2020, 1, 15, 12, 0, 0, 0)
+        )
+        local_dt_bad_sys.is_local_time = True
+        local_dt_bad_sys.time_zone_hint = "Bogus/Hint"
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, bad_stream, local_dt_bad_sys, "Test"
+        )
+        self.assertFalse(event.date_time.is_local_time)
+
+        # _GetTimeZoneByPathSpec with no parent / unknown parent returns None.
+        self.assertIsNone(event_data_timeliner._GetTimeZoneByPathSpec(None))
+        self.assertIsNone(event_data_timeliner._GetTimeZoneByPathSpec(parent_spec))
+        other_child = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK,
+            location="/other",
+            parent=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/unknown.raw"
+            ),
+        )
+        self.assertIsNone(event_data_timeliner._GetTimeZoneByPathSpec(other_child))
+
+    def testProcessEventDataEdgeCases(self):
+        """Tests ProcessEventData with unknown type, tags, bad attrs, and overflow."""
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+
+        # Unknown data_type returns early without producing events.
+        unknown_data = events.EventData(data_type="unknown:data:type")
+        storage_writer = self._CreateStorageWriter(unknown_data)
+        event_data_timeliner.ProcessEventData(storage_writer, unknown_data, None)
+        self.assertEqual(event_data_timeliner.number_of_produced_events, 0)
+
+        # Event with _parser_chain, _corrupted, _recovered tags, and bad datetime attr.
+        event_data = TestEventData1()
+        event_data._parser_chain = "parent/child_parser"
+        event_data._corrupted = True
+        event_data._recovered = True
+        event_data.access_time = [
+            "not_a_datetime",
+            dfdatetime_time_elements.TimeElementsInMicroseconds(
+                time_elements_tuple=(2020, 1, 15, 12, 0, 0, 0)
+            ),
+        ]
+        storage_writer = self._CreateStorageWriter(event_data)
+        event_data_timeliner.ProcessEventData(storage_writer, event_data, None)
+        self.assertEqual(event_data_timeliner.number_of_produced_events, 1)
+        self.assertEqual(event_data_timeliner.number_of_produced_event_tags, 1)
+        self.assertEqual(event_data_timeliner.event_labels_counter["corrupted"], 1)
+        self.assertEqual(event_data_timeliner.event_labels_counter["recovered"], 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("timelining_warning"), 1
+        )
+
+        # OverflowError when adding a regular event produces a warning.
+        overflow_timeliner = _OverflowEventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        overflow_data = TestEventData1()
+        overflow_data.access_time = dfdatetime_time_elements.TimeElementsInMicroseconds(
+            time_elements_tuple=(2020, 1, 15, 12, 0, 0, 0)
+        )
+        storage_writer = self._CreateStorageWriter(overflow_data)
+        overflow_timeliner.ProcessEventData(storage_writer, overflow_data, None)
+        # Both the regular event and the fallback placeholder event raise OverflowError.
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("timelining_warning"), 2
+        )
 
 
 if __name__ == "__main__":

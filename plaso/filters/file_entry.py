@@ -60,7 +60,7 @@ class DateTimeFileEntryFilter(FileEntryFilter):
         self._date_time_ranges = []
 
     def AddDateTimeRange(
-        self, time_value, start_time_string=None, end_time_string=None
+        self, time_value, end_time_string=None, start_time_string=None
     ):
         """Adds a date time filter range.
 
@@ -73,8 +73,8 @@ class DateTimeFileEntryFilter(FileEntryFilter):
         Args:
           time_value (str): time value, such as, atime, ctime, crtime, dtime, bkup
               and mtime.
-          start_time_string (str): start date and time value string.
           end_time_string (str): end date and time value string.
+          start_time_string (str): start date and time value string.
 
         Raises:
           ValueError: If the filter is badly formed.

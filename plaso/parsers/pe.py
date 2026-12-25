@@ -7,7 +7,6 @@ Also see:
 import os
 
 import pefile
-
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfvfs.helpers import data_slice as dfvfs_data_slice
 from dtfabric.runtime import data_maps as dtfabric_data_maps
@@ -16,8 +15,8 @@ from plaso.containers import artifacts
 from plaso.containers import events
 from plaso.helpers.windows import languages
 from plaso.helpers.windows import resource_files
-from plaso.lib import errors
 from plaso.lib import dtfabric_helper
+from plaso.lib import errors
 from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import manager

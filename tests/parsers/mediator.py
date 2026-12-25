@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Tests for the parsers mediator."""
 
+import os
+import tempfile
+import types
 import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.containers import artifacts
 from plaso.containers import event_sources
 from plaso.containers import events
+from plaso.engine import configurations
+from plaso.engine import process_info
 from plaso.parsers import mediator
 from plaso.storage.fake import writer as fake_writer
 
@@ -386,6 +392,183 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
         parser_mediator.SetStorageWriter(storage_writer)
 
         parser_mediator.SignalAbort()
+        self.assertTrue(parser_mediator.abort)
+
+    def testPropertiesAndSimpleHelpers(self):
+        """Tests mediator properties, getters, setters, and error handling."""
+        parser_mediator = mediator.ParserMediator()
+
+        self.assertEqual(parser_mediator.number_of_produced_extraction_warnings, 0)
+        self.assertEqual(parser_mediator.number_of_produced_event_data, 0)
+        self.assertIsNone(parser_mediator.resolver_context)
+        self.assertIsNone(parser_mediator.GetRelativePath())
+
+        parser_mediator.SetExtractWinEvtResources(False)
+        self.assertFalse(parser_mediator.extract_winevt_resources)
+
+        parser_mediator.SetExtractWinRegBinaryValues(True)
+        self.assertTrue(parser_mediator.extract_winreg_binary_values)
+
+        parser_mediator.SetTemporaryDirectory("/tmp")
+        self.assertEqual(parser_mediator.temporary_directory, "/tmp")
+
+        self.assertIsInstance(parser_mediator.GetCurrentYear(), int)
+
+        # GetDisplayName fallback when path_spec has no relative path.
+        fake_file_entry = types.SimpleNamespace(path_spec=None, name="fallback_name")
+        self.assertEqual(
+            parser_mediator.GetDisplayName(file_entry=fake_file_entry), "fallback_name"
+        )
+
+        # GetFilename with data_stream attribute on path_spec.
+        fake_path_spec = types.SimpleNamespace(data_stream="Zone.Identifier")
+        fake_file_entry.path_spec = fake_path_spec
+        fake_file_entry.name = "download.exe"
+        parser_mediator.SetFileEntry(fake_file_entry)
+        self.assertEqual(parser_mediator.GetFilename(), "download.exe:Zone.Identifier")
+
+        # Produce methods raise RuntimeError when storage_writer is not set.
+        with self.assertRaises(RuntimeError):
+            parser_mediator.ProduceEventData(events.EventData())
+
+        with self.assertRaises(RuntimeError):
+            parser_mediator.ProduceEventDataStream(events.EventDataStream())
+
+        with self.assertRaises(RuntimeError):
+            parser_mediator.ProduceWarning("warning")
+
+        # ProduceEventDataStream with None resets active stream.
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator.SetStorageWriter(storage_writer)
+        storage_writer.Open()
+        try:
+            parser_mediator.ProduceEventDataStream(None)
+            self.assertIsNone(parser_mediator._event_data_stream)
+            self.assertIsNone(parser_mediator._event_data_stream_identifier)
+
+            event_data_stream = events.EventDataStream()
+            parser_mediator.ProduceEventDataStream(event_data_stream)
+            date_less_log_helper = events.DateLessLogHelper()
+            parser_mediator.AddDateLessLogHelper(date_less_log_helper)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("date_less_log_helper"),
+                1,
+            )
+
+            self.assertEqual(parser_mediator.GetCodePage(), "cp1252")
+
+            test_path = os.path.abspath(os.path.join(os.sep, "tmp", "test.log"))
+            os_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=test_path
+            )
+            fake_file_entry.path_spec = os_path_spec
+            parser_mediator.SetFileEntry(fake_file_entry)
+            self.assertEqual(parser_mediator.GetRelativePath(), test_path)
+
+            parser_mediator.ProduceWarning("warning")
+            self.assertEqual(parser_mediator.number_of_produced_extraction_warnings, 1)
+        finally:
+            storage_writer.Close()
+
+    def testGetWindowsEventLogMessageFile(self):
+        """Tests GetWindowsEventLogMessageFile and environment variable lookup."""
+        env_var = artifacts.EnvironmentVariableArtifact(
+            case_sensitive=False, name="SystemRoot", value="\\Windows"
+        )
+        parent_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/disk.raw"
+        )
+        sys_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            location="\\Windows",
+            parent=parent_path_spec,
+        )
+        sys_config = artifacts.SystemConfigurationArtifact()
+        sys_config.environment_variables = [env_var]
+        sys_config.path_specs = [sys_path_spec]
+
+        parser_mediator = mediator.ParserMediator(system_configurations=[sys_config])
+
+        # Without active file entry returns None.
+        self.assertIsNone(parser_mediator.GetWindowsEventLogMessageFile())
+
+        # File entry without matching environment variables returns None.
+        orphan_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/orphan.dll"
+        )
+        fake_file_entry = types.SimpleNamespace(path_spec=orphan_path_spec)
+        parser_mediator.SetFileEntry(fake_file_entry)
+        self.assertIsNone(parser_mediator.GetWindowsEventLogMessageFile())
+
+        provider = artifacts.WindowsEventLogProviderArtifact(
+            event_message_files=["%SystemRoot%\\System32\\test.dll"],
+            parameter_message_files=["%SystemRoot%\\System32\\param.dll"],
+        )
+        parser_mediator.SetWindowsEventLogProviders([provider])
+
+        # Language-specific MUI file in en-US subdirectory.
+        mui_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            location="\\Windows\\System32\\en-US\\test.dll.mui",
+            parent=parent_path_spec,
+        )
+        fake_file_entry.path_spec = mui_path_spec
+        parser_mediator.SetFileEntry(fake_file_entry)
+
+        message_file = parser_mediator.GetWindowsEventLogMessageFile()
+        self.assertIsNotNone(message_file)
+        self.assertEqual(message_file.windows_path, "\\windows\\system32\\test.dll")
+
+        # ExpandWindowsPath using system_configurations environment variables.
+        expanded = parser_mediator.ExpandWindowsPath("%SystemRoot%\\System32")
+        self.assertEqual(expanded, "\\Windows\\System32")
+
+        # MUN file in SystemResources directory.
+        mun_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            location="\\Windows\\SystemResources\\test.dll.mun",
+            parent=parent_path_spec,
+        )
+        fake_file_entry.path_spec = mun_path_spec
+        parser_mediator.SetFileEntry(fake_file_entry)
+
+        message_file = parser_mediator.GetWindowsEventLogMessageFile()
+        self.assertIsNotNone(message_file)
+        self.assertEqual(message_file.windows_path, "\\Windows\\System32\\test.dll")
+
+    def testProfiling(self):
+        """Tests StartProfiling, StopProfiling, and Sample* methods."""
+        parser_mediator = mediator.ParserMediator()
+
+        # Calling StartProfiling with None is a no-op.
+        parser_mediator.StartProfiling(None, "test", None)
+        self.assertIsNone(parser_mediator._format_checks_cpu_time_profiler)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            profiling_config = configurations.ProfilingConfiguration()
+            profiling_config.directory = temporary_directory
+            profiling_config.profilers = {"format_checks", "parsers"}
+
+            process_information = process_info.ProcessInfo(os.getpid())
+
+            parser_mediator.StartProfiling(
+                profiling_config, "test", process_information
+            )
+            self.assertIsNotNone(parser_mediator._format_checks_cpu_time_profiler)
+            self.assertIsNotNone(parser_mediator._parsers_cpu_time_profiler)
+            self.assertIsNotNone(parser_mediator._parsers_memory_profiler)
+
+            parser_mediator.SampleFormatCheckStartTiming("test_parser")
+            parser_mediator.SampleFormatCheckStopTiming("test_parser")
+            parser_mediator.SampleStartTiming("test_parser")
+            parser_mediator.SampleMemoryUsage("test_parser")
+            parser_mediator.SampleStopTiming("test_parser")
+
+            parser_mediator.StopProfiling()
+            self.assertIsNone(parser_mediator._format_checks_cpu_time_profiler)
+            self.assertIsNone(parser_mediator._parsers_cpu_time_profiler)
+            self.assertIsNone(parser_mediator._parsers_memory_profiler)
+            self.assertIsNone(parser_mediator._process_information)
 
 
 if __name__ == "__main__":

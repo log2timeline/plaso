@@ -5,8 +5,8 @@ import copy
 import datetime
 import decimal
 import os
-import pytz
 
+import pytz
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import semantic_time as dfdatetime_semantic_time
 

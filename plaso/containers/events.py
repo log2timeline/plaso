@@ -32,9 +32,10 @@ def CalculateEventDataStreamHashAttributes(event_data_stream):
             attribute_value = attribute_value.comparable
 
         elif not isinstance(attribute_value, (bool, float, int, list, str)):
+            value_type = type(attribute_value)
             raise RuntimeError(
                 f"Unsupported attribute: {attribute_name:s} value type: "
-                f"{type(attribute_value)!s}"
+                f"{value_type!s}"
             )
 
         try:
@@ -95,9 +96,10 @@ def CalculateEventValuesHash(
             continue
 
         if not isinstance(attribute_value, (bool, float, int, list, str)):
+            value_type = type(attribute_value)
             raise RuntimeError(
                 f"Unsupported attribute: {attribute_name:s} value type: "
-                f"{type(attribute_value)!s}"
+                f"{value_type!s}"
             )
 
         try:
@@ -131,8 +133,9 @@ class DateLessLogHelper(interface.AttributeContainer):
       last_relative_date (list[int, int, int]): last relative date determined by
           the date-less log helper. The date is a tuple of year, month and day of
           month.
-      latest_date (List[int]): latest possible date the event data stream was
-          created. The date is a tuple of year, month and day of month.
+      latest_date (list[int, int, int]): latest possible date the event data
+          stream was created. The date is a tuple of year, month and day of
+          month.
     """
 
     CONTAINER_TYPE = "date_less_log_helper"
@@ -485,7 +488,8 @@ class EventTag(interface.AttributeContainer):
           ValueError: if a label is malformed.
         """
         if not isinstance(label, str):
-            raise TypeError(f"label is not a string type. Is {type(label)!s}")
+            label_type = type(label)
+            raise TypeError(f"label is not a string type. Is {label_type!s}")
 
         if not self._VALID_LABEL_REGEX.match(label):
             raise ValueError(

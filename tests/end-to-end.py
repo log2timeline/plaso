@@ -103,15 +103,15 @@ class TestCase:
             for option in profiling_options
         ]
 
-    def _RunCommand(self, command, stdout=None, stderr=None):
+    def _RunCommand(self, command, stderr=None, stdout=None):
         """Runs a command.
 
         Args:
           command (list[str]): full command to run, as expected by the Popen()
             constructor (see the documentation:
             https://docs.python.org/2/library/subprocess.html#popen-constructor)
-          stdout (Optional[str]): path to file to send stdout to.
           stderr (Optional[str]): path to file to send stderr to.
+          stdout (Optional[str]): path to file to send stdout to.
 
         Returns:
           bool: True if the command ran successfully.

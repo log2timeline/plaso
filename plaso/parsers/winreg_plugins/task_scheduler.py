@@ -20,8 +20,8 @@ class TaskCacheEventData(events.EventData):
           registered.
       last_written_time (dfdatetime.DateTimeValues): entry last written date and time.
       launch_time (dfdatetime.DateTimeValues): date and time the task was last launched.
-      task_name (str): name of the task.
       task_identifier (str): identifier of the task.
+      task_name (str): name of the task.
       unknown_time (dfdatetime.DateTimeValues): unknown date and time.
     """
 
