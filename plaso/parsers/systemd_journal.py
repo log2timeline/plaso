@@ -1,5 +1,6 @@
 """Parser for Systemd journal files."""
 
+import collections
 import lzma
 import os
 
@@ -146,6 +147,11 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         "SYSLOG_PID",
     )
 
+    _MAXIMUM_CACHED_FIELD_DATA_SIZE = 1024
+    _MAXIMUM_CACHED_FIELDS = 8192
+
+    _MAXIMUM_NUMBER_OF_ENTRY_ITEMS_PER_READ = 4096
+
     _SYSLOG_FACILITIES = {
         0: "kernel message",
         1: "user-level message",
@@ -176,8 +182,51 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
     def __init__(self):
         """Initializes a parser."""
         super().__init__()
+        self._cached_fields = collections.OrderedDict()
         self._maximum_journal_file_offset = 0
         self._is_compact = False
+
+    def _GetField(self, parser_mediator, file_object, file_offset):
+        """Retrieves a journal field.
+
+        Journal entries share the data objects of fields that have the same value,
+        hence the most recently used fields are cached per data object offset.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          file_object (dfvfs.FileIO): a file-like object.
+          file_offset (int): offset of the data object relative to the start
+              of the file-like object.
+
+        Returns:
+          tuple: containing:
+
+              str: key decoded as UTF-8.
+              object: value decoded as UTF-8.
+              bool: value to indicate the key value pair was corrupted.
+
+        Raises:
+          ParseError: if the data object cannot be parsed.
+        """
+        field = self._cached_fields.get(file_offset)
+        if field:
+            self._cached_fields.move_to_end(file_offset)
+            return field
+
+        field_data = self._ParseDataObject(file_object, file_offset)
+        field = self._ParseKeyValuePair(parser_mediator, field_data)
+
+        # Do not cache corrupted fields so that a warning is produced for every
+        # journal entry that uses the field.
+        _, _, corrupted = field
+        if not corrupted and len(field_data) <= self._MAXIMUM_CACHED_FIELD_DATA_SIZE:
+            if len(self._cached_fields) >= self._MAXIMUM_CACHED_FIELDS:
+                self._cached_fields.popitem(last=False)
+
+            self._cached_fields[file_offset] = field
+
+        return field
 
     def _ParseDataObject(self, file_object, file_offset):
         """Parses a data object.
@@ -317,6 +366,54 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
             )
 
         return entry_array_object
+
+    def _ParseEntryItems(self, file_object, file_offset, data_size):
+        """Parses the entry items of an entry object.
+
+        Args:
+          file_object (dfvfs.FileIO): a file-like object.
+          file_offset (int): offset of the first entry item relative to the start
+              of the file-like object.
+          data_size (int): size of the entry items data.
+
+        Yields:
+          int: offset of a data object relative to the start of the file-like object.
+
+        Raises:
+          ParseError: if an entry item cannot be parsed.
+        """
+        if self._is_compact:
+            entry_item_map = self._GetDataTypeMap("systemd_journal_entry_item_compact")
+        else:
+            entry_item_map = self._GetDataTypeMap("systemd_journal_entry_item")
+
+        entry_item_size = entry_item_map.GetSizeHint()
+        number_of_entry_items = (data_size + entry_item_size - 1) // entry_item_size
+
+        while number_of_entry_items > 0:
+            # The number of entry items is read from the file, hence limit the number
+            # of entry items that are read at once.
+            data_size = entry_item_size * min(
+                number_of_entry_items, self._MAXIMUM_NUMBER_OF_ENTRY_ITEMS_PER_READ
+            )
+            try:
+                data = self._ReadData(file_object, file_offset, data_size)
+            except errors.ParseError:
+                # Read a single entry item to parse those before the missing data.
+                try:
+                    data = self._ReadData(file_object, file_offset, entry_item_size)
+                except errors.ParseError as exception:
+                    raise errors.ParseError(
+                        f"Unable to parse entry item at offset: 0x{file_offset:08x} "
+                        f"with error: {exception!s}"
+                    )
+
+            for item_offset in range(0, len(data), entry_item_size):
+                entry_item = entry_item_map.MapByteStream(data, byte_offset=item_offset)
+                yield entry_item.object_offset
+
+            file_offset += len(data)
+            number_of_entry_items -= len(data) // entry_item_size
 
     def _ParseEntryObject(self, file_object, file_offset):
         """Parses an entry object.
@@ -467,41 +564,21 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         """
         entry_object = self._ParseEntryObject(file_object, file_offset)
 
-        # The data is read separately for performance reasons.
-        if self._is_compact:
-            entry_item_map = self._GetDataTypeMap("systemd_journal_entry_item_compact")
-        else:
-            entry_item_map = self._GetDataTypeMap("systemd_journal_entry_item")
-
-        file_offset += 64
-        data_end_offset = file_offset + entry_object.data_size - 64
-
         fields = {"real_time": entry_object.real_time}
         corrupted = False
 
-        while file_offset < data_end_offset:
-            try:
-                entry_item, entry_item_data_size = self._ReadStructureFromFileObject(
-                    file_object, file_offset, entry_item_map
-                )
-            except (ValueError, errors.ParseError) as exception:
-                raise errors.ParseError(
-                    f"Unable to parse entry item at offset: 0x{file_offset:08x} with "
-                    f"error: {exception!s}"
-                )
-
-            file_offset += entry_item_data_size
-
-            if entry_item.object_offset < self._maximum_journal_file_offset:
+        # The entry items are read separately for performance reasons.
+        for object_offset in self._ParseEntryItems(
+            file_object, file_offset + 64, entry_object.data_size - 64
+        ):
+            if object_offset < self._maximum_journal_file_offset:
                 raise errors.ParseError(
                     f"object offset should be after hash tables "
-                    f"({entry_item.object_offset:d} < "
-                    f"{self._maximum_journal_file_offset:d})"
+                    f"({object_offset:d} < {self._maximum_journal_file_offset:d})"
                 )
 
-            field_data = self._ParseDataObject(file_object, entry_item.object_offset)
-            key, value, value_corrupted = self._ParseKeyValuePair(
-                parser_mediator, field_data
+            key, value, value_corrupted = self._GetField(
+                parser_mediator, file_object, object_offset
             )
             fields[key] = value
             corrupted = corrupted or value_corrupted
@@ -530,6 +607,8 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         Raises:
           WrongParser: when the header cannot be parsed.
         """
+        self._cached_fields.clear()
+
         file_header_map = self._GetDataTypeMap("systemd_journal_file_header")
 
         try:

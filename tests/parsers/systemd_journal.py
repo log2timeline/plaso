@@ -4,6 +4,8 @@
 import io
 import unittest
 
+from unittest import mock
+
 from plaso.containers import warnings
 from plaso.lib import errors
 from plaso.parsers import systemd_journal
@@ -15,6 +17,76 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
     """Tests for the Systemd Journal parser."""
 
     # pylint: disable=protected-access
+
+    def _CreateDataObject(self, payload):
+        """Creates an uncompressed data object.
+
+        Args:
+          payload (bytes): payload of the data object.
+
+        Returns:
+          bytes: data object.
+        """
+        data_size = 64 + len(payload)
+        header = b"\x01" + b"\x00" * 7 + data_size.to_bytes(8, "little") + b"\x00" * 48
+        return header + payload
+
+    def testGetField(self):
+        """Tests the _GetField function."""
+        parser = systemd_journal.SystemdJournalParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        data = self._CreateDataObject(b"_PID=1234")
+        file_object = io.BytesIO(data)
+
+        field = parser._GetField(parser_mediator, file_object, 0)
+        self.assertEqual(field, ("_PID", 1234, False))
+        self.assertEqual(list(parser._cached_fields), [0])
+
+        # Test that the field is retrieved from the cache.
+        file_object = io.BytesIO(b"")
+
+        field = parser._GetField(parser_mediator, file_object, 0)
+        self.assertEqual(field, ("_PID", 1234, False))
+
+        # Test that a large field is not cached.
+        parser._cached_fields.clear()
+        payload = b"MESSAGE=" + b"a" * parser._MAXIMUM_CACHED_FIELD_DATA_SIZE
+        file_object = io.BytesIO(self._CreateDataObject(payload))
+
+        key, _, _ = parser._GetField(parser_mediator, file_object, 0)
+        self.assertEqual(key, "MESSAGE")
+        self.assertEqual(len(parser._cached_fields), 0)
+
+        # Test that a corrupted field is not cached and that a warning is produced
+        # every time it is used.
+        file_object = io.BytesIO(self._CreateDataObject(b"MESSAGE=abc\xff"))
+
+        for number_of_warnings in (1, 2):
+            field = parser._GetField(parser_mediator, file_object, 0)
+            self.assertEqual(field, ("MESSAGE", "abc\\xff", True))
+            self.assertEqual(len(parser._cached_fields), 0)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"),
+                number_of_warnings,
+            )
+
+    def testGetFieldWithMaximumNumberOfCachedFields(self):
+        """Tests the _GetField function evicts the least recently used field."""
+        parser = systemd_journal.SystemdJournalParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        data_object = self._CreateDataObject(b"KEY=a")
+        data_size = len(data_object)
+        file_object = io.BytesIO(data_object * 3)
+
+        with mock.patch.object(parser, "_MAXIMUM_CACHED_FIELDS", 2):
+            for file_offset in (0, data_size, 0, 2 * data_size):
+                parser._GetField(parser_mediator, file_object, file_offset)
+
+        self.assertEqual(list(parser._cached_fields), [0, 2 * data_size])
 
     def testParseDataObjectWithCorruptCompressedData(self):
         """Tests _ParseDataObject raises ParseError on corrupt compressed data."""
@@ -42,6 +114,45 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
         )
         with self.assertRaises(errors.ParseError):
             parser._ParseDataObject(file_object, 0)
+
+    def testParseEntryItems(self):
+        """Tests the _ParseEntryItems function."""
+        parser = systemd_journal.SystemdJournalParser()
+
+        data = b"".join(
+            [
+                object_offset.to_bytes(8, "little") + b"\xff" * 8
+                for object_offset in range(1, 6)
+            ]
+        )
+        file_object = io.BytesIO(data)
+
+        object_offsets = list(parser._ParseEntryItems(file_object, 16, 64))
+        self.assertEqual(object_offsets, [2, 3, 4, 5])
+
+        object_offsets = list(parser._ParseEntryItems(file_object, 0, 0))
+        self.assertEqual(object_offsets, [])
+
+        # Test with multiple reads.
+        with mock.patch.object(parser, "_MAXIMUM_NUMBER_OF_ENTRY_ITEMS_PER_READ", 2):
+            object_offsets = list(parser._ParseEntryItems(file_object, 0, 80))
+
+        self.assertEqual(object_offsets, [1, 2, 3, 4, 5])
+
+        # Test that the entry items before missing data are parsed.
+        object_offsets = []
+        with self.assertRaisesRegex(errors.ParseError, "offset: 0x00000050 "):
+            for object_offset in parser._ParseEntryItems(file_object, 0, 1 << 60):
+                object_offsets.append(object_offset)
+
+        self.assertEqual(object_offsets, [1, 2, 3, 4, 5])
+
+        # Test with compact entry items.
+        parser._is_compact = True
+        file_object = io.BytesIO(b"\x01\x00\x00\x00\x02\x00\x00\x00")
+
+        object_offsets = list(parser._ParseEntryItems(file_object, 0, 8))
+        self.assertEqual(object_offsets, [1, 2])
 
     def testParseEntryObjectOffsetsWithSelfReferencingObject(self):
         """Tests _ParseEntryObjectOffsets stops on a self-referencing object.
