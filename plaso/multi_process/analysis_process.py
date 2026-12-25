@@ -83,6 +83,10 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         if self._memory_profiler:
             self._memory_profiler.Sample("main", used_memory)
 
+        # The main thread can change the status, hence use the same value to determine
+        # if the foreman was informed that the process has completed.
+        processing_status = self._status
+
         status = {
             "display_name": "",
             "identifier": self._name,
@@ -96,14 +100,14 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
             "number_of_produced_events": None,
             "number_of_produced_reports": number_of_produced_reports,
             "number_of_produced_sources": None,
-            "processing_status": self._status,
+            "processing_status": processing_status,
             "task_identifier": None,
             # XML RPC does not support integer values > 2 GiB so we format them
             # as a string.
             "used_memory": f"{used_memory:d}",
         }
 
-        if self._status in (
+        if processing_status in (
             definitions.STATUS_INDICATOR_ABORTED,
             definitions.STATUS_INDICATOR_COMPLETED,
         ):
@@ -225,13 +229,16 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         except OSError as exception:
             logger.warning(f"Unable to finalize task storage with error: {exception!s}")
 
+        # Clear the event before the status is changed, since the foreman only queries
+        # the status of a completed process once.
+        self._foreman_status_wait_event.clear()
+
         if self._abort:
             self._status = definitions.STATUS_INDICATOR_ABORTED
         else:
             self._status = definitions.STATUS_INDICATOR_COMPLETED
 
         logger.debug("Wait for foreman status wait event")
-        self._foreman_status_wait_event.clear()
         if (
             self._foreman_status_wait_event.wait(self._FOREMAN_STATUS_WAIT)
             and not self._abort

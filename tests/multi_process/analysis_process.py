@@ -10,6 +10,7 @@ from plaso.analysis import interface as analysis_interface
 from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import events
 from plaso.engine import configurations
+from plaso.lib import definitions
 from plaso.multi_process import analysis_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
@@ -82,6 +83,22 @@ class TestFailingAnalysisPlugin(TestAnalysisPlugin):
         raise RuntimeError("Unable to examine event.")
 
 
+class TestStatusChangeAnalysisProcess(analysis_process.AnalysisProcess):
+    """Analysis process that completes while its status is retrieved for testing."""
+
+    @property
+    def _status(self):
+        """str: status, which is completed after it was read once."""
+        status = self.__dict__["_test_status"]
+        self.__dict__["_test_status"] = definitions.STATUS_INDICATOR_COMPLETED
+        return status
+
+    @_status.setter
+    def _status(self, status):
+        """Sets the status."""
+        self.__dict__["_test_status"] = status
+
+
 class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
     """Tests the multi-processing analysis process."""
 
@@ -137,6 +154,31 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
             self.assertIsNotNone(status_attributes)
             self.assertEqual(status_attributes["number_of_produced_event_tags"], 5)
             self.assertEqual(status_attributes["number_of_produced_reports"], 1)
+
+    def testGetStatusWithStatusChange(self):
+        """Tests the _GetStatus function with a status that changes in between."""
+        configuration = configurations.ProcessingConfiguration()
+
+        test_process = TestStatusChangeAnalysisProcess(
+            None, TestAnalysisPlugin(), configuration, [], name="TestAnalysis"
+        )
+        test_process._foreman_status_wait_event = threading.Event()
+        test_process._status = definitions.STATUS_INDICATOR_REPORTING
+
+        # The event should not be set before the foreman received the completed status.
+        status_attributes = test_process._GetStatus()
+        self.assertEqual(
+            status_attributes["processing_status"],
+            definitions.STATUS_INDICATOR_REPORTING,
+        )
+        self.assertFalse(test_process._foreman_status_wait_event.is_set())
+
+        status_attributes = test_process._GetStatus()
+        self.assertEqual(
+            status_attributes["processing_status"],
+            definitions.STATUS_INDICATOR_COMPLETED,
+        )
+        self.assertTrue(test_process._foreman_status_wait_event.is_set())
 
     def testMain(self):
         """Tests the _Main function."""
