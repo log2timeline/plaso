@@ -7,6 +7,8 @@ import os
 import sys
 import unittest
 
+from unittest import mock
+
 from plaso.cli import tools
 from plaso.lib import errors
 
@@ -106,6 +108,24 @@ Test argument parser.
 
         output = output_writer.ReadOutput()
         self.assertEqual(output, "A question: ")
+
+    def testWaitUserWarning(self):
+        """Tests the _WaitUserWarning function."""
+        test_tool = tools.CLITool()
+
+        with mock.patch("builtins.print"), mock.patch("time.sleep") as mock_sleep:
+            test_tool._WaitUserWarning()
+            mock_sleep.assert_not_called()
+
+            test_tool._has_user_warning = True
+            test_tool._WaitUserWarning()
+            mock_sleep.assert_called_once_with(15)
+
+            mock_sleep.reset_mock()
+
+            test_tool._unattended_mode = True
+            test_tool._WaitUserWarning()
+            mock_sleep.assert_not_called()
 
     def testAddBasicOptions(self):
         """Tests the AddBasicOptions function."""

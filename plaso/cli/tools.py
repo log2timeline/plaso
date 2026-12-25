@@ -219,8 +219,11 @@ class CLITool:
         return self._input_reader.Read()
 
     def _WaitUserWarning(self):
-        """Waits 15 seconds after printing warnings to the user."""
-        if self._has_user_warning:
+        """Waits 15 seconds after printing warnings to the user.
+
+        There is no user to cancel in unattended mode, hence no need to wait.
+        """
+        if self._has_user_warning and not self._unattended_mode:
             print("Waiting for 15 second to give you time to cancel.")
             print("")
 
