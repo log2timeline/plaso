@@ -537,7 +537,9 @@ class GrammarRegex:
         # text.
         end_offset = pyparsing.Empty().leave_whitespace()
         end_offset.add_parse_action(lambda unused_string, offset, unused_tokens: offset)
-        grammar = (element.copy() + end_offset).parse_with_tabs()
+        # Do not copy the element, since a copy uses the current default whitespace
+        # characters instead of those of the element.
+        grammar = pyparsing.And([element, end_offset]).parse_with_tabs()
         # The whitespace before the element is already skipped, if needed.
         grammar.leave_whitespace(recursive=False)
 

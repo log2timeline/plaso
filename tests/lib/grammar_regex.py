@@ -21,6 +21,15 @@ class GrammarRegexTest(unittest.TestCase):
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
+    def setUp(self):
+        """Makes preparations before running an individual test."""
+        # The text parser plugins change the default whitespace characters.
+        whitespace = pyparsing.ParserElement.DEFAULT_WHITE_CHARS
+        self.addCleanup(
+            pyparsing.ParserElement.set_default_whitespace_chars, whitespace
+        )
+        pyparsing.ParserElement.set_default_whitespace_chars(" \n\t\r")
+
     def _CheckMatch(self, grammar, string, has_match=True):
         """Checks that the result of a match is the same as that of pyparsing.
 
@@ -234,6 +243,20 @@ class GrammarRegexTest(unittest.TestCase):
 
         self._CheckMatch(grammar, "1 a\n2 b\n")
         self._CheckMatch(grammar, "1 a\nb\n")
+
+        # The element keeps its own whitespace characters when the default changes, as
+        # is done by the text parser plugins after the grammar is defined.
+        element = ~(word + word) + last_word
+        grammar = pyparsing.Literal("1") + (element | self._INTEGER)
+        range_element = (self._INTEGER + self._INTEGER).add_condition(
+            lambda tokens: tokens[0] < tokens[1]
+        )
+        range_grammar = pyparsing.Word(pyparsing.alphas) + range_element
+        pyparsing.ParserElement.set_default_whitespace_chars(" ")
+
+        self._CheckMatch(range_grammar, "ab 1\t2 c\n")
+        self._CheckMatch(grammar, "1 a\nb\n", has_match=False)
+        pyparsing.ParserElement.set_default_whitespace_chars(" \n\t\r")
 
         # The text before the element is not available to pyparsing.
         grammar = pyparsing.Word("a") + pyparsing.OneOrMore(pyparsing.Regex(r"\bb"))
