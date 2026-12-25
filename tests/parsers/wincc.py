@@ -66,6 +66,7 @@ class WinCCSyslogTest(test_lib.ParserTestCase):
         for file_header in (
             "\ufeff1,2".encode("utf-16-le"),
             "======> file\r\n".encode("utf-16-le"),
+            (" " * 2047 + "=").encode("utf-16-le"),
         ):
             self.assertTrue(parser.CheckFileHeader(file_header))
 

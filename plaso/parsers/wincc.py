@@ -363,13 +363,14 @@ class WinCCSysLogParser(interface.FileObjectParser):
             return False
 
         # The first value is a log identifier, unless the first line is the end of
-        # log file string.
+        # log file string, of which only the first character is checked since it can
+        # be truncated at the end of the file header.
         line = line.strip()
         return (
             not line
             or line[0] in "+-"
             or line[0].isdecimal()
-            or line.startswith(self._END_OF_LOG_FILE_STRING)
+            or line[0] == self._END_OF_LOG_FILE_STRING[0]
         )
 
     def ParseFileObject(self, parser_mediator, file_object):

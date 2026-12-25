@@ -158,7 +158,9 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         if not self._IsValidTimestamp(pls_record.last_written_time):
             return False
 
-        date_time = self._ParseTDateTimeValue(pls_record.last_written_time)
+        date_time = dfdatetime_delphi_date_time.DelphiDateTime(
+            timestamp=pls_record.last_written_time
+        )
         year, _, _ = date_time.GetDate()
 
         # Verify that the PLS timestamp is no more than six years into the future.

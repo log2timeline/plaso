@@ -67,15 +67,21 @@ class PlistParser(interface.FileObjectParser):
         Returns:
           bool: False if the file is not supported by the parser, True otherwise.
         """
-        if file_header.startswith(b"bplist0"):
-            return True
+        # Note that whitespace can precede a binary plist, an XML plist and a
+        # byte-order-mark, and can follow a byte-order-mark.
+        plist_data = file_header.lstrip()
+        byte_order_mark_size, _ = self._CheckByteOrderMark(plist_data)
+        plist_data = plist_data[byte_order_mark_size:].lstrip()
 
-        byte_order_mark_size, _ = self._CheckByteOrderMark(file_header)
-        plist_data = file_header[byte_order_mark_size:].lstrip()
-
-        # Note that an XML plist without a byte-order-mark can be UTF-16 big-endian
-        # encoded and that plistlib also supports a plist without XML declaration.
-        return not plist_data or plist_data[0] in b"<\x00"
+        # Note that a byte-order-mark or signature can be truncated at the end of the
+        # file header, that an XML plist without a byte-order-mark can be UTF-16
+        # big-endian encoded and that plistlib also supports a plist without XML
+        # declaration.
+        return (
+            len(plist_data) < 7
+            or plist_data[0] in b"<\x00"
+            or plist_data.startswith(b"bplist0")
+        )
 
     @classmethod
     def GetFormatSpecification(cls):

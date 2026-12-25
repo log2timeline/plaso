@@ -54,18 +54,21 @@ class PlistParserTest(test_lib.ParserTestCase):
 
         for file_header in (
             b"bplist00",
+            b" \nbplist00",
             b"<?xml version",
             b" \n<plist",
             b"\xef\xbb\xbf<?xml",
             "<?xml".encode("utf-16-be"),
             "\ufeff<?xml".encode("utf-16-le"),
+            b"\n\xff\xfe<\x00?\x00",
             b"  ",
+            b" " * 4095 + b"b",
         ):
             self.assertTrue(parser.CheckFileHeader(file_header))
 
         for file_header in (
-            b"text",
-            b"\x7fELF",
+            b"text file",
+            b"\x7fELF\x02\x01\x01\x00",
         ):
             self.assertFalse(parser.CheckFileHeader(file_header))
 
@@ -104,6 +107,33 @@ class PlistParserTest(test_lib.ParserTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testCheckFileHeaderWithLeadingWhitespace(self):
+        """Tests the CheckFileHeader function on plist files after whitespace."""
+        parser = plist.PlistParser()
+
+        for path_segments in (
+            ["plist", "com.apple.bluetooth.plist"],
+            ["plist", "InstallHistory.plist"],
+        ):
+            test_file_path = self._GetTestFilePath(path_segments)
+            self._SkipIfPathNotExists(test_file_path)
+
+            with open(test_file_path, "rb") as file_object:
+                plist_data = b"\r\n" + file_object.read()
+
+            self.assertTrue(parser.CheckFileHeader(plist_data[:4096]))
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            parser_mediator.SetFileEntry(self._GetTestFileEntry(path_segments))
+
+            parser.Parse(parser_mediator, self._CreateFileObject("test", plist_data))
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertGreater(number_of_event_data, 0)
 
     def testParseWithArrayTopLevel(self):
         """Tests the Parse function on a plist file with an array top level."""
