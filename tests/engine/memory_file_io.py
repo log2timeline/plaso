@@ -80,7 +80,7 @@ class MemoryFileIOTest(shared_test_lib.BaseTestCase):
         file_object, test_file_object = self._CreateFileObjects()
 
         file_size = file_object.get_size()
-        for size in (None, -1, -5, 0, 1, 16, file_size, file_size + 1, 2**63, 2**64):
+        for size in (None, 0, 1, 16, file_size, file_size + 1, 2**63, 2**64):
             for offset in (0, 2, file_size - 1, file_size, file_size + 100):
                 file_object.seek(offset, os.SEEK_SET)
                 test_file_object.seek(offset, os.SEEK_SET)
@@ -89,6 +89,16 @@ class MemoryFileIOTest(shared_test_lib.BaseTestCase):
                 self.assertEqual(
                     test_file_object.get_offset(), file_object.get_offset()
                 )
+
+        # Note that older versions of dfVFS do not support a negative size for every
+        # back-end.
+        file_object.seek(2, os.SEEK_SET)
+        expected_data = file_object.read()
+
+        for size in (-1, -5):
+            test_file_object.seek(2, os.SEEK_SET)
+            self.assertEqual(test_file_object.read(size), expected_data)
+            self.assertEqual(test_file_object.get_offset(), file_size)
 
     def testSeek(self):
         """Tests the seek function."""
