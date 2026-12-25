@@ -52,6 +52,17 @@ class Filter:
             return codecs.decode(value, "utf8", "ignore")
         return value
 
+    # pylint: disable=redundant-returns-doc
+    def GetDataTypes(self):
+        """Retrieves the event data types the filter first compares with.
+
+        Returns:
+          set[str]: event data types, where the filter does not match, and does not
+              evaluate another condition, if the event data has another data type,
+              or None if the filter does not first compare the event data type.
+        """
+        return None
+
     @abc.abstractmethod
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
@@ -72,6 +83,15 @@ class AndFilter(Filter):
 
     Note that if no conditions are passed, all objects will pass.
     """
+
+    def GetDataTypes(self):
+        """Retrieves the event data types the filter first compares with.
+
+        Returns:
+          set[str]: event data types or None if the filter does not first compare
+              the event data type.
+        """
+        return self.args[0].GetDataTypes() if self.args else None
 
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
@@ -98,6 +118,58 @@ class OrFilter(Filter):
     Note that if no conditions are passed, all objects will pass.
     """
 
+    def __init__(self, arguments=None):
+        """Initializes a boolean OR filter.
+
+        Args:
+          arguments (Optional[list[Filter]]): filters.
+        """
+        super().__init__(arguments=arguments)
+        # Filters that need to be evaluated per event data type and for any other
+        # event data type, in the order of the arguments.
+        self._filters_per_data_type = {}
+        self._other_filters = []
+
+        for sub_filter in self._GetSubFilters():
+            data_types = sub_filter.GetDataTypes()
+            if data_types is None:
+                self._other_filters.append(sub_filter)
+                for filters_of_data_type in self._filters_per_data_type.values():
+                    filters_of_data_type.append(sub_filter)
+
+            else:
+                for data_type in data_types:
+                    if data_type not in self._filters_per_data_type:
+                        self._filters_per_data_type[data_type] = list(
+                            self._other_filters
+                        )
+                    self._filters_per_data_type[data_type].append(sub_filter)
+
+    def _GetSubFilters(self):
+        """Retrieves the filters, including those of nested boolean OR filters.
+
+        Yields:
+          Filter: filter.
+        """
+        for sub_filter in self.args:
+            if isinstance(sub_filter, OrFilter) and sub_filter.args:
+                # pylint: disable=protected-access
+                yield from sub_filter._GetSubFilters()
+            else:
+                yield sub_filter
+
+    def GetDataTypes(self):
+        """Retrieves the event data types the filter first compares with.
+
+        Returns:
+          set[str]: event data types or None if the filter does not first compare
+              the event data type.
+        """
+        if self._other_filters or not self.args:
+            return None
+
+        return set(self._filters_per_data_type)
+
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
 
@@ -113,7 +185,12 @@ class OrFilter(Filter):
         if not self.args:
             return True
 
-        for sub_filter in self.args:
+        sub_filters = self._other_filters
+        data_type = getattr(event_data, "data_type", None)
+        if isinstance(data_type, str):
+            sub_filters = self._filters_per_data_type.get(data_type, sub_filters)
+
+        for sub_filter in sub_filters:
             match = sub_filter.Matches(event, event_data, event_data_stream, event_tag)
             if match:
                 return True
@@ -219,8 +296,6 @@ class GenericBinaryOperator(BinaryOperator):
         """
         super().__init__(arguments=arguments, **kwargs)
         self._bool_value = True
-        self._event_data_stream = None
-        self._event_data_stream_attribute_names = frozenset()
 
     @abc.abstractmethod
     def _CompareValue(self, event_value, filter_value):
@@ -233,26 +308,6 @@ class GenericBinaryOperator(BinaryOperator):
         Returns:
           bool: True if the values match according to the operator, False otherwise.
         """
-
-    def _GetEventDataStreamAttributeNames(self, event_data_stream):
-        """Retrieves the attribute names of an event data stream.
-
-        The names of the most recently seen event data stream are cached, since
-        consecutive events typically share the same event data stream.
-
-        Args:
-          event_data_stream (EventDataStream): event data stream.
-
-        Returns:
-          frozenset[str]: attribute names of the event data stream.
-        """
-        if event_data_stream is not self._event_data_stream:
-            self._event_data_stream = event_data_stream
-            self._event_data_stream_attribute_names = frozenset(
-                event_data_stream.GetAttributeNames()
-            )
-
-        return self._event_data_stream_attribute_names
 
     def _GetValue(
         self, attribute_name, event, event_data, event_data_stream, event_tag
@@ -293,8 +348,8 @@ class GenericBinaryOperator(BinaryOperator):
 
         elif (
             event_data_stream
-            and attribute_name
-            in self._GetEventDataStreamAttributeNames(event_data_stream)
+            and not attribute_name.startswith("_")
+            and attribute_name in event_data_stream.__dict__
         ):
             attribute_value = getattr(event_data_stream, attribute_name, None)
 
@@ -346,6 +401,22 @@ class EqualsOperator(GenericBinaryOperator):
           bool: True if the values are equal, False otherwise.
         """
         return event_value == filter_value
+
+    def GetDataTypes(self):
+        """Retrieves the event data types the filter first compares with.
+
+        Returns:
+          set[str]: event data types or None if the filter does not first compare
+              the event data type.
+        """
+        if (
+            self.left_operand == "data_type"
+            and self._bool_value
+            and isinstance(self.right_operand, str)
+        ):
+            return {self.right_operand}
+
+        return None
 
 
 class NotEqualsOperator(GenericBinaryOperator):

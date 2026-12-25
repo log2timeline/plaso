@@ -149,6 +149,74 @@ class OrFilterTest(shared_test_lib.BaseTestCase):
         result = filter_object.Matches(event, event_data, None, None)
         self.assertFalse(result)
 
+    def testMatchesWithDataType(self):
+        """Tests the Matches function with filters that compare the data type."""
+        data_type_filters = [
+            filters.EqualsOperator(arguments=["data_type", data_type])
+            for data_type in ("test:a", "test:b", "test:c")
+        ]
+        value_filter = filters.EqualsOperator(arguments=["test_value", 1])
+
+        filter_object = filters.OrFilter(
+            arguments=[
+                filters.OrFilter(
+                    arguments=[
+                        data_type_filters[0],
+                        filters.AndFilter(
+                            arguments=[data_type_filters[1], value_filter]
+                        ),
+                    ]
+                ),
+                filters.OrFilter(
+                    arguments=[
+                        filters.AndFilter(
+                            arguments=[value_filter, data_type_filters[2]]
+                        ),
+                    ]
+                ),
+            ]
+        )
+        for data_type, test_value, expected_result in (
+            ("test:a", 0, True),
+            ("test:b", 0, False),
+            ("test:b", 1, True),
+            ("test:c", 0, False),
+            ("test:c", 1, True),
+            ("test:d", 1, False),
+            (["test:a"], 0, False),
+            (None, 1, False),
+        ):
+            event_data = events.EventData(data_type=data_type)
+            event_data.test_value = test_value
+
+            result = filter_object.Matches(None, event_data, None, None)
+            self.assertEqual(result, expected_result)
+
+    def testGetDataTypes(self):
+        """Tests the GetDataTypes function."""
+        data_type_filter = filters.EqualsOperator(arguments=["data_type", "test:a"])
+        value_filter = filters.EqualsOperator(arguments=["test_value", 1])
+        negated_filter = filters.EqualsOperator(arguments=["data_type", "test:b"])
+        negated_filter.FlipBool()
+
+        self.assertIsNone(filters.OrFilter().GetDataTypes())
+        self.assertIsNone(filters.AndFilter().GetDataTypes())
+        self.assertIsNone(value_filter.GetDataTypes())
+        self.assertIsNone(negated_filter.GetDataTypes())
+        self.assertEqual(data_type_filter.GetDataTypes(), {"test:a"})
+
+        filter_object = filters.AndFilter(arguments=[data_type_filter, value_filter])
+        self.assertEqual(filter_object.GetDataTypes(), {"test:a"})
+
+        filter_object = filters.AndFilter(arguments=[value_filter, data_type_filter])
+        self.assertIsNone(filter_object.GetDataTypes())
+
+        filter_object = filters.OrFilter(arguments=[data_type_filter])
+        self.assertEqual(filter_object.GetDataTypes(), {"test:a"})
+
+        filter_object = filters.OrFilter(arguments=[data_type_filter, value_filter])
+        self.assertIsNone(filter_object.GetDataTypes())
+
 
 class IdentityFilterTest(shared_test_lib.BaseTestCase):
     """Tests the filter which always evaluates to True."""
