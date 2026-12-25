@@ -6,6 +6,7 @@ import locale
 import os
 import sys
 import unittest
+from unittest import mock
 
 from plaso.cli import tools
 from plaso.lib import errors
@@ -248,6 +249,20 @@ class CLIInputReaderTest(test_lib.CLIToolTestCase):
         self.assertIsNotNone(input_reader)
 
 
+class CLIOutputWriterTest(test_lib.CLIToolTestCase):
+    """Tests for the command line interface output writer interface."""
+
+    def testFlush(self):
+        """Tests the Flush function."""
+        output_writer = tools.CLIOutputWriter()
+        output_writer.Flush()
+
+    def testInitialize(self):
+        """Tests the __init__ function."""
+        output_writer = tools.CLIOutputWriter()
+        self.assertIsNotNone(output_writer)
+
+
 class FileObjectInputReaderTest(unittest.TestCase):
     """Tests for the file object command line interface input reader."""
 
@@ -355,7 +370,9 @@ class FileObjectOutputWriterTest(unittest.TestCase):
         """Tests the Flush function."""
         file_object = io.BytesIO()
         output_writer = tools.FileObjectOutputWriter(file_object)
-        output_writer.Flush()
+        with mock.patch.object(file_object, "flush", wraps=file_object.flush) as flush:
+            output_writer.Flush()
+        flush.assert_called_once_with()
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
@@ -396,7 +413,9 @@ class StdoutOutputWriterTest(unittest.TestCase):
     def testFlush(self):
         """Tests the Flush function."""
         output_writer = tools.StdoutOutputWriter()
-        output_writer.Flush()
+        with mock.patch.object(sys.stdout, "flush", wraps=sys.stdout.flush) as flush:
+            output_writer.Flush()
+        flush.assert_called_once_with()
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""

@@ -512,6 +512,33 @@ class JSONAttributeContainerSerializerTest(JSONSerializerTestCase):
             [path_spec.comparable for path_spec in path_specs],
         )
 
+    def testWriteSerializedDateTimeValues(self):
+        """Tests WriteSerialized and WriteSerializedDict of DateTimeValues."""
+        expected_date_time = dfdatetime_posix_time.PosixTime(timestamp=1621839644)
+
+        json_dict = (
+            json_serializer.JSONAttributeContainerSerializer.WriteSerializedDict(
+                expected_date_time
+            )
+        )
+        self.assertIsInstance(json_dict, dict)
+        self.assertEqual(json_dict.get("__type__"), "DateTimeValues")
+        self.assertEqual(json_dict.get("__class_name__"), "PosixTime")
+
+        json_string = json_serializer.JSONAttributeContainerSerializer.WriteSerialized(
+            expected_date_time
+        )
+        self.assertEqual(json.loads(json_string), json_dict)
+
+        date_time = json_serializer.JSONAttributeContainerSerializer.ReadSerialized(
+            json_string
+        )
+        self.assertIsInstance(date_time, dfdatetime_posix_time.PosixTime)
+        self.assertEqual(
+            date_time.CopyToDateTimeStringISO8601(),
+            expected_date_time.CopyToDateTimeStringISO8601(),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
