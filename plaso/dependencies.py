@@ -14,7 +14,7 @@ import re
 # Where version_attribute_name is either a name of an attribute,
 # property or method.
 PYTHON_DEPENDENCIES = {
-    "acstore": ("__version__", "20240407", None, True),
+    "acstore": ("__version__", "20261220", None, True),
     "artifacts": ("__version__", "20220219", None, True),
     "bencode": ("", "", None, True),
     "certifi": ("__version__", "2016.9.26", None, True),
@@ -73,7 +73,7 @@ PYTHON_DEPENDENCIES = {
     "xattr": ("__version__", "0.7.2", None, False),
     "xlsxwriter": ("__version__", "0.9.3", None, True),
     "yaml": ("__version__", "3.10", None, True),
-    "yara": ("YARA_VERSION", "3.4.0", None, True),
+    "yara": ("YARA_VERSION", "3.4.0", None, False),
     "zmq": ("__version__", "2.1.11", None, True),
     "zstd": ("version()", "1.3.0.2", None, True),
 }

@@ -614,7 +614,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 rows = list(csv.reader(file_object, delimiter="\t"))
 
         write_rows = [row for row in rows if row[1] == "write_new"]
-        self.assertEqual(len(write_rows), 1)
+        self.assertEqual(len(write_rows), 2)
 
         data_size = int(write_rows[0][5])
         compressed_data_size = int(write_rows[0][6])
@@ -724,6 +724,28 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 self.assertEqual(len(containers), 0)
 
                 containers = list(test_store.GetAttributeContainers("bogus"))
+                self.assertEqual(len(containers), 0)
+
+                event_data = events.EventData(data_type="test:event_data")
+                test_store.AddAttributeContainer(event_data)
+
+                containers = list(
+                    test_store.GetAttributeContainers(event_data.CONTAINER_TYPE)
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE, filter_expression="_identifier == 1"
+                    )
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE, filter_expression="_identifier != 1"
+                    )
+                )
                 self.assertEqual(len(containers), 0)
 
             finally:
