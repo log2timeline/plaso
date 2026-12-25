@@ -2,12 +2,29 @@
 """Tests for the Trend Micro AV Log parser."""
 
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import trendmicroav
 
 from tests.parsers import test_lib
+
+
+class _TestOfficeScanVirusDetectionParser(trendmicroav.OfficeScanVirusDetectionParser):
+    """Test virus detection parser whose _ConvertToTimestamp returns None."""
+
+    # pylint: disable=unused-argument
+    def _ConvertToTimestamp(self, date, time):
+        """Returns None to exercise missing-timestamp verification handling."""
+        return None
+
+
+class _TestOfficeScanWebReputationParser(trendmicroav.OfficeScanWebReputationParser):
+    """Test web reputation parser whose _ConvertToTimestamp returns None."""
+
+    # pylint: disable=unused-argument
+    def _ConvertToTimestamp(self, date, time):
+        """Returns None to exercise missing-timestamp verification handling."""
+        return None
 
 
 class TrendMicroUnitTest(test_lib.ParserTestCase):
@@ -171,8 +188,8 @@ class TrendMicroUnitTest(test_lib.ParserTestCase):
         self.assertFalse(parser.VerifyRow(parser_mediator, valid_date_bad_action))
 
         valid_row = dict(valid_date_bad_action, action="10")
-        with mock.patch.object(parser, "_ConvertToTimestamp", return_value=None):
-            self.assertFalse(parser.VerifyRow(parser_mediator, valid_row))
+        null_timestamp_parser = _TestOfficeScanVirusDetectionParser()
+        self.assertFalse(null_timestamp_parser.VerifyRow(parser_mediator, valid_row))
 
     def testWebReputationParseRowAndVerifyRowErrors(self):
         """Tests error handling in OfficeScanWebReputationParser."""
@@ -210,8 +227,8 @@ class TrendMicroUnitTest(test_lib.ParserTestCase):
         self.assertFalse(parser.VerifyRow(parser_mediator, row))
 
         valid_row = dict(row, block_mode="1")
-        with mock.patch.object(parser, "_ConvertToTimestamp", return_value=None):
-            self.assertFalse(parser.VerifyRow(parser_mediator, valid_row))
+        null_timestamp_parser = _TestOfficeScanWebReputationParser()
+        self.assertFalse(null_timestamp_parser.VerifyRow(parser_mediator, valid_row))
 
 
 if __name__ == "__main__":

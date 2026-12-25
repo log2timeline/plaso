@@ -3,12 +3,27 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers.plist_plugins import macos_background_items
 
 from tests.parsers.plist_plugins import test_lib
+
+
+class _FakeNSKeyedArchiverDecoder:
+    """Fake NSKeyedArchiverDecoder for testing."""
+
+    def __init__(self, decoded_plist):
+        """Initializes a fake decoder."""
+        self._decoded_plist = decoded_plist
+
+    def IsEncoded(self, unused_plist_object):
+        """Determines if the plist is encoded."""
+        return True
+
+    def Decode(self, unused_plist_object):
+        """Returns the configured decoded plist."""
+        return self._decoded_plist
 
 
 class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
@@ -142,11 +157,8 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         # Decoded plist missing both backgroundItems and store.
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
-        with (
-            mock.patch.object(plugin._decoder, "IsEncoded", return_value=True),
-            mock.patch.object(plugin._decoder, "Decode", return_value={}),
-        ):
-            plugin._ParsePlist(parser_mediator, top_level={})
+        plugin._decoder = _FakeNSKeyedArchiverDecoder({})
+        plugin._ParsePlist(parser_mediator, top_level={})
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
@@ -171,11 +183,8 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
                 ]
             }
         }
-        with (
-            mock.patch.object(plugin._decoder, "IsEncoded", return_value=True),
-            mock.patch.object(plugin._decoder, "Decode", return_value=decoded_v2),
-        ):
-            plugin._ParsePlist(parser_mediator, top_level={})
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(decoded_v2)
+        plugin._ParsePlist(parser_mediator, top_level={})
 
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 4)
         self.assertEqual(
@@ -197,11 +206,8 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
                 }
             }
         }
-        with (
-            mock.patch.object(plugin._decoder, "IsEncoded", return_value=True),
-            mock.patch.object(plugin._decoder, "Decode", return_value=decoded_store),
-        ):
-            plugin._ParsePlist(parser_mediator, top_level={})
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(decoded_store)
+        plugin._ParsePlist(parser_mediator, top_level={})
 
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
         self.assertEqual(

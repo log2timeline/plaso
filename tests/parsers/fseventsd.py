@@ -3,7 +3,6 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -127,28 +126,6 @@ class FSEventsdParserTest(test_lib.ParserTestCase):
             entry = builder.file_system.GetFileEntryByPath(f"/{name:s}")
             return entry, entry.GetFileObject()
 
-        # Two valid DLS v1 pages with parent entry resolving to None.
-        storage_writer = self._CreateStorageWriter()
-        file_entry, file_object = _MakeFileEntryAndObject(
-            "fsevents_multi", page1 + page2
-        )
-        parser_mediator = self._CreateParserMediator(
-            storage_writer, file_entry=file_entry
-        )
-
-        with mock.patch.object(
-            path_spec_resolver.Resolver, "OpenFileEntry", return_value=None
-        ):
-            parser.Parse(parser_mediator, file_object)
-
-        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
-        self.assertEqual(
-            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
-        )
-        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
-        self.assertEqual(event_data.path, "dir/file2")
-        self.assertIsNone(event_data.file_entry_modification_time)
-
         # Truncated first page header raises WrongParser.
         storage_writer = self._CreateStorageWriter()
         file_entry, file_object = _MakeFileEntryAndObject("fsevents_bad", b"BAD")
@@ -158,42 +135,79 @@ class FSEventsdParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.WrongParser):
             parser.Parse(parser_mediator, file_object)
 
-        # Truncated second page header produces a warning.
-        storage_writer = self._CreateStorageWriter()
-        file_entry, file_object = _MakeFileEntryAndObject(
-            "fsevents_trunc_page2", page1 + b"1SLD"
+        def _OpenFileEntryReturnsNone(unused_path_spec):
+            """Returns None to simulate a missing parent file entry."""
+            return None
+
+        has_own_open_file_entry = (
+            "OpenFileEntry" in path_spec_resolver.Resolver.__dict__
         )
-        parser_mediator = self._CreateParserMediator(
-            storage_writer, file_entry=file_entry
+        original_open_file_entry = path_spec_resolver.Resolver.__dict__.get(
+            "OpenFileEntry"
         )
-        with mock.patch.object(
-            path_spec_resolver.Resolver, "OpenFileEntry", return_value=None
-        ):
+        path_spec_resolver.Resolver.OpenFileEntry = staticmethod(
+            _OpenFileEntryReturnsNone
+        )
+        try:
+            # Two valid DLS v1 pages with parent entry resolving to None.
+            storage_writer = self._CreateStorageWriter()
+            file_entry, file_object = _MakeFileEntryAndObject(
+                "fsevents_multi", page1 + page2
+            )
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
             parser.Parse(parser_mediator, file_object)
 
-        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
-        self.assertEqual(
-            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
-        )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 2
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+            )
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+            self.assertEqual(event_data.path, "dir/file2")
+            self.assertIsNone(event_data.file_entry_modification_time)
 
-        # Truncated record inside a page produces a warning.
-        bad_page = b"1SLD" + b"\x00\x00\x00\x00" + struct.pack("<I", 100) + b"abc"
-        storage_writer = self._CreateStorageWriter()
-        file_entry, file_object = _MakeFileEntryAndObject(
-            "fsevents_trunc_rec", bad_page
-        )
-        parser_mediator = self._CreateParserMediator(
-            storage_writer, file_entry=file_entry
-        )
-        with mock.patch.object(
-            path_spec_resolver.Resolver, "OpenFileEntry", return_value=None
-        ):
+            # Truncated second page header produces a warning.
+            storage_writer = self._CreateStorageWriter()
+            file_entry, file_object = _MakeFileEntryAndObject(
+                "fsevents_trunc_page2", page1 + b"1SLD"
+            )
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
             parser.Parse(parser_mediator, file_object)
 
-        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
-        self.assertEqual(
-            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
-        )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 1
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+            )
+
+            # Truncated record inside a page produces a warning.
+            bad_page = b"1SLD" + b"\x00\x00\x00\x00" + struct.pack("<I", 100) + b"abc"
+            storage_writer = self._CreateStorageWriter()
+            file_entry, file_object = _MakeFileEntryAndObject(
+                "fsevents_trunc_rec", bad_page
+            )
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
+            parser.Parse(parser_mediator, file_object)
+
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 0
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+            )
+        finally:
+            if has_own_open_file_entry:
+                path_spec_resolver.Resolver.OpenFileEntry = original_open_file_entry
+            else:
+                delattr(path_spec_resolver.Resolver, "OpenFileEntry")
 
 
 if __name__ == "__main__":

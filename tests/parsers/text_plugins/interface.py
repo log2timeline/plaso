@@ -2,7 +2,6 @@
 """Tests for the text plugins interface."""
 
 import unittest
-from unittest import mock
 
 import pyparsing
 
@@ -14,6 +13,78 @@ from plaso.parsers.text_plugins import interface
 from plaso.parsers.text_plugins import postgresql
 
 from tests.parsers import test_lib
+
+
+class _FakeTextReader:
+    """Fake text reader that raises a configured error on ReadLines."""
+
+    def __init__(self, read_lines_error):
+        """Initializes a fake text reader."""
+        self._read_lines_error = read_lines_error
+
+    def ReadLines(self):
+        """Raises the configured error."""
+        raise self._read_lines_error
+
+
+class _FailOnSecondReadTextReader(text_parser.EncodedTextReader):
+    """Encoded text reader that raises UnicodeDecodeError on the second read."""
+
+    def __init__(self, file_object, encoding="utf-8"):
+        """Initializes a test text reader."""
+        super().__init__(file_object, encoding=encoding)
+        self._read_count = 0
+
+    def ReadLines(self):
+        """Reads lines on the first call and raises UnicodeDecodeError after."""
+        self._read_count += 1
+        if self._read_count == 1:
+            return super().ReadLines()
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+
+class _FailingGrammar:
+    """Fake pyparsing grammar whose scan_string raises a configured error."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, exception):
+        """Initializes a failing grammar."""
+        self._exception = exception
+
+    def scan_string(self, unused_string, **unused_kwargs):
+        """Raises the configured exception."""
+        raise self._exception
+
+
+class _FailingScanDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin whose _ScanFirstLineMatch raises ParseException."""
+
+    # pylint: disable=unused-argument
+    def _ScanFirstLineMatch(self, string):
+        """Raises pyparsing.ParseException."""
+        raise pyparsing.ParseException("bad", 0, "parse failed")
+
+
+class _EmptyVerificationDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin with an empty verification grammar."""
+
+    VERIFICATION_GRAMMAR = pyparsing.Empty()
+
+
+class _NoEncodingDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin without an explicit encoding."""
+
+    ENCODING = None
+
+
+class _FailingHeaderDpkgPlugin(dpkg.DpkgTextPlugin):
+    """Dpkg text plugin whose _ParseHeader raises UnicodeDecodeError."""
+
+    # pylint: disable=unused-argument
+    def _ParseHeader(self, parser_mediator, text_reader):
+        """Raises UnicodeDecodeError."""
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid header byte")
 
 
 class TextPluginTest(test_lib.ParserTestCase):
@@ -373,9 +444,8 @@ class TextPluginTest(test_lib.ParserTestCase):
         # Initial ReadLines raises UnicodeDecodeError.
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
-        text_reader = mock.MagicMock()
-        text_reader.ReadLines.side_effect = UnicodeDecodeError(
-            "utf-8", b"\xff", 0, 1, "invalid start byte"
+        text_reader = _FakeTextReader(
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
         )
         plugin._ParseLines(parser_mediator, text_reader)
 
@@ -390,20 +460,8 @@ class TextPluginTest(test_lib.ParserTestCase):
             "dpkg.log",
             "".join([self._DPKG_LINE, self._DPKG_LINE]).encode("utf-8"),
         )
-        real_reader = text_parser.EncodedTextReader(file_object, encoding="utf-8")
-        original_read_lines = real_reader.ReadLines
-        call_count = [0]
-
-        def _ReadLinesSideEffect():
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return original_read_lines()
-            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
-
-        with mock.patch.object(
-            real_reader, "ReadLines", side_effect=_ReadLinesSideEffect
-        ):
-            plugin._ParseLines(parser_mediator, real_reader)
+        failing_reader = _FailOnSecondReadTextReader(file_object, encoding="utf-8")
+        plugin._ParseLines(parser_mediator, failing_reader)
 
         warning_messages = self._GetExtractionWarningMessages(storage_writer)
         self.assertEqual(len(warning_messages), 1)
@@ -438,27 +496,19 @@ class TextPluginTest(test_lib.ParserTestCase):
     def testScanFirstLineMatchFatalException(self):
         """Tests _ScanFirstLineMatch re-raises unrelated ParseFatalException."""
         plugin = dpkg.DpkgTextPlugin()
-
-        with mock.patch.object(
-            plugin._pyparsing_first_line_grammar,
-            "scan_string",
-            side_effect=pyparsing.ParseFatalException("abc", 0, "other fatal"),
-        ):
-            with self.assertRaises(pyparsing.ParseFatalException):
-                plugin._ScanFirstLineMatch("abc\ndef\n")
+        plugin._pyparsing_first_line_grammar = _FailingGrammar(
+            pyparsing.ParseFatalException("abc", 0, "other fatal")
+        )
+        with self.assertRaises(pyparsing.ParseFatalException):
+            plugin._ScanFirstLineMatch("abc\ndef\n")
 
     def testParseStringErrors(self):
         """Tests _ParseString error paths."""
         plugin = dpkg.DpkgTextPlugin()
 
         # ParseException raised during scan is wrapped in errors.ParseError.
-        with mock.patch.object(
-            plugin,
-            "_ScanFirstLineMatch",
-            side_effect=pyparsing.ParseException("bad", 0, "parse failed"),
-        ):
-            with self.assertRaises(errors.ParseError):
-                plugin._ParseString("bad\n")
+        with self.assertRaises(errors.ParseError):
+            _FailingScanDpkgPlugin()._ParseString("bad\n")
 
         # Match starting on a subsequent line when ignoreExprs forces fallback.
         plugin._pyparsing_grammar.ignore(pyparsing.Literal("##"))
@@ -479,11 +529,10 @@ class TextPluginTest(test_lib.ParserTestCase):
 
     def testVerifyStringEmptyMatch(self):
         """Tests _VerifyString when grammar matches empty ParseResults."""
-        plugin = dpkg.DpkgTextPlugin()
+        plugin = _EmptyVerificationDpkgPlugin()
 
-        with mock.patch.object(plugin, "VERIFICATION_GRAMMAR", pyparsing.Empty()):
-            with self.assertRaises(errors.ParseError):
-                plugin._VerifyString("anything")
+        with self.assertRaises(errors.ParseError):
+            plugin._VerifyString("anything")
 
     def testProcessFallbackEncodingAndErrors(self):
         """Tests Process fallback codepage and UnicodeDecodeError handling."""
@@ -495,8 +544,7 @@ class TextPluginTest(test_lib.ParserTestCase):
         file_object = self._CreateFileObject(
             "dpkg.log", self._DPKG_LINE.encode("utf-8")
         )
-        with mock.patch.object(plugin, "ENCODING", None):
-            plugin.Process(parser_mediator, file_object=file_object)
+        _NoEncodingDpkgPlugin().Process(parser_mediator, file_object=file_object)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
 
         # UnicodeDecodeError in initial ReadLines inside Process.
@@ -505,14 +553,16 @@ class TextPluginTest(test_lib.ParserTestCase):
         file_object = self._CreateFileObject(
             "dpkg.log", self._DPKG_LINE.encode("utf-8")
         )
-        with mock.patch.object(
-            text_parser.EncodedTextReader,
-            "ReadLines",
-            side_effect=UnicodeDecodeError(
-                "utf-8", b"\xff", 0, 1, "invalid start byte"
-            ),
-        ):
+
+        def _FailReadLines(unused_self):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+        original_read_lines = text_parser.EncodedTextReader.ReadLines
+        try:
+            text_parser.EncodedTextReader.ReadLines = _FailReadLines
             plugin.Process(parser_mediator, file_object=file_object)
+        finally:
+            text_parser.EncodedTextReader.ReadLines = original_read_lines
 
         warning_messages = self._GetExtractionWarningMessages(storage_writer)
         self.assertEqual(len(warning_messages), 1)
@@ -524,14 +574,7 @@ class TextPluginTest(test_lib.ParserTestCase):
         file_object = self._CreateFileObject(
             "dpkg.log", self._DPKG_LINE.encode("utf-8")
         )
-        with mock.patch.object(
-            plugin,
-            "_ParseHeader",
-            side_effect=UnicodeDecodeError(
-                "utf-8", b"\xff", 0, 1, "invalid header byte"
-            ),
-        ):
-            plugin.Process(parser_mediator, file_object=file_object)
+        _FailingHeaderDpkgPlugin().Process(parser_mediator, file_object=file_object)
 
         warning_messages = self._GetExtractionWarningMessages(storage_writer)
         self.assertEqual(len(warning_messages), 1)
@@ -580,13 +623,11 @@ class TextPluginTest(test_lib.ParserTestCase):
             plugin._ParseString("ok\n")
 
         # ParseException raised by scan_string is converted to errors.ParseError.
-        with mock.patch.object(
-            plugin._pyparsing_grammar,
-            "scan_string",
-            side_effect=pyparsing.ParseException("bad", 0, "parse failed"),
-        ):
-            with self.assertRaises(errors.ParseError):
-                plugin._ParseString("bad\n")
+        plugin._pyparsing_grammar = _FailingGrammar(
+            pyparsing.ParseException("bad", 0, "parse failed")
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseString("bad\n")
 
 
 if __name__ == "__main__":

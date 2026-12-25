@@ -3,9 +3,9 @@
 
 import io
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
+from dfvfs.helpers import file_system_searcher
 from dfvfs.path import fake_path_spec
 
 from plaso.lib import errors
@@ -14,6 +14,14 @@ from plaso.preprocessors import macos
 from plaso.preprocessors import mediator
 
 from tests.preprocessors import test_lib
+
+
+class _TestFailingUserAccountMediator(mediator.PreprocessMediator):
+    """Preprocess mediator that raises KeyError when adding a user account."""
+
+    def AddUserAccount(self, unused_user_account):
+        """Raises KeyError to simulate a duplicate user account."""
+        raise KeyError("dup")
 
 
 class MacOSHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
@@ -70,12 +78,9 @@ class MacOSHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
         storage_writer = self._CreateTestStorageWriter()
         test_mediator = mediator.PreprocessMediator(storage_writer)
 
-        # OSError while reading plist.
-        with mock.patch.object(
-            plist.PlistFile, "Read", side_effect=OSError("io error")
-        ):
-            with self.assertRaises(errors.PreProcessFail):
-                plugin._ParseFileData(test_mediator, io.BytesIO(b""))
+        # OSError while reading plist (invalid plist raises OSError from PlistFile).
+        with self.assertRaises(errors.PreProcessFail):
+            plugin._ParseFileData(test_mediator, io.BytesIO(b"not a plist"))
 
         # Empty plist (missing root_key).
         empty_plist = (
@@ -96,12 +101,17 @@ class MacOSHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
             plugin._ParseFileData(test_mediator, io.BytesIO(unrelated_plist))
 
         # Matching key whose value is None.
-        def _FakeRead(plist_file_self, _file_object):
+        def _FakeRead(plist_file_self, unused_file_object):
+            """Sets a root key with a None value."""
             plist_file_self.root_key = {"ComputerName": None}
 
-        with mock.patch.object(plist.PlistFile, "Read", _FakeRead):
+        original_read = plist.PlistFile.Read
+        plist.PlistFile.Read = _FakeRead
+        try:
             with self.assertRaises(errors.PreProcessFail):
                 plugin._ParseFileData(test_mediator, io.BytesIO(b""))
+        finally:
+            plist.PlistFile.Read = original_read
 
 
 class MacOSKeyboardLayoutPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
@@ -325,12 +335,21 @@ class MacOSUserAccountsPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
 
         storage_writer = self._CreateTestStorageWriter()
         plugin = macos.MacOSUserAccountsPlugin()
-        with mock.patch.object(
-            mediator.PreprocessMediator, "AddUserAccount", side_effect=KeyError("dup")
-        ):
-            self._RunPreprocessorPluginOnFileSystem(
-                file_system_builder.file_system, mount_point, storage_writer, plugin
-            )
+        artifact_definition = self._artifacts_registry.GetDefinitionByName(
+            plugin.ARTIFACT_DEFINITION_NAME
+        )
+        self.assertIsNotNone(artifact_definition)
+
+        test_mediator = _TestFailingUserAccountMediator(storage_writer)
+        searcher = file_system_searcher.FileSystemSearcher(
+            file_system_builder.file_system, mount_point
+        )
+        plugin.Collect(
+            test_mediator,
+            artifact_definition,
+            searcher,
+            file_system_builder.file_system,
+        )
 
         warnings = list(storage_writer.GetAttributeContainers("preprocessing_warning"))
         self.assertEqual(len(warnings), 2)

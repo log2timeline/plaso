@@ -2,14 +2,15 @@
 """Tests for the task-based multi-process processing analysis engine."""
 
 import collections
+import contextlib
 import gzip
 import logging
 import multiprocessing
 import os
 import shutil
 import time
+import types
 import unittest
-from unittest import mock
 
 from plaso.analysis import tagging
 from plaso.containers import counts
@@ -32,6 +33,239 @@ from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.filters import test_lib as filters_test_lib
 from tests.multi_process import test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is None:
+        has_original = True
+        original_value = getattr(target, attribute_name)
+    elif attribute_name in target_dict:
+        has_original = True
+        original_value = target_dict[attribute_name]
+    else:
+        has_original = False
+        original_value = None
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_original:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeAnalysisProcess(test_lib.TestProcess):
+    """Fake analysis process with a no-op start method."""
+
+    # Method names match multiprocessing.Process.
+    # pylint: disable=invalid-name
+
+    def __init__(self, name, pid):
+        """Initializes a fake analysis process.
+
+        Args:
+          name (str): process name.
+          pid (int): process identifier (PID).
+        """
+        super().__init__(name, pid)
+        self.terminate_calls = 0
+
+    def start(self):
+        """Starts the fake process."""
+        return
+
+    def terminate(self):
+        """Terminates the fake process."""
+        self.terminate_calls += 1
+        super().terminate()
+
+
+class _FakeEventQueue:
+    """Fake event queue for testing."""
+
+    def __init__(self):
+        """Initializes a fake event queue."""
+        super().__init__()
+        self.close_calls = []
+        self.pushed_items = []
+
+    def Close(self, abort=False):
+        """Closes the queue.
+
+        Args:
+          abort (Optional[bool]): True if closing due to abort.
+        """
+        self.close_calls.append(abort)
+
+    def PushItem(self, item, block=True):
+        """Pushes an item onto the queue.
+
+        Args:
+          item (object): item to push.
+          block (Optional[bool]): True if the call should block.
+        """
+        self.pushed_items.append((item, block))
+
+
+class _FakeMergeHelper:
+    """Fake task merge helper for testing."""
+
+    def __init__(self, containers):
+        """Initializes a fake task merge helper.
+
+        Args:
+          containers (list[AttributeContainer]): attribute containers to yield.
+        """
+        super().__init__()
+        self._containers = list(containers)
+
+    def GetAttributeContainer(self):
+        """Retrieves the next attribute container.
+
+        Returns:
+          AttributeContainer: next attribute container or None if exhausted.
+        """
+        if not self._containers:
+            return None
+        return self._containers.pop(0)
+
+
+class _FakeTaskStorageReader:
+    """Fake task storage reader for testing."""
+
+    def __init__(self):
+        """Initializes a fake task storage reader."""
+        super().__init__()
+        self.closed = False
+
+    def Close(self):
+        """Closes the fake task storage reader."""
+        self.closed = True
+
+
+class _TestAnalysisMultiProcessEngine(analysis_engine.AnalysisMultiProcessEngine):
+    """Test analysis engine with controllable lifecycle hooks."""
+
+    # pylint: disable=abstract-method,redefined-outer-name,unused-argument
+
+    def __init__(self):
+        """Initializes a test analysis engine."""
+        super().__init__()
+        self.abort_kill_calls = 0
+        self.abort_terminate_calls = 0
+        self.analyze_events_callback = None
+        self.killed_pids = []
+        self.stop_analysis_processes_error = None
+        self.stop_task_storage_error = None
+        self.stub_stop_analysis_processes = True
+
+    def _AbortJoin(self, timeout=None):
+        """No-op _AbortJoin for testing."""
+        return
+
+    def _AbortKill(self):
+        """Records _AbortKill calls."""
+        self.abort_kill_calls += 1
+
+    def _AbortTerminate(self):
+        """Records _AbortTerminate calls."""
+        self.abort_terminate_calls += 1
+
+    def _AnalyzeEvents(self, storage_writer, analysis_plugins, event_filter=None):
+        """Runs the configured callback or delegates to the base implementation.
+
+        Returns:
+          collections.Counter: events counter.
+        """
+        if self.analyze_events_callback is not None:
+            return self.analyze_events_callback(
+                storage_writer, analysis_plugins, event_filter=event_filter
+            )
+        return super()._AnalyzeEvents(
+            storage_writer, analysis_plugins, event_filter=event_filter
+        )
+
+    def _KillProcess(self, pid):
+        """Records killed process identifiers."""
+        self.killed_pids.append(pid)
+
+    def _StartAnalysisProcesses(self, analysis_plugins):
+        """No-op _StartAnalysisProcesses for testing."""
+        return
+
+    def _StartStatusUpdateThread(self):
+        """No-op _StartStatusUpdateThread for testing."""
+        return
+
+    def _StartTaskStorage(self, task_storage_format):
+        """No-op _StartTaskStorage for testing."""
+        return
+
+    def _StopAnalysisProcesses(self, abort=False):
+        """Raises a configured error, stubs out, or delegates to the base method."""
+        if self.stop_analysis_processes_error is not None:
+            raise self.stop_analysis_processes_error
+        if not self.stub_stop_analysis_processes:
+            super()._StopAnalysisProcesses(abort=abort)
+
+    def _StopMonitoringProcesses(self):
+        """No-op _StopMonitoringProcesses for testing."""
+        return
+
+    def _StopStatusUpdateThread(self):
+        """No-op _StopStatusUpdateThread for testing."""
+        return
+
+    def _StopTaskStorage(self, task_storage_format, session_identifier, abort=False):
+        """Raises a configured error or does nothing."""
+        if self.stop_task_storage_error is not None:
+            raise self.stop_task_storage_error
+
+
+class _ToggleAbortEngine(analysis_engine.AnalysisMultiProcessEngine):
+    """Engine whose _abort flag is True once then False."""
+
+    # pylint: disable=abstract-method,unused-argument
+
+    def __init__(self):
+        """Initializes a toggle abort analysis engine."""
+        super().__init__()
+        self._abort_reads = 0
+
+    @property
+    def _abort(self):
+        self._abort_reads += 1
+        return self._abort_reads == 1
+
+    @_abort.setter
+    def _abort(self, value):
+        del value
+
+    def _CheckTaskReadyForMerge(self, task_storage_format, task):
+        return True
+
+    def _GetMergeTaskStorage(self, task_storage_format, task):
+        return _FakeTaskStorageReader()
+
+    def _MergeAttributeContainers(self, storage_writer, merge_helper):
+        return 0
+
+    def _PrepareMergeTaskStorage(self, task_storage_format, task):
+        return
+
+    def _RemoveMergeTaskStorage(self, task_storage_format, task):
+        return
 
 
 class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
@@ -477,7 +711,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             test_filter.CompileFilter('text is "match"')
             test_filter.limit = 1
 
-            fake_queue = mock.MagicMock()
+            fake_queue = _FakeEventQueue()
             test_engine = analysis_engine.AnalysisMultiProcessEngine()
             test_engine._event_queues = {"test_plugin": fake_queue}
 
@@ -489,43 +723,12 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             self.assertEqual(events_counter["Events processed"], 1)
 
             # Now test hitting `if self._abort: break` inside `while plugin_names:`.
-            class _ToggleAbortEngine(analysis_engine.AnalysisMultiProcessEngine):
-                """Engine whose _abort flag is True once then False."""
-
-                def __init__(self):
-                    super().__init__()
-                    self._abort_reads = 0
-
-                @property
-                def _abort(self):
-                    self._abort_reads += 1
-                    return self._abort_reads == 1
-
-                @_abort.setter
-                def _abort(self, value):
-                    del value
-
             empty_writer = fake_writer.FakeStorageWriter()
             empty_writer.Open()
             try:
                 toggle_engine = _ToggleAbortEngine()
-                toggle_engine._event_queues = {"p1": mock.MagicMock()}
-                with (
-                    mock.patch.object(
-                        toggle_engine, "_CheckTaskReadyForMerge", return_value=True
-                    ),
-                    mock.patch.object(toggle_engine, "_PrepareMergeTaskStorage"),
-                    mock.patch.object(
-                        toggle_engine,
-                        "_GetMergeTaskStorage",
-                        return_value=mock.MagicMock(),
-                    ),
-                    mock.patch.object(
-                        toggle_engine, "_MergeAttributeContainers", return_value=0
-                    ),
-                    mock.patch.object(toggle_engine, "_RemoveMergeTaskStorage"),
-                ):
-                    toggle_engine._AnalyzeEvents(empty_writer, {"p1": object()})
+                toggle_engine._event_queues = {"p1": _FakeEventQueue()}
+                toggle_engine._AnalyzeEvents(empty_writer, {"p1": object()})
                 self.assertGreaterEqual(toggle_engine._abort_reads, 2)
             finally:
                 empty_writer.Close()
@@ -536,25 +739,26 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         """Tests _CheckStatusAnalysisProcess kills process exceeding memory limit."""
         test_engine, process = self._CreateTestEngine()
         test_engine._worker_memory_limit = 100
+        killed_pids = []
 
         with (
-            mock.patch.object(
+            _PatchAttribute(
                 test_engine._process_information_per_pid[process.pid],
                 "GetUsedMemory",
-                return_value=500,
+                lambda: 500,
             ),
-            mock.patch.object(
+            _PatchAttribute(
                 test_engine,
                 "_QueryProcessStatus",
-                return_value={
+                lambda unused_process: {
                     "processing_status": definitions.STATUS_INDICATOR_RUNNING
                 },
             ),
-            mock.patch.object(test_engine, "_KillProcess") as mock_kill,
+            _PatchAttribute(test_engine, "_KillProcess", killed_pids.append),
         ):
             test_engine._CheckStatusAnalysisProcess(process.pid)
 
-        mock_kill.assert_called_once_with(process.pid)
+        self.assertEqual(killed_pids, [process.pid])
 
     def testInternalMergeAttributeContainersWithEventTagAndReport(self):
         """Tests _MergeAttributeContainers with EventTag and AnalysisReport."""
@@ -570,8 +774,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
             report = reports.AnalysisReport(plugin_name="test", text="report")
 
-            merge_helper = mock.MagicMock()
-            merge_helper.GetAttributeContainer.side_effect = [event_tag, report, None]
+            merge_helper = _FakeMergeHelper([event_tag, report])
 
             test_engine = analysis_engine.AnalysisMultiProcessEngine()
             test_engine._event_labels_counter = collections.Counter()
@@ -593,33 +796,40 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         self.assertIsNone(test_engine._StartWorkerProcess("missing_plugin"))
 
         # _StartAnalysisProcesses logs error when _StartWorkerProcess returns None.
-        fake_plugin = mock.MagicMock()
-        fake_plugin.NAME = "fake_plugin"
-        with mock.patch.object(test_engine, "_StartWorkerProcess", return_value=None):
+        fake_plugin = types.SimpleNamespace(NAME="fake_plugin")
+        with _PatchAttribute(
+            test_engine, "_StartWorkerProcess", lambda unused_name: None
+        ):
             test_engine._StartAnalysisProcesses({"fake_plugin": fake_plugin})
 
         # _StartWorkerProcess handles _StartMonitoringProcess raising OSError.
         test_engine._analysis_plugins = {"fake_plugin": fake_plugin}
         test_engine._processing_configuration = configurations.ProcessingConfiguration()
-        mock_proc = mock.MagicMock()
-        mock_proc.pid = 99999
+        fake_process = _FakeAnalysisProcess("fake_plugin", 99999)
+
+        def _RaiseMonitorError(unused_process):
+            raise OSError("monitor fail")
 
         try:
             with (
-                mock.patch.object(
-                    analysis_process, "AnalysisProcess", return_value=mock_proc
+                _PatchAttribute(
+                    analysis_process,
+                    "AnalysisProcess",
+                    lambda *unused_args, **unused_kwargs: fake_process,
                 ),
-                mock.patch.object(loggers, "ConfigureLogging"),
-                mock.patch.object(
-                    test_engine,
-                    "_StartMonitoringProcess",
-                    side_effect=OSError("monitor fail"),
+                _PatchAttribute(
+                    loggers,
+                    "ConfigureLogging",
+                    lambda *unused_args, **unused_kwargs: None,
+                ),
+                _PatchAttribute(
+                    test_engine, "_StartMonitoringProcess", _RaiseMonitorError
                 ),
             ):
                 result = test_engine._StartWorkerProcess("fake_plugin")
 
             self.assertIsNone(result)
-            mock_proc.terminate.assert_called_once()
+            self.assertEqual(fake_process.terminate_calls, 1)
         finally:
             for queue_obj in test_engine._event_queues.values():
                 queue_obj.Close(abort=True)
@@ -631,22 +841,20 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
         # _StopAnalysisProcesses with abort=True and abort=False.
         for abort_flag in (True, False):
-            mock_queue = mock.MagicMock()
-            test_engine._event_queues = {"p1": mock_queue}
-            with (
-                mock.patch.object(test_engine, "_StopMonitoringProcesses"),
-                mock.patch.object(test_engine, "_AbortTerminate") as mock_term,
-                mock.patch.object(test_engine, "_AbortJoin"),
-                mock.patch.object(test_engine, "_AbortKill") as mock_kill,
-            ):
-                test_engine._StopAnalysisProcesses(abort=abort_flag)
-            mock_queue.PushItem.assert_called_once()
-            mock_term.assert_called_once()
+            fake_queue = _FakeEventQueue()
+            stop_engine = _TestAnalysisMultiProcessEngine()
+            stop_engine.stub_stop_analysis_processes = False
+            stop_engine._event_queues = {"p1": fake_queue}
+
+            stop_engine._StopAnalysisProcesses(abort=abort_flag)
+
+            self.assertEqual(len(fake_queue.pushed_items), 1)
+            self.assertEqual(stop_engine.abort_terminate_calls, 1)
             if abort_flag:
-                mock_kill.assert_called_once()
-                mock_queue.Close.assert_called_once_with(abort=True)
+                self.assertEqual(stop_engine.abort_kill_calls, 1)
+                self.assertEqual(fake_queue.close_calls, [True])
             else:
-                self.assertEqual(mock_queue.Close.call_count, 2)
+                self.assertEqual(len(fake_queue.close_calls), 2)
 
     def testAnalyzeEventsEdgeCasesAndErrorPaths(self):
         """Tests AnalyzeEvents missing plugins, labels, QueueFull, and interrupts."""
@@ -656,7 +864,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         storage_writer.Open()
 
         try:
-            test_engine = analysis_engine.AnalysisMultiProcessEngine()
+            test_engine = _TestAnalysisMultiProcessEngine()
 
             # 1. Missing analysis plugins raises ValueError.
             with self.assertRaises(ValueError):
@@ -670,26 +878,15 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             )
             storage_writer.AddAttributeContainer(existing_count)
 
-            def _PopulateLabels(*args, **kwargs):
-                del args, kwargs
+            def _PopulateLabels(*unused_args, **unused_kwargs):
                 test_engine._event_labels_counter["existing"] += 3
                 test_engine._event_labels_counter["new_label"] += 1
                 return collections.Counter()
 
-            with (
-                mock.patch.object(test_engine, "_StartTaskStorage"),
-                mock.patch.object(test_engine, "_StartAnalysisProcesses"),
-                mock.patch.object(test_engine, "_StartStatusUpdateThread"),
-                mock.patch.object(test_engine, "_StopStatusUpdateThread"),
-                mock.patch.object(test_engine, "_StopAnalysisProcesses"),
-                mock.patch.object(test_engine, "_StopTaskStorage"),
-                mock.patch.object(
-                    test_engine, "_AnalyzeEvents", side_effect=_PopulateLabels
-                ),
-            ):
-                test_engine.AnalyzeEvents(
-                    session, storage_writer, "", {"p1": object()}, configuration
-                )
+            test_engine.analyze_events_callback = _PopulateLabels
+            test_engine.AnalyzeEvents(
+                session, storage_writer, "", {"p1": object()}, configuration
+            )
 
             label_counts = {
                 container.label: container.number_of_events
@@ -701,57 +898,34 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             self.assertEqual(label_counts["new_label"], 1)
 
             # 3. QueueFull -> abort_kill, _KillProcess, and _StopTaskStorage OSError.
-            test_engine = analysis_engine.AnalysisMultiProcessEngine()
-            with (
-                mock.patch.object(test_engine, "_StartTaskStorage"),
-                mock.patch.object(test_engine, "_StartAnalysisProcesses"),
-                mock.patch.object(test_engine, "_StartStatusUpdateThread"),
-                mock.patch.object(test_engine, "_StopStatusUpdateThread"),
-                mock.patch.object(test_engine, "_AbortKill") as mock_abort_kill,
-                mock.patch.object(test_engine, "_KillProcess") as mock_kill_proc,
-                mock.patch.object(
-                    test_engine,
-                    "_StopTaskStorage",
-                    side_effect=OSError("stop storage failed"),
-                ),
-                mock.patch.object(
-                    test_engine, "_AnalyzeEvents", side_effect=errors.QueueFull
-                ),
-            ):
-                status = test_engine.AnalyzeEvents(
-                    session, storage_writer, "", {"p1": object()}, configuration
-                )
+            def _RaiseQueueFull(*unused_args, **unused_kwargs):
+                raise errors.QueueFull
+
+            test_engine = _TestAnalysisMultiProcessEngine()
+            test_engine.analyze_events_callback = _RaiseQueueFull
+            test_engine.stop_task_storage_error = OSError("stop storage failed")
+
+            status = test_engine.AnalyzeEvents(
+                session, storage_writer, "", {"p1": object()}, configuration
+            )
             self.assertTrue(status.aborted)
-            mock_abort_kill.assert_called_once()
-            mock_kill_proc.assert_called_once_with(os.getpid())
+            self.assertEqual(test_engine.abort_kill_calls, 1)
+            self.assertEqual(test_engine.killed_pids, [os.getpid()])
 
             # 4. KeyboardInterrupt in _AnalyzeEvents and _StopAnalysisProcesses.
-            test_engine = analysis_engine.AnalysisMultiProcessEngine()
-            with (
-                mock.patch.object(test_engine, "_StartTaskStorage"),
-                mock.patch.object(test_engine, "_StartAnalysisProcesses"),
-                mock.patch.object(test_engine, "_StartStatusUpdateThread"),
-                mock.patch.object(test_engine, "_StopStatusUpdateThread"),
-                mock.patch.object(
-                    test_engine,
-                    "_AnalyzeEvents",
-                    side_effect=KeyboardInterrupt,
-                ),
-                mock.patch.object(
-                    test_engine,
-                    "_StopAnalysisProcesses",
-                    side_effect=KeyboardInterrupt,
-                ),
-                mock.patch.object(test_engine, "_AbortKill") as mock_abort_kill,
-                mock.patch.object(test_engine, "_KillProcess") as mock_kill_proc,
-                mock.patch.object(test_engine, "_StopTaskStorage"),
-            ):
-                with self.assertRaises(KeyboardInterrupt):
-                    test_engine.AnalyzeEvents(
-                        session, storage_writer, "", {"p1": object()}, configuration
-                    )
-            mock_abort_kill.assert_called_once()
-            mock_kill_proc.assert_called_once_with(os.getpid())
+            def _RaiseKeyboardInterrupt(*unused_args, **unused_kwargs):
+                raise KeyboardInterrupt
+
+            test_engine = _TestAnalysisMultiProcessEngine()
+            test_engine.analyze_events_callback = _RaiseKeyboardInterrupt
+            test_engine.stop_analysis_processes_error = KeyboardInterrupt()
+
+            with self.assertRaises(KeyboardInterrupt):
+                test_engine.AnalyzeEvents(
+                    session, storage_writer, "", {"p1": object()}, configuration
+                )
+            self.assertEqual(test_engine.abort_kill_calls, 1)
+            self.assertEqual(test_engine.killed_pids, [os.getpid()])
         finally:
             storage_writer.Close()
 

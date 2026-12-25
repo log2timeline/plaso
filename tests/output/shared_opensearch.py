@@ -161,17 +161,41 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         output_module.SetPassword("secret")
         output_module.SetUseSSL(True)
 
-        with mock.patch.object(
-            shared_opensearch.opensearchpy, "OpenSearch"
-        ) as mock_opensearch:
+        connect_calls = []
+
+        def _FakeOpenSearch(*args, **kwargs):
+            connect_calls.append((args, kwargs))
+            return object()
+
+        original_opensearch = shared_opensearch.opensearchpy.OpenSearch
+        shared_opensearch.opensearchpy.OpenSearch = _FakeOpenSearch
+        try:
             shared_opensearch.SharedOpenSearchOutputModule._Connect(output_module)
-            mock_opensearch.assert_called_once_with(
-                [{"host": "127.0.0.1", "port": 9200, "url_prefix": "/opensearch"}],
-                http_auth=("admin", "secret"),
-                use_ssl=True,
-                ca_certs=None,
-            )
-            self.assertIsNotNone(output_module._client)
+        finally:
+            shared_opensearch.opensearchpy.OpenSearch = original_opensearch
+
+        self.assertEqual(
+            connect_calls,
+            [
+                (
+                    (
+                        [
+                            {
+                                "host": "127.0.0.1",
+                                "port": 9200,
+                                "url_prefix": "/opensearch",
+                            }
+                        ],
+                    ),
+                    {
+                        "http_auth": ("admin", "secret"),
+                        "use_ssl": True,
+                        "ca_certs": None,
+                    },
+                )
+            ],
+        )
+        self.assertIsNotNone(output_module._client)
 
     def testCreateIndexIfNotExists(self):
         """Tests the _CreateIndexIfNotExists function.

@@ -3,7 +3,11 @@
 
 import os
 import unittest
-from unittest import mock
+
+try:
+    import redis
+except ModuleNotFoundError:
+    redis = None
 
 from plaso.containers import sessions
 from plaso.containers import tasks
@@ -96,9 +100,11 @@ class StorageFactoryTest(test_lib.StorageTestCase):
             self.assertIsInstance(storage_reader, sqlite_reader.SQLiteStorageReader)
             storage_reader.Close()
 
-        if factory.redis_reader is not None:
+        if factory.redis_reader is not None and redis is not None:
             fake_redis_client = redis_test_lib.FakeRedisClient()
-            with mock.patch("redis.from_url", return_value=fake_redis_client):
+            original_from_url = redis.from_url
+            redis.from_url = lambda *unused_args, **unused_kwargs: fake_redis_client
+            try:
                 storage_reader = factory.StorageFactory.CreateTaskStorageReader(
                     definitions.STORAGE_FORMAT_REDIS, task, None
                 )
@@ -106,6 +112,8 @@ class StorageFactoryTest(test_lib.StorageTestCase):
                     storage_reader, factory.redis_reader.RedisStorageReader
                 )
                 storage_reader.Close()
+            finally:
+                redis.from_url = original_from_url
 
         storage_reader = factory.StorageFactory.CreateTaskStorageReader(
             "bogus", task, None

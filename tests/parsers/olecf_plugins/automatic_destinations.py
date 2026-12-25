@@ -3,8 +3,8 @@
 
 import io
 import struct
+import types
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers.olecf_plugins import automatic_destinations
@@ -21,6 +21,31 @@ class _FakeOLECFItem(io.BytesIO):
         self.name = name
         self.size = len(data)
         self.sub_items = sub_items or []
+
+
+class _FakeWinLnkParser:
+    """Fake WinLnkParser that records ParseFileLNKFile calls."""
+
+    NAME = "lnk"
+
+    def __init__(self):
+        """Initializes a fake WinLnkParser."""
+        self.calls = []
+
+    def ParseFileLNKFile(self, parser_mediator, file_object, display_name):
+        """Records a ParseFileLNKFile call."""
+        self.calls.append((parser_mediator, file_object, display_name))
+
+
+class _FailingDTIAutomaticDestinationsOLECFPlugin(
+    automatic_destinations.AutomaticDestinationsOLECFPlugin
+):
+    """Automatic destinations plugin whose DTI parser raises ValueError."""
+
+    # pylint: disable=unused-argument
+    def _ParseDistributedTrackingIdentifier(self, parser_mediator, uuid_object, origin):
+        """Raises ValueError to simulate an invalid UUID."""
+        raise ValueError("invalid uuid")
 
 
 class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
@@ -202,14 +227,10 @@ class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
             + struct.pack("<IIfQiH", 1, 0, 0.0, 0, -1, 2)
             + b"a\x00\x00\x00"
         )
-        with mock.patch.object(
-            plugin,
-            "_ParseDistributedTrackingIdentifier",
-            side_effect=ValueError("invalid uuid"),
-        ):
-            plugin.ParseDestList(
-                parser_mediator, _FakeOLECFItem("DestList", v1_header + v1_entry)
-            )
+        failing_plugin = _FailingDTIAutomaticDestinationsOLECFPlugin()
+        failing_plugin.ParseDestList(
+            parser_mediator, _FakeOLECFItem("DestList", v1_header + v1_entry)
+        )
 
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 4
@@ -227,16 +248,22 @@ class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
 
         lnk_item = _FakeOLECFItem("1a", b"")
         root_item = _FakeOLECFItem("Root Entry", sub_items=[lnk_item])
-        with (
-            mock.patch.object(parser_mediator, "GetDisplayName", return_value=""),
-            mock.patch.object(
-                plugin._WINLNK_PARSER,  # pylint: disable=protected-access
-                "ParseFileLNKFile",
-            ) as mock_parse,
-        ):
-            plugin.Process(parser_mediator, root_item=root_item)
+        fake_winlnk_parser = _FakeWinLnkParser()
 
-        mock_parse.assert_called_once_with(parser_mediator, lnk_item, "# 1a")
+        class _TestPlugin(automatic_destinations.AutomaticDestinationsOLECFPlugin):
+            """Test plugin using a fake WinLnk parser."""
+
+            _WINLNK_PARSER = fake_winlnk_parser
+
+        parser_mediator = self._CreateParserMediator(
+            storage_writer,
+            file_entry=types.SimpleNamespace(name="", path_spec=None),
+        )
+        _TestPlugin().Process(parser_mediator, root_item=root_item)
+
+        self.assertEqual(
+            fake_winlnk_parser.calls, [(parser_mediator, lnk_item, "# 1a")]
+        )
 
 
 if __name__ == "__main__":

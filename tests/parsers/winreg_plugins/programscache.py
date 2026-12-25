@@ -3,7 +3,6 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import fake as dfwinreg_fake
@@ -12,6 +11,19 @@ from plaso.lib import errors
 from plaso.parsers.winreg_plugins import programscache
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _TestProgramsCachePluginWithReadError(
+    programscache.ExplorerProgramsCacheWindowsRegistryPlugin
+):
+    """Test ProgramsCache plugin whose _ReadStructureFromByteStream fails."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises ParseError to simulate a header parse failure."""
+        raise errors.ParseError("bad header")
 
 
 class ExplorerProgramCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
@@ -187,14 +199,10 @@ class ExplorerProgramCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestC
         )
 
         # Header parse error produces warning.
-        with mock.patch.object(
-            plugin,
-            "_ReadStructureFromByteStream",
-            side_effect=errors.ParseError("bad header"),
-        ):
-            storage_writer = self._ParseKeyWithPlugin(
-                _MakeStartPageKey(b"\x01\x00\x00\x00"), plugin
-            )
+        error_plugin = _TestProgramsCachePluginWithReadError()
+        storage_writer = self._ParseKeyWithPlugin(
+            _MakeStartPageKey(b"\x01\x00\x00\x00"), error_plugin
+        )
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )

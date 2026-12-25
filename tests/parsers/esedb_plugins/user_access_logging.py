@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the User Access Logging (UAL) ESE database file."""
 
+import contextlib
+import types
 import unittest
-from unittest import mock
 
 from dfvfs.resolver import resolver as path_spec_resolver
 
@@ -74,6 +75,89 @@ class TestESEDBTable:
         super().__init__()
         self.name = name
         self.records = records
+
+
+@contextlib.contextmanager
+def _OverrideAttribute(target, attribute_name, value):
+    """Temporarily overrides an attribute on an object, class, or module."""
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is not None:
+        has_own_attribute = attribute_name in target_dict
+        original_value = target_dict[attribute_name] if has_own_attribute else None
+    else:
+        has_own_attribute = True
+        original_value = getattr(target, attribute_name)
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeFileSystem:
+    """Fake file system for testing _GetSystemIdentityDatabase."""
+
+    def SplitPath(self, unused_path):
+        """Splits a path into path segments."""
+        return ["dir", "Current.mdb"]
+
+    def JoinPath(self, unused_path_segments):
+        """Joins path segments into a path."""
+        return "/dir/SystemIdentity.mdb"
+
+
+class _FakeFileEntry:
+    """Fake file entry for testing _GetSystemIdentityDatabase."""
+
+    def __init__(self, path_spec, file_system):
+        """Initializes a fake file entry."""
+        self.path_spec = path_spec
+        self._file_system = file_system
+
+    def GetFileSystem(self):
+        """Retrieves the fake file system."""
+        return self._file_system
+
+
+class _TestUserAccessLoggingESEDBPlugin(
+    user_access_logging.UserAccessLoggingESEDBPlugin
+):
+    """User Access Logging ESEDB plugin with injectable behavior for testing."""
+
+    def __init__(self):
+        """Initializes a test User Access Logging ESEDB plugin."""
+        super().__init__()
+        self.processed_system_information = []
+        self.record_values_error = None
+        self.system_identity_file_entry = None
+
+    def _GetRecordValues(
+        self, parser_mediator, table_name, record_index, record, value_mappings=None
+    ):
+        """Raises a configured error or delegates to super."""
+        if self.record_values_error is not None:
+            raise self.record_values_error
+        return super()._GetRecordValues(
+            parser_mediator,
+            table_name,
+            record_index,
+            record,
+            value_mappings=value_mappings,
+        )
+
+    def _GetSystemIdentityDatabase(self, parser_mediator):
+        """Returns a configured system identity file entry or delegates."""
+        if self.system_identity_file_entry is not None:
+            return self.system_identity_file_entry
+        return super()._GetSystemIdentityDatabase(parser_mediator)
+
+    def _ProcessSystemInformationDatabase(self, parser_mediator, file_entry):
+        """Records calls to _ProcessSystemInformationDatabase."""
+        self.processed_system_information.append((parser_mediator, file_entry))
 
 
 class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
@@ -253,7 +337,7 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
     def testTableParsersErrorAndAbortPaths(self):
         """Tests missing args, abort, and record errors across table parsers."""
-        plugin = user_access_logging.UserAccessLoggingESEDBPlugin()
+        plugin = _TestUserAccessLoggingESEDBPlugin()
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
         fake_db = object()
@@ -276,29 +360,24 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
                 method(parser_mediator, database=fake_db, table=None)
 
         # ParseRoleAccessTable loads SystemIdentity when _role_mappings is empty.
-        fake_sys_entry = mock.MagicMock()
-        with (
-            mock.patch.object(
-                plugin, "_GetSystemIdentityDatabase", return_value=fake_sys_entry
-            ),
-            mock.patch.object(plugin, "_ProcessSystemInformationDatabase") as mock_proc,
-        ):
-            plugin.ParseRoleAccessTable(
-                parser_mediator,
-                database=fake_db,
-                table=TestESEDBTable("ROLE_ACCESS", []),
-            )
-        mock_proc.assert_called_once_with(parser_mediator, fake_sys_entry)
+        fake_sys_entry = object()
+        plugin.system_identity_file_entry = fake_sys_entry
+        plugin.ParseRoleAccessTable(
+            parser_mediator,
+            database=fake_db,
+            table=TestESEDBTable("ROLE_ACCESS", []),
+        )
+        self.assertEqual(
+            plugin.processed_system_information, [(parser_mediator, fake_sys_entry)]
+        )
 
         # Populate role mappings to skip SystemIdentity lookup for subsequent checks.
         plugin._role_mappings["{00000000-0000-0000-0000-000000000000}"] = "Role"
 
         # Record value errors produce warnings in every table parser.
-        with mock.patch.object(
-            plugin, "_GetRecordValues", side_effect=ValueError("bad record")
-        ):
-            for method in methods:
-                method(parser_mediator, database=fake_db, table=single_record_table)
+        plugin.record_values_error = ValueError("bad record")
+        for method in methods:
+            method(parser_mediator, database=fake_db, table=single_record_table)
 
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"),
@@ -307,51 +386,61 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
         # Abort breaks out of record loops without producing extra warnings.
         parser_mediator.SignalAbort()
-        with mock.patch.object(
-            plugin, "_GetRecordValues", side_effect=AssertionError("should not run")
-        ):
-            for method in methods:
-                method(parser_mediator, database=fake_db, table=single_record_table)
+        plugin.record_values_error = AssertionError("should not run")
+        for method in methods:
+            method(parser_mediator, database=fake_db, table=single_record_table)
 
     def testGetSystemIdentityDatabaseEdgeCases(self):
         """Tests _GetSystemIdentityDatabase with parent path spec and errors."""
         plugin = user_access_logging.UserAccessLoggingESEDBPlugin()
         storage_writer = self._CreateStorageWriter()
-        parser_mediator = self._CreateParserMediator(storage_writer)
 
-        fake_file_system = mock.MagicMock()
-        fake_file_system.SplitPath.return_value = ["dir", "Current.mdb"]
-        fake_file_system.JoinPath.return_value = "/dir/SystemIdentity.mdb"
+        fake_file_system = _FakeFileSystem()
+        fake_path_spec = types.SimpleNamespace(
+            TYPE_INDICATOR="OS",
+            location="/dir/Current.mdb",
+            parent=object(),
+        )
+        fake_file_entry = _FakeFileEntry(fake_path_spec, fake_file_system)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=fake_file_entry
+        )
 
-        fake_path_spec = mock.MagicMock()
-        fake_path_spec.TYPE_INDICATOR = "OS"
-        fake_path_spec.location = "/dir/Current.mdb"
-        fake_path_spec.parent = mock.MagicMock()
+        new_path_spec_calls = []
 
-        fake_file_entry = mock.MagicMock()
-        fake_file_entry.path_spec = fake_path_spec
-        fake_file_entry.GetFileSystem.return_value = fake_file_system
+        def _FakeNewPathSpec(type_indicator, **kwargs):
+            new_path_spec_calls.append((type_indicator, kwargs))
+            return "fake_spec"
+
+        def _FakeOpenFileEntry(unused_path_spec):
+            raise RuntimeError("cannot open")
 
         with (
-            mock.patch.object(
-                parser_mediator, "GetFileEntry", return_value=fake_file_entry
-            ),
-            mock.patch.object(
+            _OverrideAttribute(
                 user_access_logging.path_spec_factory.Factory,
                 "NewPathSpec",
-                return_value="fake_spec",
-            ) as mock_new_spec,
-            mock.patch.object(
+                staticmethod(_FakeNewPathSpec),
+            ),
+            _OverrideAttribute(
                 path_spec_resolver.Resolver,
                 "OpenFileEntry",
-                side_effect=RuntimeError("cannot open"),
+                staticmethod(_FakeOpenFileEntry),
             ),
         ):
             result = plugin._GetSystemIdentityDatabase(parser_mediator)
 
         self.assertIsNone(result)
-        mock_new_spec.assert_called_once_with(
-            "OS", parent=fake_path_spec.parent, location="/dir/SystemIdentity.mdb"
+        self.assertEqual(
+            new_path_spec_calls,
+            [
+                (
+                    "OS",
+                    {
+                        "parent": fake_path_spec.parent,
+                        "location": "/dir/SystemIdentity.mdb",
+                    },
+                )
+            ],
         )
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1

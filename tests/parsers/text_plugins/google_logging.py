@@ -3,7 +3,6 @@
 
 import io
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 import pyparsing
@@ -13,6 +12,36 @@ from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import google_logging
 
 from tests.parsers.text_plugins import test_lib
+
+
+class _FailingGrammar:
+    """Fake pyparsing grammar that always raises ParseException."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, message):
+        """Initializes a failing grammar."""
+        self._message = message
+
+    def parse_string(self, unused_string):
+        """Raises pyparsing.ParseException."""
+        raise pyparsing.ParseException("bad", 0, self._message)
+
+    def scan_string(self, unused_string, **unused_kwargs):
+        """Raises pyparsing.ParseException."""
+        raise pyparsing.ParseException("bad", 0, self._message)
+
+
+class _FailingHeaderGrammarPlugin(google_logging.GoogleLogTextPlugin):
+    """Google log text plugin whose header grammar raises ParseException."""
+
+    _HEADER_GRAMMAR = _FailingGrammar("parse failed")
+
+
+class _FailingHeaderDateTimePlugin(google_logging.GoogleLogTextPlugin):
+    """Google log text plugin whose header date time grammar fails."""
+
+    _HEADER_DATE_TIME = _FailingGrammar("bad date")
 
 
 class GooglelogParserTest(test_lib.TextPluginTestCase):
@@ -113,13 +142,9 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
             plugin._ParseHeader(parser_mediator, text_reader)
 
         # pyparsing.ParseException during scan_string.
-        with mock.patch.object(
-            plugin._HEADER_GRAMMAR,
-            "scan_string",
-            side_effect=pyparsing.ParseException("bad", 0, "parse failed"),
-        ):
-            with self.assertRaises(errors.ParseError):
-                plugin._ParseHeader(parser_mediator, text_reader)
+        failing_header_plugin = _FailingHeaderGrammarPlugin()
+        with self.assertRaises(errors.ParseError):
+            failing_header_plugin._ParseHeader(parser_mediator, text_reader)
 
         # Invalid date time in header (_HEADER_DATE_TIME fails).
         valid_header = (
@@ -129,13 +154,9 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
         )
         text_reader = text_parser.EncodedTextReader(io.BytesIO(valid_header))
         text_reader.ReadLines()
-        with mock.patch.object(
-            plugin._HEADER_DATE_TIME,
-            "parse_string",
-            side_effect=pyparsing.ParseException("bad", 0, "bad date"),
-        ):
-            with self.assertRaises(errors.ParseError):
-                plugin._ParseHeader(parser_mediator, text_reader)
+        failing_date_plugin = _FailingHeaderDateTimePlugin()
+        with self.assertRaises(errors.ParseError):
+            failing_date_plugin._ParseHeader(parser_mediator, text_reader)
 
         # Invalid month/year in header (_SetMonthAndYear raises ValueError).
         bad_month_header = (
@@ -187,12 +208,10 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
         )
         text_reader = text_parser.EncodedTextReader(io.BytesIO(data))
         text_reader.ReadLines()
-        with mock.patch.object(
-            plugin._HEADER_DATE_TIME,
-            "parse_string",
-            side_effect=pyparsing.ParseException("bad", 0, "bad date"),
-        ):
-            self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+        failing_date_plugin = _FailingHeaderDateTimePlugin()
+        self.assertFalse(
+            failing_date_plugin.CheckRequiredFormat(parser_mediator, text_reader)
+        )
 
 
 if __name__ == "__main__":

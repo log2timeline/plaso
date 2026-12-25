@@ -2,7 +2,9 @@
 """Tests the event extraction worker."""
 
 import collections
+import contextlib
 import os
+import types
 import unittest
 from unittest import mock
 
@@ -33,6 +35,186 @@ from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
 from tests.analyzers import manager as analyzers_manager_test
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, replacement):
+    """Temporarily replaces an attribute on a target object, class, or module.
+
+    Args:
+      target (object): object, class, or module to modify.
+      attribute_name (str): name of the attribute to replace.
+      replacement (object): temporary replacement value.
+
+    Yields:
+      None: control back to the context block.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is not None:
+        has_own_attribute = attribute_name in target_dict
+        original_value = target_dict[attribute_name] if has_own_attribute else None
+    else:
+        has_own_attribute = True
+        original_value = getattr(target, attribute_name)
+
+    setattr(target, attribute_name, replacement)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeDataStream:
+    """Fake dfVFS data stream for testing.
+
+    Attributes:
+      name (str): name of the data stream.
+    """
+
+    def __init__(self, is_default=True, name=""):
+        """Initializes a fake data stream.
+
+        Args:
+          is_default (Optional[bool]): True if this is the default data stream.
+          name (Optional[str]): name of the data stream.
+        """
+        self._is_default = is_default
+        self.name = name
+
+    def IsDefault(self):
+        """Determines if the data stream is the default data stream.
+
+        Returns:
+          bool: True if the data stream is the default data stream.
+        """
+        return self._is_default
+
+
+class _FakeFileEntry:
+    """Fake dfVFS file entry for testing worker edge cases.
+
+    Attributes:
+      data_streams (list[object]): data streams of the file entry.
+      entry_type (str): dfVFS file entry type.
+      name (str): name of the file entry.
+      path_spec (dfvfs.PathSpec): path specification of the file entry.
+      sub_file_entries (list[object]): sub file entries.
+      type_indicator (str): dfVFS type indicator.
+    """
+
+    def __init__(
+        self,
+        name="",
+        path_spec=None,
+        type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+        is_allocated=True,
+        is_file=True,
+        is_root=False,
+    ):
+        """Initializes a fake file entry.
+
+        Args:
+          name (Optional[str]): name of the file entry.
+          path_spec (Optional[dfvfs.PathSpec]): path specification.
+          type_indicator (Optional[str]): dfVFS type indicator.
+          is_allocated (Optional[bool]): True if the file entry is allocated.
+          is_file (Optional[bool]): True if the file entry is a file.
+          is_root (Optional[bool]): True if the file entry is the root.
+        """
+        self._file_object = None
+        self._is_allocated = is_allocated
+        self._is_allocated_error = None
+        self._is_file = is_file
+        self._is_root = is_root
+        self.data_streams = []
+        self.entry_type = dfvfs_definitions.FILE_ENTRY_TYPE_FILE
+        self.name = name
+        self.path_spec = path_spec
+        self.sub_file_entries = []
+        self.type_indicator = type_indicator
+
+    def GetFileObject(self, data_stream_name=""):
+        """Retrieves the file-like object.
+
+        Args:
+          data_stream_name (Optional[str]): name of the data stream.
+
+        Returns:
+          object: configured file object or None.
+        """
+        _ = data_stream_name
+        return self._file_object
+
+    def IsAllocated(self):
+        """Determines if the file entry is allocated.
+
+        Returns:
+          bool: True if the file entry is allocated.
+
+        Raises:
+          Exception: configured allocation error if set.
+        """
+        if self._is_allocated_error:
+            raise self._is_allocated_error
+        return self._is_allocated
+
+    def IsFile(self):
+        """Determines if the file entry is a file.
+
+        Returns:
+          bool: True if the file entry is a file.
+        """
+        return self._is_file
+
+    def IsRoot(self):
+        """Determines if the file entry is the root.
+
+        Returns:
+          bool: True if the file entry is the root.
+        """
+        return self._is_root
+
+
+class _RecordingProfiler:
+    """Fake processing profiler that records StartTiming and StopTiming calls.
+
+    Attributes:
+      started (list[str]): timing names passed to StartTiming.
+      stopped (list[str]): timing names passed to StopTiming.
+    """
+
+    def __init__(self):
+        """Initializes a recording profiler."""
+        self.started = []
+        self.stopped = []
+
+    def StartTiming(self, name):
+        """Records a StartTiming call.
+
+        Args:
+          name (str): timing phase name.
+        """
+        self.started.append(name)
+
+    def StopTiming(self, name):
+        """Records a StopTiming call.
+
+        Args:
+          name (str): timing phase name.
+        """
+        self.stopped.append(name)
+
+
+class _FakeArchiveTypeScanner:
+    """Fake pysigscan archive type scanner for testing."""
+
+    # pylint: disable=invalid-name
+    def scan_file_object(self, unused_scan_state, unused_file_object):
+        """No-op scan_file_object implementation."""
+        return
 
 
 class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
@@ -1357,8 +1539,7 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         )
 
         # Missing file object raises RuntimeError.
-        bad_entry = mock.MagicMock()
-        bad_entry.GetFileObject.return_value = None
+        bad_entry = _FakeFileEntry()
         with self.assertRaises(RuntimeError):
             extraction_worker._AnalyzeDataStream(
                 bad_entry, "", "missing", events.EventDataStream()
@@ -1418,12 +1599,9 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         )
 
         # _CanSkipDataStream for non-file entries (default vs alternate stream).
-        non_file = mock.MagicMock()
-        non_file.IsFile.return_value = False
-        default_ds = mock.MagicMock()
-        default_ds.IsDefault.return_value = True
-        alt_ds = mock.MagicMock()
-        alt_ds.IsDefault.return_value = False
+        non_file = _FakeFileEntry(is_file=False)
+        default_ds = _FakeDataStream(is_default=True)
+        alt_ds = _FakeDataStream(is_default=False)
         self.assertTrue(extraction_worker._CanSkipDataStream(non_file, default_ds))
         self.assertFalse(extraction_worker._CanSkipDataStream(non_file, alt_ds))
 
@@ -1466,15 +1644,21 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         self.assertFalse(extraction_worker._CanSkipContentExtraction(root_fe))
 
         # Path spec with data_stream attribute -> False.
-        ads_fe = mock.MagicMock()
-        ads_fe.path_spec = fake_path_spec.FakePathSpec(location="/hiberfil.sys")
-        ads_fe.path_spec.data_stream = "ads"
+        ads_path_spec = fake_path_spec.FakePathSpec(location="/hiberfil.sys")
+        ads_path_spec.data_stream = "ads"
+        ads_fe = _FakeFileEntry(path_spec=ads_path_spec)
         self.assertFalse(extraction_worker._CanSkipContentExtraction(ads_fe))
 
         # _IsMetadataFile for NTFS metadata file.
-        ntfs_meta = mock.MagicMock()
-        ntfs_meta.type_indicator = dfvfs_definitions.TYPE_INDICATOR_NTFS
-        ntfs_meta.path_spec = mock.MagicMock(location="\\$MFT")
+        ntfs_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            location="\\$MFT",
+            parent=fake_path_spec.FakePathSpec(location="/disk.raw"),
+        )
+        ntfs_meta = _FakeFileEntry(
+            path_spec=ntfs_path_spec,
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_NTFS,
+        )
         self.assertTrue(extraction_worker._IsMetadataFile(ntfs_meta))
 
     def testWorkerErrorPathsAbortAndArchiveHandling(self):
@@ -1490,9 +1674,7 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             dummy_spec = self._GetTestFilePathSpec(["syslog", "syslog"])
 
             # _ExtractMetadataFromFileEntry skips non-default data stream.
-            alt_ds = mock.MagicMock()
-            alt_ds.IsDefault.return_value = False
-            alt_ds.name = "alt"
+            alt_ds = _FakeDataStream(is_default=False, name="alt")
             file_entry = self._GetTestFileEntry(["syslog", "syslog"])
             parser_mediator.SetFileEntry(file_entry)
             extraction_worker._ExtractMetadataFromFileEntry(
@@ -1503,10 +1685,13 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             )
 
             # _GetCompressedStreamTypes OSError produces warning.
-            with mock.patch.object(
+            def _RaiseCompressError(*unused_args, **unused_kwargs):
+                raise OSError("compress err")
+
+            with _PatchAttribute(
                 dfvfs_analyzer.Analyzer,
                 "GetCompressedStreamTypeIndicators",
-                side_effect=OSError("compress err"),
+                staticmethod(_RaiseCompressError),
             ):
                 res = extraction_worker._GetCompressedStreamTypes(
                     parser_mediator, dummy_spec
@@ -1514,10 +1699,13 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             self.assertEqual(res, [])
 
             # _GetStorageMediaImageTypes success and OSError.
-            with mock.patch.object(
+            def _RaiseImgError(*unused_args, **unused_kwargs):
+                raise OSError("img err")
+
+            with _PatchAttribute(
                 dfvfs_analyzer.Analyzer,
                 "GetStorageMediaImageTypeIndicators",
-                return_value=["modi"],
+                staticmethod(lambda *unused_args, **unused_kwargs: ["modi"]),
             ):
                 self.assertEqual(
                     extraction_worker._GetStorageMediaImageTypes(
@@ -1525,10 +1713,10 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
                     ),
                     ["modi"],
                 )
-            with mock.patch.object(
+            with _PatchAttribute(
                 dfvfs_analyzer.Analyzer,
                 "GetStorageMediaImageTypeIndicators",
-                side_effect=OSError("img err"),
+                staticmethod(_RaiseImgError),
             ):
                 self.assertEqual(
                     extraction_worker._GetStorageMediaImageTypes(
@@ -1538,24 +1726,24 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
                 )
 
             # _ProcessArchiveType abort and MaximumRecursionDepth warning.
-            def _YieldThenRaise(*_args, **_kwargs):
+            def _YieldThenRaise(*unused_args, **unused_kwargs):
                 yield dummy_spec
                 raise errors.MaximumRecursionDepth("too deep")
 
-            with mock.patch.object(
+            with _PatchAttribute(
                 extraction_worker._path_spec_extractor,
                 "ExtractPathSpecs",
-                side_effect=_YieldThenRaise,
+                _YieldThenRaise,
             ):
                 extraction_worker._ProcessArchiveType(
                     parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_TAR
                 )
 
             extraction_worker.SignalAbort()
-            with mock.patch.object(
+            with _PatchAttribute(
                 extraction_worker._path_spec_extractor,
                 "ExtractPathSpecs",
-                return_value=iter([dummy_spec]),
+                lambda *unused_args, **unused_kwargs: iter([dummy_spec]),
             ):
                 extraction_worker._ProcessArchiveType(
                     parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_TAR
@@ -1563,60 +1751,55 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             extraction_worker._abort = False
 
             # _ProcessStorageMediaImageType abort and ScannerError warning.
+            def _RaiseScanError(*unused_args, **unused_kwargs):
+                raise dfvfs_errors.ScannerError("scan fail")
+
             extraction_worker.SignalAbort()
-            with mock.patch.object(
+            with _PatchAttribute(
                 worker.EventExtractionWorkerVolumeScanner,
                 "GetBasePathSpecs",
-                return_value=[dummy_spec],
+                lambda *unused_args, **unused_kwargs: [dummy_spec],
             ):
                 extraction_worker._ProcessStorageMediaImageType(
                     parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_MODI
                 )
             extraction_worker._abort = False
 
-            with mock.patch.object(
+            with _PatchAttribute(
                 worker.EventExtractionWorkerVolumeScanner,
                 "GetBasePathSpecs",
-                side_effect=dfvfs_errors.ScannerError("scan fail"),
+                _RaiseScanError,
             ):
                 extraction_worker._ProcessStorageMediaImageType(
                     parser_mediator, dummy_spec, dfvfs_definitions.TYPE_INDICATOR_MODI
                 )
 
             # _ProcessDirectory with profiler, unallocated, BackEndError, $OrphanFiles.
-            unalloc_entry = mock.MagicMock()
-            unalloc_entry.IsAllocated.return_value = False
+            unalloc_entry = _FakeFileEntry(is_allocated=False)
 
-            err_entry = mock.MagicMock()
-            err_entry.name = "bad"
-            err_entry.IsAllocated.side_effect = dfvfs_errors.BackEndError("dir err")
+            err_entry = _FakeFileEntry(name="bad")
+            err_entry._is_allocated_error = dfvfs_errors.BackEndError("dir err")
 
-            orphan_entry = mock.MagicMock()
-            orphan_entry.IsAllocated.return_value = True
-            orphan_entry.type_indicator = dfvfs_definitions.TYPE_INDICATOR_TSK
-            orphan_entry.name = "$OrphanFiles"
+            orphan_entry = _FakeFileEntry(
+                name="$OrphanFiles",
+                type_indicator=dfvfs_definitions.TYPE_INDICATOR_TSK,
+            )
 
-            dir_entry = mock.MagicMock()
-            dir_entry.IsRoot.return_value = True
-            dir_entry.path_spec = dummy_spec
+            dir_entry = _FakeFileEntry(is_root=True, path_spec=dummy_spec)
             dir_entry.sub_file_entries = [unalloc_entry, err_entry, orphan_entry]
 
-            mock_profiler = mock.MagicMock()
-            extraction_worker.SetProcessingProfiler(mock_profiler)
+            recording_profiler = _RecordingProfiler()
+            extraction_worker.SetProcessingProfiler(recording_profiler)
             extraction_worker._ProcessDirectory(parser_mediator, dir_entry)
             extraction_worker.SetProcessingProfiler(None)
-            mock_profiler.StartTiming.assert_called_with("collecting")
-            mock_profiler.StopTiming.assert_called_with("collecting")
+            self.assertEqual(recording_profiler.started, ["collecting"])
+            self.assertEqual(recording_profiler.stopped, ["collecting"])
 
             # _ProcessFileEntry skipping non-file default data stream and aborting.
-            non_file_entry = mock.MagicMock()
-            non_file_entry.type_indicator = dfvfs_definitions.TYPE_INDICATOR_OS
-            non_file_entry.IsFile.return_value = False
-            non_file_entry.IsRoot.return_value = True
-            non_file_entry.path_spec = dummy_spec
-            default_ds = mock.MagicMock()
-            default_ds.name = ""
-            default_ds.IsDefault.return_value = True
+            default_ds = _FakeDataStream(is_default=True, name="")
+            non_file_entry = _FakeFileEntry(
+                is_file=False, is_root=True, path_spec=dummy_spec
+            )
             non_file_entry.data_streams = [default_ds]
             extraction_worker._ProcessFileEntry(parser_mediator, non_file_entry)
 
@@ -1641,12 +1824,16 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             )
 
             # Non-default data stream + OSError when GetFileObject runs for scanner.
+            def _RaiseNoStream(*unused_args, **unused_kwargs):
+                raise OSError("no stream")
+
+            def _NoOp(*unused_args, **unused_kwargs):
+                return
+
             parser_mediator.SetFileEntry(file_entry)
-            with mock.patch.object(
-                file_entry, "GetFileObject", side_effect=OSError("no stream")
-            ):
-                with mock.patch.object(
-                    extraction_worker, "_ExtractContentFromDataStream"
+            with _PatchAttribute(file_entry, "GetFileObject", _RaiseNoStream):
+                with _PatchAttribute(
+                    extraction_worker, "_ExtractContentFromDataStream", _NoOp
                 ):
                     extraction_worker._ProcessFileEntryDataStream(
                         parser_mediator, file_entry, alt_ds
@@ -1663,18 +1850,23 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             self.assertIsNotNone(zip_spec)
 
             # Multiple archive scan results hits the len(results) > 1 debug branch.
-            fake_scan_state = mock.MagicMock()
-            fake_scan_state.scan_results = [
-                mock.MagicMock(identifier="tar"),
-                mock.MagicMock(identifier="zip"),
-            ]
+            fake_scan_state = types.SimpleNamespace(
+                scan_results=[
+                    types.SimpleNamespace(identifier="tar"),
+                    types.SimpleNamespace(identifier="zip"),
+                ]
+            )
             parser_mediator.SetFileEntry(file_entry)
-            with mock.patch("pysigscan.scan_state", return_value=fake_scan_state):
-                with mock.patch.object(
-                    extraction_worker, "_archive_type_scanner", mock.MagicMock()
+            with _PatchAttribute(
+                worker.pysigscan, "scan_state", lambda: fake_scan_state
+            ):
+                with _PatchAttribute(
+                    extraction_worker,
+                    "_archive_type_scanner",
+                    _FakeArchiveTypeScanner(),
                 ):
-                    with mock.patch.object(
-                        extraction_worker, "_ExtractContentFromDataStream"
+                    with _PatchAttribute(
+                        extraction_worker, "_ExtractContentFromDataStream", _NoOp
                     ):
                         extraction_worker._ProcessFileEntryDataStream(
                             parser_mediator, file_entry, file_entry.GetDataStream("")
@@ -1688,8 +1880,10 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             extraction_worker._abort = False
 
             # ProcessPathSpec when OpenFileEntry returns None logs warning.
-            with mock.patch.object(
-                path_spec_resolver.Resolver, "OpenFileEntry", return_value=None
+            with _PatchAttribute(
+                path_spec_resolver.Resolver,
+                "OpenFileEntry",
+                staticmethod(lambda *unused_args, **unused_kwargs: None),
             ):
                 with self.assertLogs("engine", level="WARNING"):
                     extraction_worker.ProcessPathSpec(parser_mediator, dummy_spec)

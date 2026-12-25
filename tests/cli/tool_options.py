@@ -4,7 +4,6 @@
 import os
 import sys
 import unittest
-from unittest import mock
 
 from plaso.cli import tool_options
 from plaso.cli import tools
@@ -128,6 +127,58 @@ class TestToolWithOutputModuleOptions(tools.CLITool, tool_options.OutputModuleOp
     """Tool to test the output module options."""
 
 
+class TestToolWithRecordedWarnings(TestToolWithOutputModuleOptions):
+    """Tool to test output module options while recording user warnings."""
+
+    def __init__(self, input_reader=None, output_writer=None):
+        """Initializes the CLI tool object.
+
+        Args:
+          input_reader (Optional[InputReader]): input reader, where None indicates
+              that the stdin input reader should be used.
+          output_writer (Optional[OutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(input_reader=input_reader, output_writer=output_writer)
+        self.warnings = []
+
+    def _PrintUserWarning(self, warning_text):
+        """Records a user warning.
+
+        Args:
+          warning_text (str): text used to warn the user.
+        """
+        self.warnings.append(warning_text)
+        self._has_user_warning = True
+
+
+class _TestDisabledOutputModule:
+    """Test disabled output module."""
+
+    NAME = "fake_disabled"
+    DESCRIPTION = "Fake disabled output module."
+
+
+class _TestMissingParametersOutputModule:
+    """Test output module that reports missing parameters."""
+
+    NAME = "test_missing_parameters"
+    DESCRIPTION = "Test output module with missing parameters."
+    WRITES_OUTPUT_FILE = False
+
+    def GetMissingArguments(self):
+        """Retrieves missing output module arguments.
+
+        Returns:
+          list[str]: names of missing arguments.
+        """
+        return ["param1", "param2"]
+
+    def Open(self, **unused_kwargs):
+        """Opens the output module."""
+        return
+
+
 class OutputModuleOptionsTest(test_lib.CLIToolTestCase):
     """Tests for the output module options."""
 
@@ -248,42 +299,40 @@ Test argument parser.
     def testCreateOutputModuleWarningsAndUnattended(self):
         """Tests _CreateOutputModule warnings and unattended missing parameters."""
         output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-        test_tool = TestToolWithOutputModuleOptions(output_writer=output_writer)
+        test_tool = TestToolWithRecordedWarnings(output_writer=output_writer)
 
         # Deprecated output format warning.
         test_tool._output_format = "l2tcsv"
         with shared_test_lib.TempDirectory() as temp_directory:
             test_tool._output_filename = os.path.join(temp_directory, "out.csv")
             options = test_lib.TestOptions()
-            with mock.patch.object(test_tool, "_PrintUserWarning") as mock_warn:
-                output_module = test_tool._CreateOutputModule(options)
+            output_module = test_tool._CreateOutputModule(options)
             output_module.Close()
-            mock_warn.assert_called_once()
+            self.assertEqual(len(test_tool.warnings), 1)
 
         # Unsupported additional and custom fields warnings on null output module.
-        test_tool = TestToolWithOutputModuleOptions(output_writer=output_writer)
+        test_tool = TestToolWithRecordedWarnings(output_writer=output_writer)
         test_tool._output_format = "null"
         test_tool._output_additional_fields = ["extra_field"]
         test_tool._output_custom_fields = [("custom_key", "custom_value")]
-        with mock.patch.object(test_tool, "_PrintUserWarning") as mock_warn:
-            output_module = test_tool._CreateOutputModule(test_lib.TestOptions())
+        output_module = test_tool._CreateOutputModule(test_lib.TestOptions())
         output_module.Close()
-        self.assertEqual(mock_warn.call_count, 2)
+        self.assertEqual(len(test_tool.warnings), 2)
 
         # Missing parameters in unattended mode raises BadConfigOption.
         test_tool = TestToolWithOutputModuleOptions(output_writer=output_writer)
-        test_tool._output_format = "null"
+        test_tool._output_format = _TestMissingParametersOutputModule.NAME
         test_tool._unattended_mode = True
-        mock_module = mock.MagicMock()
-        mock_module.WRITES_OUTPUT_FILE = False
-        mock_module.GetMissingArguments.return_value = ["param1", "param2"]
-        with mock.patch.object(
-            output_manager.OutputManager, "NewOutputModule", return_value=mock_module
-        ):
+        output_manager.OutputManager.RegisterOutput(_TestMissingParametersOutputModule)
+        try:
             with self.assertRaisesRegex(
                 errors.BadConfigOption, "missing parameters: param1, param2"
             ):
                 test_tool._CreateOutputModule(test_lib.TestOptions())
+        finally:
+            output_manager.OutputManager.DeregisterOutput(
+                _TestMissingParametersOutputModule
+            )
 
     def testParseOutputOptions(self):
         """Tests the _ParseOutputOptions function."""
@@ -400,15 +449,13 @@ Test argument parser.
         self.assertIn(expected_line, lines)
 
         # Test ListOutputModules when disabled output classes are present.
-        class _FakeDisabledOutput:
-            DESCRIPTION = "Fake disabled output module."
-
-        with mock.patch.object(
-            output_manager.OutputManager,
-            "GetDisabledOutputClasses",
-            return_value=[("fake_disabled", _FakeDisabledOutput)],
-        ):
+        output_manager.OutputManager.RegisterOutput(
+            _TestDisabledOutputModule, disabled=True
+        )
+        try:
             test_tool.ListOutputModules()
+        finally:
+            output_manager.OutputManager.DeregisterOutput(_TestDisabledOutputModule)
 
         output = output_writer.ReadOutput()
         self.assertIn("Disabled Output Modules", output)

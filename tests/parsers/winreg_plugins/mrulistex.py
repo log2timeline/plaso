@@ -2,7 +2,6 @@
 """Tests for the MRUListEx Windows Registry plugin."""
 
 import unittest
-from unittest import mock
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
@@ -464,6 +463,17 @@ class TestMRUListExStringAndShellItemListWindowsRegistryPlugin(
         self.CheckEventData(event_data, expected_event_values)
 
 
+class _TestMRUListExStringPluginWithParseError(
+    mrulistex.MRUListExStringWindowsRegistryPlugin
+):
+    """Test string MRUListEx plugin whose _ParseMRUListExValue raises ParseError."""
+
+    # pylint: disable=unused-argument
+    def _ParseMRUListExValue(self, registry_key):
+        """Raises ParseError to simulate a corrupt MRUListEx value."""
+        raise errors.ParseError("corrupt MRUListEx")
+
+
 class TestMRUListExEdgeCases(test_lib.RegistryPluginTestCase):
     """Tests edge cases and error handling across MRUListEx plugins."""
 
@@ -497,12 +507,8 @@ class TestMRUListExEdgeCases(test_lib.RegistryPluginTestCase):
 
         # Corrupt MRUListEx data raising ParseError produces a warning.
         key_bad_mru = self._CreateKeyWithMRU("BadMRU", mru_data=b"\x01\x02")
-        with mock.patch.object(
-            plugin,
-            "_ParseMRUListExValue",
-            side_effect=errors.ParseError("corrupt MRUListEx"),
-        ):
-            storage_writer = self._ParseKeyWithPlugin(key_bad_mru, plugin)
+        error_plugin = _TestMRUListExStringPluginWithParseError()
+        storage_writer = self._ParseKeyWithPlugin(key_bad_mru, error_plugin)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )

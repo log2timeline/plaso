@@ -7,7 +7,6 @@ import json
 import os
 import sqlite3
 import unittest
-from unittest import mock
 import zlib
 
 from acstore.containers import interface as containers_interface
@@ -22,6 +21,19 @@ from plaso.storage.sqlite import sqlite_file
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.storage import test_lib
+
+
+class _FailingSQLiteCursor:
+    """Fake SQLite cursor whose execute method raises OperationalError."""
+
+    # pylint: disable=invalid-name
+    def execute(self, *unused_args, **unused_kwargs):
+        """Raises sqlite3.OperationalError.
+
+        Raises:
+          sqlite3.OperationalError: always raised.
+        """
+        raise sqlite3.OperationalError("query error")
 
 
 class _TestSQLiteStorageFileV20220716(sqlite_file.SQLiteStorageFile):
@@ -575,9 +587,13 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             test_store._SerializeAttributeContainer(event_data)
 
         event_data = events.EventData(data_type="test:event")
-        with mock.patch.object(json, "dumps", return_value=""):
+        original_dumps = json.dumps
+        json.dumps = lambda *unused_args, **unused_kwargs: ""
+        try:
             with self.assertRaises(OSError):
                 test_store._SerializeAttributeContainer(event_data)
+        finally:
+            json.dumps = original_dumps
 
     def testUpdateStorageMetadataFormatVersion(self):
         """Tests the _UpdateStorageMetadataFormatVersion function."""
@@ -1028,11 +1044,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
                 test_store._attribute_container_cache.clear()
                 original_cursor = test_store._cursor
-                mock_cursor = mock.MagicMock()
-                mock_cursor.execute.side_effect = sqlite3.OperationalError(
-                    "query error"
-                )
-                test_store._cursor = mock_cursor
+                test_store._cursor = _FailingSQLiteCursor()
                 try:
                     with self.assertRaises(OSError):
                         test_store.GetAttributeContainerByIndex(
@@ -1236,11 +1248,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
                 # SQLite query failure raises OSError.
                 original_cursor = test_store._cursor
-                mock_cursor = mock.MagicMock()
-                mock_cursor.execute.side_effect = sqlite3.OperationalError(
-                    "query error"
-                )
-                test_store._cursor = mock_cursor
+                test_store._cursor = _FailingSQLiteCursor()
                 try:
                     with self.assertRaises(OSError):
                         test_store.PrefetchAttributeContainers(

@@ -15,13 +15,13 @@ from tests import test_lib as shared_test_lib
 from tests.parsers.plist_plugins import test_lib
 
 
-class MockPlugin(interface.PlistPlugin):
-    """Mock plugin."""
+class FakePlistPlugin(interface.PlistPlugin):
+    """Fake plist plugin for testing."""
 
-    NAME = "mock_plist_plugin"
+    NAME = "fake_plist_plugin"
     DATA_FORMAT = "Test plist file"
 
-    PLIST_PATH = "mock_plist"
+    PLIST_PATH = "fake_plist"
     PLIST_KEYS = frozenset(["DeviceCache", "PairedDevices"])
 
     # pylint: disable=arguments-differ
@@ -882,7 +882,7 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
 
     def testCheckRequiredFormat(self):
         """Tests the CheckRequiredFormat function."""
-        plugin = MockPlugin()
+        plugin = FakePlistPlugin()
 
         top_level = {"DeviceCache": {}, "PairedDevices": []}
         result = plugin.CheckRequiredFormat(top_level)
@@ -896,7 +896,7 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
 
     def testGetDateTimeValueFromPlistKey(self):
         """Tests the _GetDateTimeValueFromPlistKey function."""
-        plugin = MockPlugin()
+        plugin = FakePlistPlugin()
 
         xml_plist = (
             b'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -933,7 +933,7 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
     def testGetKeys(self):
         """Tests the _GetKeys function."""
         # Ensure the plugin only processes if both filename and keys exist.
-        plugin = MockPlugin()
+        plugin = FakePlistPlugin()
 
         # Match DeviceCache from the root level.
         key = ["DeviceCache"]
@@ -955,11 +955,11 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
     def testProcess(self):
         """Tests the Process function."""
         # Ensure the plugin only processes if both filename and keys exist.
-        plugin = MockPlugin()
+        plugin = FakePlistPlugin()
 
         # Test correct filename and keys.
         top_level = {"DeviceCache": 1, "PairedDevices": 1}
-        storage_writer = self._ParsePlistWithPlugin(plugin, "mock_plist", top_level)
+        storage_writer = self._ParsePlistWithPlugin(plugin, "fake_plist", top_level)
 
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
@@ -997,7 +997,7 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
 
     def testRecurseKey(self):
         """Tests the _RecurseKey function."""
-        plugin = MockPlugin()
+        plugin = FakePlistPlugin()
 
         # Ensure with a depth of 1 we only return the root key.
         result = list(plugin._RecurseKey(self._top_level_dict, depth=1))

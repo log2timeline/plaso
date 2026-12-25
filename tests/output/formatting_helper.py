@@ -2,7 +2,6 @@
 """Tests for the output module field formatting helper."""
 
 import unittest
-from unittest import mock
 
 from acstore.containers import interface as containers_interface
 from dfdatetime import filetime as dfdatetime_filetime
@@ -21,6 +20,44 @@ from plaso.storage.fake import writer as fake_writer
 
 from tests.containers import test_lib as containers_test_lib
 from tests.output import test_lib
+
+
+class _TestPosixTime(dfdatetime_posix_time.PosixTime):
+    """POSIX date and time object with configurable overrides for testing."""
+
+    def __init__(self, timestamp=None, iso8601_string=None, date_with_time=None):
+        """Initializes a test POSIX date and time object.
+
+        Args:
+          timestamp (Optional[int]): POSIX timestamp.
+          iso8601_string (Optional[str]): override for ISO 8601 output.
+          date_with_time (Optional[tuple[int, int, int, int, int, int]]):
+              override for GetDateWithTimeOfDay.
+        """
+        super().__init__(timestamp=timestamp)
+        self._date_with_time = date_with_time
+        self._iso8601_string = iso8601_string
+
+    def CopyToDateTimeStringISO8601(self):
+        """Copies the date time value to an ISO 8601 string.
+
+        Returns:
+          str: date and time value formatted as an ISO 8601 string.
+        """
+        if self._iso8601_string is not None:
+            return self._iso8601_string
+        return super().CopyToDateTimeStringISO8601()
+
+    def GetDateWithTimeOfDay(self):
+        """Retrieves the date and time of day.
+
+        Returns:
+          tuple[int, int, int, int, int, int]: year, month, day of month,
+              hours, minutes, and seconds.
+        """
+        if self._date_with_time is not None:
+            return self._date_with_time
+        return super().GetDateWithTimeOfDay()
 
 
 class CountingEventFormatterHelper(formatters_interface.EventFormatterHelper):
@@ -205,28 +242,23 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
         self.assertEqual(date_time_string, "Invalid")
 
         # Test with ISO 8601 string ending in "Z".
-        event.date_time = dfdatetime_posix_time.PosixTime(timestamp=1340821021)
-        with mock.patch.object(
-            event.date_time,
-            "CopyToDateTimeStringISO8601",
-            return_value="2012-06-27T18:17:01Z",
-        ):
-            date_time_string = test_helper._FormatDateTime(
-                output_mediator, event, event_data, event_data_stream
-            )
-            self.assertEqual(date_time_string, "2012-06-27T18:17:01+00:00")
+        event.date_time = _TestPosixTime(
+            timestamp=1340821021, iso8601_string="2012-06-27T18:17:01Z"
+        )
+        date_time_string = test_helper._FormatDateTime(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(date_time_string, "2012-06-27T18:17:01+00:00")
 
         # Test with non-UTC time zone and invalid date components.
         output_mediator.SetTimeZone("Europe/Amsterdam")
-        with mock.patch.object(
-            event.date_time,
-            "GetDateWithTimeOfDay",
-            return_value=(0, 0, 0, 0, 0, 0),
-        ):
-            date_time_string = test_helper._FormatDateTime(
-                output_mediator, event, event_data, event_data_stream
-            )
-            self.assertEqual(date_time_string, "Invalid")
+        event.date_time = _TestPosixTime(
+            timestamp=1340821021, date_with_time=(0, 0, 0, 0, 0, 0)
+        )
+        date_time_string = test_helper._FormatDateTime(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(date_time_string, "Invalid")
 
     def testFormatDateTimeWithoutDynamicTime(self):
         """Tests the _FormatDateTime function without dynamic time."""
@@ -469,8 +501,11 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
                 dfvfs_definitions.TYPE_INDICATOR_OS, location="/tmp/image.dd"
             )
 
-            event_data_stream.path_spec = mock.MagicMock(
-                type_indicator=dfvfs_definitions.TYPE_INDICATOR_APFS, identifier=42
+            event_data_stream.path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_APFS,
+                identifier=42,
+                location="/file.txt",
+                parent=os_path_spec,
             )
             self.assertEqual(
                 test_helper._FormatInode(
@@ -479,8 +514,11 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
                 "42",
             )
 
-            event_data_stream.path_spec = mock.MagicMock(
-                type_indicator=dfvfs_definitions.TYPE_INDICATOR_NTFS, mft_entry=123
+            event_data_stream.path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_NTFS,
+                location="\\file.txt",
+                mft_entry=123,
+                parent=os_path_spec,
             )
             self.assertEqual(
                 test_helper._FormatInode(

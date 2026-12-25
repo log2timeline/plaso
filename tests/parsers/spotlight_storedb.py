@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Tests for the Apple Spotlight store database parser."""
 
+import contextlib
 import io
 import os
 import struct
+import types
 import unittest
-from unittest import mock
 
+from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dtfabric import errors as dtfabric_errors
 
 from plaso.lib import errors
@@ -16,6 +19,34 @@ from plaso.parsers import spotlight_storedb
 
 from tests import test_lib as shared_test_lib
 from tests.parsers import test_lib
+
+
+@contextlib.contextmanager
+def _OverrideAttribute(target, attribute_name, value):
+    """Temporarily overrides an attribute on an object."""
+    original_value = getattr(target, attribute_name)
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        setattr(target, attribute_name, original_value)
+
+
+def _MakeConstantCallable(value):
+    """Creates a callable that ignores its arguments and returns value."""
+
+    def _Constant(*unused_args, **unused_kwargs):
+        return value
+
+    return _Constant
+
+
+class _FailingDataTypeMap:
+    """Data type map stub that raises dtfabric MappingError."""
+
+    def MapByteStream(self, *unused_args, **unused_kwargs):
+        """Raises MappingError."""
+        raise dtfabric_errors.MappingError("error")
 
 
 class SpotlightStreamsMapFilesTest(shared_test_lib.BaseTestCase):
@@ -30,12 +61,15 @@ class SpotlightStreamsMapFilesTest(shared_test_lib.BaseTestCase):
             header_file.Close()
 
         header_data = b"\x00PataD\x00\x00" + struct.pack("<12I", *([0] * 12))
-        mock_file_entry = mock.MagicMock()
-        mock_file_entry.GetFileObject.return_value = io.BytesIO(header_data)
-        header_file.Open(mock_file_entry)
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/dbStr-1.map.header", header_data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/dbStr-1.map.header")
+        )
+        header_file.Open(file_entry)
 
         with self.assertRaises(OSError):
-            header_file.Open(mock_file_entry)
+            header_file.Open(file_entry)
 
         header_file.Close()
 
@@ -53,10 +87,9 @@ class SpotlightStreamsMapFilesTest(shared_test_lib.BaseTestCase):
     def testStreamsMapOffsetsFileReadError(self):
         """Tests SpotlightStreamsMapOffsetsFile raises ParseError on mapping error."""
         offsets_file = spotlight_storedb.SpotlightStreamsMapOffsetsFile(16, 4)
-        failing_map = mock.MagicMock()
-        failing_map.MapByteStream.side_effect = dtfabric_errors.MappingError("error")
-        with mock.patch.object(
-            offsets_file, "_GetDataTypeMap", return_value=failing_map
+        failing_map = _FailingDataTypeMap()
+        with _OverrideAttribute(
+            offsets_file, "_GetDataTypeMap", _MakeConstantCallable(failing_map)
         ):
             with self.assertRaises(errors.ParseError):
                 offsets_file.ReadFileObject(io.BytesIO(b"\x00" * 16))
@@ -277,9 +310,10 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         parser = spotlight_storedb.SpotlightStoreDatabaseParser()
 
         # MappingError when reading LZ4 block header.
-        failing_map = mock.MagicMock()
-        failing_map.MapByteStream.side_effect = dtfabric_errors.MappingError("error")
-        with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+        failing_map = _FailingDataTypeMap()
+        with _OverrideAttribute(
+            parser, "_GetDataTypeMap", _MakeConstantCallable(failing_map)
+        ):
             with self.assertRaises(errors.ParseError):
                 parser._DecompressLZ4Block(0, b"bv4", None)
 
@@ -323,21 +357,24 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         # _ReadMetadataAttribute with None, byte (0x08), float32 (0x09), unknown (0x01).
         self.assertEqual(parser._ReadMetadataAttribute(None, b""), (None, 0))
 
-        byte_type = mock.MagicMock(value_type=0x08, property_type=0x00, key_name="b1")
+        byte_type = types.SimpleNamespace(
+            value_type=0x08, property_type=0x00, key_name="b1"
+        )
         attr, size = parser._ReadMetadataAttribute(byte_type, b"\x2a")
         self.assertEqual(attr.value, 0x2A)
         self.assertEqual(size, 1)
 
-        byte_arr_type = mock.MagicMock(
+        byte_arr_type = types.SimpleNamespace(
             value_type=0x08, property_type=0x02, key_name="b2"
         )
         attr, size = parser._ReadMetadataAttribute(byte_arr_type, b"\x02\x01\x02")
         self.assertEqual(list(attr.value), [1, 2])
         self.assertEqual(size, 3)
 
-        failing_map = mock.MagicMock()
-        failing_map.MapByteStream.side_effect = dtfabric_errors.MappingError("error")
-        with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+        failing_map = _FailingDataTypeMap()
+        with _OverrideAttribute(
+            parser, "_GetDataTypeMap", _MakeConstantCallable(failing_map)
+        ):
             with self.assertRaises(errors.ParseError):
                 parser._ReadMetadataAttributeByteValue(0x02, b"\x02\x01\x02")
 
@@ -350,12 +387,14 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
             with self.assertRaises(errors.ParseError):
                 parser._ReadMetadataAttributeStringValue(0x00, b"\x04abc\x00")
 
-        f32_type = mock.MagicMock(value_type=0x09, property_type=0x00, key_name="f1")
+        f32_type = types.SimpleNamespace(
+            value_type=0x09, property_type=0x00, key_name="f1"
+        )
         attr, size = parser._ReadMetadataAttribute(f32_type, struct.pack("<f", 1.5))
         self.assertAlmostEqual(attr.value, 1.5)
         self.assertEqual(size, 4)
 
-        f32_arr_type = mock.MagicMock(
+        f32_arr_type = types.SimpleNamespace(
             value_type=0x09, property_type=0x02, key_name="f2"
         )
         attr, size = parser._ReadMetadataAttribute(
@@ -364,7 +403,7 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         self.assertEqual(len(attr.value), 1)
         self.assertEqual(size, 5)
 
-        unknown_type = mock.MagicMock(
+        unknown_type = types.SimpleNamespace(
             value_type=0x01, property_type=0x00, key_name="u1"
         )
         attr, size = parser._ReadMetadataAttribute(unknown_type, b"\x00")
@@ -384,22 +423,28 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
-        failing_map = mock.MagicMock()
-        failing_map.MapByteStream.side_effect = dtfabric_errors.MappingError("error")
+        failing_map = _FailingDataTypeMap()
+        return_failing_map = _MakeConstantCallable(failing_map)
 
         # _ReadRecordHeader mapping error.
-        with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+        with _OverrideAttribute(parser, "_GetDataTypeMap", return_failing_map):
             with self.assertRaises(errors.ParseError):
                 parser._ReadRecordHeader(b"\x01\x02\x03\x04", 0)
 
         # _ParseRecord catches ParseError from _ReadMetadataAttribute and warns.
         parser._metadata_types = {
-            1: mock.MagicMock(value_type=0x08, property_type=0x02, key_name="bad")
+            1: types.SimpleNamespace(
+                value_type=0x08, property_type=0x02, key_name="bad"
+            )
         }
         record_body = bytes([2, 0, 1, 1, 1, 1, 2, 0x01, 0x02])
         record_data = struct.pack("<I", 4 + len(record_body)) + record_body
-        with mock.patch.object(
-            parser, "_ReadMetadataAttribute", side_effect=errors.ParseError("bad attr")
+
+        def _FailingReadMetadataAttribute(*unused_args, **unused_kwargs):
+            raise errors.ParseError("bad attr")
+
+        with _OverrideAttribute(
+            parser, "_ReadMetadataAttribute", _FailingReadMetadataAttribute
         ):
             parser._ParseRecord(parser_mediator, record_data, 0)
         self.assertEqual(
@@ -407,17 +452,18 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         )
 
         # _ReadIndexPageValues: mapping errors on property_value81 and index_values.
-        page_header = mock.MagicMock(used_page_size=40, property_table_type=0x81)
-        with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+        page_header = types.SimpleNamespace(used_page_size=40, property_table_type=0x81)
+        with _OverrideAttribute(parser, "_GetDataTypeMap", return_failing_map):
             with self.assertRaises(errors.ParseError):
                 parser._ReadIndexPageValues(page_header, b"\x00" * 20, {})
 
         real_val81_map = parser._GetDataTypeMap("spotlight_store_db_property_value81")
-        with mock.patch.object(
-            parser,
-            "_GetDataTypeMap",
-            side_effect=[real_val81_map, failing_map],
-        ):
+        data_type_maps = iter([real_val81_map, failing_map])
+
+        def _NextDataTypeMap(unused_name):
+            return next(data_type_maps)
+
+        with _OverrideAttribute(parser, "_GetDataTypeMap", _NextDataTypeMap):
             index_page_data = (
                 b"\x00" * 12 + struct.pack("<I", 1) + b"\x04\x00\x00\x00\x00"
             )
@@ -425,37 +471,45 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
                 parser._ReadIndexPageValues(page_header, index_page_data, {})
 
         # _ReadIndexStreamsMap mapping error.
-        with mock.patch.object(
-            parser, "_ReadStreamsMap", return_value=[b"", b"\x00\x04\x01\x02\x03\x04"]
+        with _OverrideAttribute(
+            parser,
+            "_ReadStreamsMap",
+            _MakeConstantCallable([b"", b"\x00\x04\x01\x02\x03\x04"]),
         ):
-            with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+            with _OverrideAttribute(parser, "_GetDataTypeMap", return_failing_map):
                 with self.assertRaises(errors.ParseError):
                     parser._ReadIndexStreamsMap(None, 4, {})
 
         # _ReadMetadataAttributePageValues: unknown table type & mapping error.
-        other_header = mock.MagicMock(used_page_size=32, property_table_type=0x99)
+        other_header = types.SimpleNamespace(
+            used_page_size=32, property_table_type=0x99
+        )
         parser._ReadMetadataAttributePageValues(other_header, b"\x00" * 32, {})
 
-        bad_attr_header = mock.MagicMock(used_page_size=40, property_table_type=0x11)
-        with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+        bad_attr_header = types.SimpleNamespace(
+            used_page_size=40, property_table_type=0x11
+        )
+        with _OverrideAttribute(parser, "_GetDataTypeMap", return_failing_map):
             with self.assertRaises(errors.ParseError):
                 parser._ReadMetadataAttributePageValues(
                     bad_attr_header, b"\x00" * 20, {}
                 )
 
         # _ReadMetadataAttributeStreamsMap: unknown map number, remnant skip, map error.
-        with mock.patch.object(parser, "_ReadStreamsMap", return_value=[b""]):
+        with _OverrideAttribute(
+            parser, "_ReadStreamsMap", _MakeConstantCallable([b""])
+        ):
             parser._ReadMetadataAttributeStreamsMap(None, 3, {})
 
-        with mock.patch.object(
-            parser, "_ReadStreamsMap", return_value=[b"", b"\x05\x01"]
+        with _OverrideAttribute(
+            parser, "_ReadStreamsMap", _MakeConstantCallable([b"", b"\x05\x01"])
         ):
             parser._ReadMetadataAttributeStreamsMap(None, 1, {})
 
-        with mock.patch.object(
-            parser, "_ReadStreamsMap", return_value=[b"", b"\x02\x01\x02"]
+        with _OverrideAttribute(
+            parser, "_ReadStreamsMap", _MakeConstantCallable([b"", b"\x02\x01\x02"])
         ):
-            with mock.patch.object(parser, "_GetDataTypeMap", return_value=failing_map):
+            with _OverrideAttribute(parser, "_GetDataTypeMap", return_failing_map):
                 with self.assertRaises(errors.ParseError):
                     parser._ReadMetadataAttributeStreamsMap(None, 1, {})
 
@@ -480,12 +534,15 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+
         # Invalid file header raises WrongParser.
-        mock_file_entry = mock.MagicMock()
-        mock_file_entry.GetParentFileEntry.return_value = None
-        mock_file_entry.GetFileObject.return_value = io.BytesIO(b"invalid header")
+        file_system_builder.AddFile("/invalid.db", b"invalid header")
+        invalid_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/invalid.db")
+        )
         with self.assertRaises(errors.WrongParser):
-            parser.ParseFileEntry(parser_mediator, mock_file_entry)
+            parser.ParseFileEntry(parser_mediator, invalid_entry)
 
         # Valid file header with invalid map page produces extraction warning.
         header = (
@@ -514,8 +571,11 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         )
         bad_map = b"1mbd" + struct.pack("<4I", 0, 0, 0, 0)
         db_bytes = header.ljust(0x1000, b"\x00") + bad_map
-        mock_file_entry.GetFileObject.return_value = io.BytesIO(db_bytes)
-        parser.ParseFileEntry(parser_mediator, mock_file_entry)
+        file_system_builder.AddFile("/bad_map.db", db_bytes)
+        bad_map_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/bad_map.db")
+        )
+        parser.ParseFileEntry(parser_mediator, bad_map_entry)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
@@ -560,8 +620,11 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
             + bad_record_page.ljust(0x1000, b"\x00")
             + empty_prop_page
         )
-        mock_file_entry.GetFileObject.return_value = io.BytesIO(db_bytes2)
-        parser.ParseFileEntry(parser_mediator, mock_file_entry)
+        file_system_builder.AddFile("/bad_record.db", db_bytes2)
+        bad_record_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/bad_record.db")
+        )
+        parser.ParseFileEntry(parser_mediator, bad_record_entry)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
         )

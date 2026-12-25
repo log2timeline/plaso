@@ -2,7 +2,6 @@
 """Tests for the Windows preprocessor plugins."""
 
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.helpers import file_system_searcher
@@ -1162,6 +1161,81 @@ class WindowsWinDirEnvironmentVariablePluginTest(
             storage_writer.Close()
 
 
+class _TestFailingWinRegistryKey(dfwinreg_fake.FakeWinRegistryKey):
+    """Fake Windows Registry key that raises OSError for configured value names."""
+
+    def __init__(self, name, fail_on_names=None):
+        """Initializes a failing fake Windows Registry key."""
+        super().__init__(name)
+        self._fail_on_names = set(fail_on_names or [])
+
+    def GetValueByName(self, name):
+        """Retrieves a value by name or raises OSError for configured names."""
+        if not self._fail_on_names or name in self._fail_on_names:
+            raise OSError(f"io fail: {name:s}")
+        return super().GetValueByName(name)
+
+
+class _TestNoneRelativePathSearcher(file_system_searcher.FileSystemSearcher):
+    """File system searcher whose GetRelativePath always returns None."""
+
+    def GetRelativePath(self, unused_path_spec):
+        """Returns None."""
+        return None
+
+
+class _TestFailingPreprocessMediator(mediator.PreprocessMediator):
+    """Preprocess mediator that raises configured errors on selected methods."""
+
+    def __init__(self, storage_writer, fail_methods=None):
+        """Initializes a failing preprocess mediator."""
+        super().__init__(storage_writer)
+        self._fail_methods = fail_methods or {}
+
+    def AddArtifact(self, artifact_attribute_container):
+        """Adds an artifact or raises a configured error."""
+        error = self._fail_methods.get("AddArtifact")
+        if error:
+            raise error
+        super().AddArtifact(artifact_attribute_container)
+
+    def AddEnvironmentVariable(self, environment_variable_artifact):
+        """Adds an environment variable or raises a configured error."""
+        error = self._fail_methods.get("AddEnvironmentVariable")
+        if error:
+            raise error
+        super().AddEnvironmentVariable(environment_variable_artifact)
+
+    def AddUserAccount(self, user_account):
+        """Adds a user account or raises a configured error."""
+        error = self._fail_methods.get("AddUserAccount")
+        if error:
+            raise error
+        super().AddUserAccount(user_account)
+
+    def AddWindowsEventLogProvider(self, windows_eventlog_provider):
+        """Adds an EventLog provider or raises a configured error."""
+        error = self._fail_methods.get("AddWindowsEventLogProvider")
+        if error:
+            raise error
+        super().AddWindowsEventLogProvider(windows_eventlog_provider)
+
+    def SetCodePage(self, code_page):
+        """Sets the code page or raises a configured error."""
+        error = self._fail_methods.get("SetCodePage")
+        if error:
+            raise error
+        super().SetCodePage(code_page)
+
+
+class _TestFailingMountedDevicesPlugin(windows.WindowsMountedDevicesPlugin):
+    """Mounted devices plugin that raises ParseError when reading structures."""
+
+    def _ReadStructureFromByteStream(self, *unused_args, **unused_kwargs):
+        """Raises ParseError."""
+        raise errors.ParseError("bad struct")
+
+
 class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase):
     """Tests for error handling and edge cases across Windows preprocessor plugins."""
 
@@ -1189,12 +1263,9 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
         test_mediator = mediator.PreprocessMediator(storage_writer)
         plugin = windows.WindowsAllUsersProfileEnvironmentVariablePlugin()
 
-        reg_key = dfwinreg_fake.FakeWinRegistryKey("ProfileList")
-        with mock.patch.object(
-            reg_key, "GetValueByName", side_effect=OSError("io fail")
-        ):
-            with self.assertRaises(errors.PreProcessFail):
-                plugin._ParseKey(test_mediator, reg_key, "AllUsersProfile")
+        failing_reg_key = _TestFailingWinRegistryKey("ProfileList")
+        with self.assertRaises(errors.PreProcessFail):
+            plugin._ParseKey(test_mediator, failing_reg_key, "AllUsersProfile")
 
         # Second GetValueByName raises OSError.
         profiles_dir_val = dfwinreg_fake.FakeWinRegistryValue(
@@ -1202,15 +1273,15 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
             data="C:\\Users\\".encode("utf-16-le"),
             data_type=dfwinreg_definitions.REG_SZ,
         )
-        with mock.patch.object(
-            reg_key,
-            "GetValueByName",
-            side_effect=[profiles_dir_val, OSError("second io fail")],
-        ):
-            with self.assertRaises(errors.PreProcessFail):
-                plugin._ParseKey(test_mediator, reg_key, "AllUsersProfile")
+        second_failing_key = _TestFailingWinRegistryKey(
+            "ProfileList", fail_on_names={"AllUsersProfile"}
+        )
+        second_failing_key.AddValue(profiles_dir_val)
+        with self.assertRaises(errors.PreProcessFail):
+            plugin._ParseKey(test_mediator, second_failing_key, "AllUsersProfile")
 
         # Non-string value raises PreProcessFail.
+        reg_key = dfwinreg_fake.FakeWinRegistryKey("ProfileList")
         reg_key.AddValue(profiles_dir_val)
         int_val = dfwinreg_fake.FakeWinRegistryValue(
             "AllUsersProfile",
@@ -1265,11 +1336,13 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
         plugin = windows.WindowsSystemRootEnvironmentVariablePlugin()
 
         # Missing relative path raises PreProcessFail, propagated by Collect.
-        with mock.patch.object(searcher, "GetRelativePath", return_value=None):
-            with self.assertRaises(errors.PreProcessFail):
-                plugin.Collect(
-                    test_mediator, None, searcher, file_system_builder.file_system
-                )
+        none_searcher = _TestNoneRelativePathSearcher(
+            file_system_builder.file_system, mount_point
+        )
+        with self.assertRaises(errors.PreProcessFail):
+            plugin.Collect(
+                test_mediator, None, none_searcher, file_system_builder.file_system
+            )
 
         # Duplicate environment variable produces a warning.
         plugin.Collect(test_mediator, None, searcher, file_system_builder.file_system)
@@ -1297,34 +1370,34 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
 
         # WindowsAllUsersAppProfileKnowledgeBasePlugin KeyError warning.
         storage_writer = self._CreateTestStorageWriter()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
-        test_mediator.AddEnvironmentVariable(
+        test_mediator = _TestFailingPreprocessMediator(
+            storage_writer,
+            fail_methods={"AddEnvironmentVariable": KeyError("dup")},
+        )
+        test_mediator._environment_variables["PROGRAMDATA"] = (
             artifacts.EnvironmentVariableArtifact(
                 case_sensitive=False, name="programdata", value="C:\\ProgramData"
             )
         )
         kb_profile = windows.WindowsAllUsersAppProfileKnowledgeBasePlugin()
-        with mock.patch.object(
-            test_mediator, "AddEnvironmentVariable", side_effect=KeyError("dup")
-        ):
-            kb_profile.Collect(test_mediator)
+        kb_profile.Collect(test_mediator)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("preprocessing_warning"), 1
         )
 
         # WindowsProgramDataKnowledgeBasePlugin KeyError warning.
         storage_writer = self._CreateTestStorageWriter()
-        test_mediator = mediator.PreprocessMediator(storage_writer)
-        test_mediator.AddEnvironmentVariable(
+        test_mediator = _TestFailingPreprocessMediator(
+            storage_writer,
+            fail_methods={"AddEnvironmentVariable": KeyError("dup")},
+        )
+        test_mediator._environment_variables["ALLUSERSPROFILE"] = (
             artifacts.EnvironmentVariableArtifact(
                 case_sensitive=False, name="allusersprofile", value="C:\\AllUsers"
             )
         )
         kb_progdata = windows.WindowsProgramDataKnowledgeBasePlugin()
-        with mock.patch.object(
-            test_mediator, "AddEnvironmentVariable", side_effect=KeyError("dup")
-        ):
-            kb_progdata.Collect(test_mediator)
+        kb_progdata.Collect(test_mediator)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("preprocessing_warning"), 1
         )
@@ -1359,14 +1432,19 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
         storage_writer = self._CreateTestStorageWriter()
         test_mediator = mediator.PreprocessMediator(storage_writer)
 
+        failing_mediator = _TestFailingPreprocessMediator(
+            storage_writer,
+            fail_methods={
+                "AddWindowsEventLogProvider": KeyError("dup"),
+                "SetCodePage": ValueError("bad cp"),
+            },
+        )
+
         # WindowsCodePagePlugin: non-str and SetCodePage ValueError.
         cp_plugin = windows.WindowsCodePagePlugin()
         with self.assertRaises(errors.PreProcessFail):
             cp_plugin._ParseValueData(test_mediator, 1252)
-        with mock.patch.object(
-            test_mediator, "SetCodePage", side_effect=ValueError("bad cp")
-        ):
-            cp_plugin._ParseValueData(test_mediator, "99999")
+        cp_plugin._ParseValueData(failing_mediator, "99999")
 
         # WindowsEventLogPublishersPlugin: missing default value & KeyError.
         pub_plugin = windows.WindowsEventLogPublishersPlugin()
@@ -1381,10 +1459,7 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
                 data_type=dfwinreg_definitions.REG_SZ,
             )
         )
-        with mock.patch.object(
-            test_mediator, "AddWindowsEventLogProvider", side_effect=KeyError("dup")
-        ):
-            pub_plugin._ParseKey(test_mediator, pub_key, None)
+        pub_plugin._ParseKey(failing_mediator, pub_key, None)
 
         # WindowsEventLogSourcesPlugin: AddWindowsEventLogProvider KeyError.
         src_plugin = windows.WindowsEventLogSourcesPlugin()
@@ -1393,10 +1468,7 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
             key_path_prefix="HKEY_LOCAL_MACHINE\\System",
             relative_key_path="EventLog\\Application\\TestSource",
         )
-        with mock.patch.object(
-            test_mediator, "AddWindowsEventLogProvider", side_effect=KeyError("dup")
-        ):
-            src_plugin._ParseKey(test_mediator, src_key, None)
+        src_plugin._ParseKey(failing_mediator, src_key, None)
 
         # WindowsHostnamePlugin: non-iterable non-str.
         host_plugin = windows.WindowsHostnamePlugin()
@@ -1464,15 +1536,15 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
                 data_type=dfwinreg_definitions.REG_BINARY,
             )
         )
-        with mock.patch.object(
-            md_plugin,
-            "_ReadStructureFromByteStream",
-            side_effect=errors.ParseError("bad struct"),
-        ):
-            with mock.patch.object(
-                test_mediator, "AddArtifact", side_effect=KeyError("dup")
-            ):
-                md_plugin._ParseKey(test_mediator, err_key, None)
+        failing_mediator = _TestFailingPreprocessMediator(
+            storage_writer,
+            fail_methods={
+                "AddArtifact": KeyError("dup"),
+                "AddUserAccount": KeyError("dup"),
+            },
+        )
+        failing_md_plugin = _TestFailingMountedDevicesPlugin()
+        failing_md_plugin._ParseKey(failing_mediator, err_key, None)
 
         # WindowsServicesAndDriversPlugin: AddArtifact KeyError.
         svc_plugin = windows.WindowsServicesAndDriversPlugin()
@@ -1498,10 +1570,7 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
                 data_type=dfwinreg_definitions.REG_SZ,
             )
         )
-        with mock.patch.object(
-            test_mediator, "AddArtifact", side_effect=KeyError("dup")
-        ):
-            svc_plugin._ParseKey(test_mediator, svc_key, None)
+        svc_plugin._ParseKey(failing_mediator, svc_key, None)
 
         # WindowsUserAccountsPlugin: trailing backslash, empty username warning,
         # and AddUserAccount KeyError.
@@ -1517,10 +1586,7 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
                 data_type=dfwinreg_definitions.REG_SZ,
             )
         )
-        with mock.patch.object(
-            test_mediator, "AddUserAccount", side_effect=KeyError("dup")
-        ):
-            ua_plugin._ParseKey(test_mediator, ua_key, "ProfileImagePath")
+        ua_plugin._ParseKey(failing_mediator, ua_key, "ProfileImagePath")
 
         # Warnings: 1 (UTF-16) + 2 (MBR/GPT parse) + 2 (AddArtifact) + 1 (svc) + 2 (ua)
         self.assertEqual(

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the AMCache Registry plugin."""
 
+import types
 import unittest
-from unittest import mock
 
 from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import errors as dfwinreg_errors
@@ -12,6 +12,14 @@ from dfwinreg import regf as dfwinreg_regf
 from plaso.parsers.winreg_plugins import amcache
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _FakeErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value whose GetDataAsObject raises an error."""
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate corrupt value data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
 class AMCachePluginTest(test_lib.RegistryPluginTestCase):
@@ -148,7 +156,7 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
 
         # pylint: disable=protected-access
         # _GetValueDataAsObject: None data, binary data, and WinRegistryValueError.
-        empty_val = mock.MagicMock(data=None)
+        empty_val = types.SimpleNamespace(data=None)
         self.assertEqual(
             plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Empty", empty_val),
             "(empty)",
@@ -160,11 +168,8 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
             plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Bin", bin_val),
             b"\x01\x02",
         )
-        err_val = mock.MagicMock()
-        err_val.data = b"\x01"
-        err_val.data_type_string = "REG_SZ"
-        err_val.GetDataAsObject.side_effect = dfwinreg_errors.WinRegistryValueError(
-            "bad"
+        err_val = _FakeErrorWinRegistryValue(
+            "Err", data=b"\x01", data_type=dfwinreg_definitions.REG_SZ
         )
         with self.assertRaises(TypeError):
             plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Err", err_val)

@@ -3,7 +3,6 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import esedb
@@ -31,6 +30,44 @@ class _FakeDatabase:
     def GetTableByName(self, table_name):
         """Retrieves a table by name."""
         return self._tables.get(table_name)
+
+
+class _TestSystemResourceUsageMonitorESEDBPlugin(
+    srum.SystemResourceUsageMonitorESEDBPlugin
+):
+    """SRUM ESEDB plugin with injectable behavior for testing."""
+
+    def __init__(self, record_results=None, read_structure_error=None):
+        """Initializes a test SRUM ESEDB plugin."""
+        super().__init__()
+        self._read_structure_error = read_structure_error
+        self._record_results = (
+            iter(record_results) if record_results is not None else None
+        )
+
+    def _GetRecordValues(
+        self, parser_mediator, table_name, record_index, record, value_mappings=None
+    ):
+        """Returns the next configured record value or delegates to super."""
+        if self._record_results is not None:
+            return next(self._record_results)
+        return super()._GetRecordValues(
+            parser_mediator,
+            table_name,
+            record_index,
+            record,
+            value_mappings=value_mappings,
+        )
+
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises a configured error or delegates to super."""
+        if self._read_structure_error is not None:
+            raise self._read_structure_error
+        return super()._ReadStructureFromByteStream(
+            byte_stream, file_offset, data_type_map, context=context
+        )
 
 
 class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
@@ -108,15 +145,13 @@ class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ConvertValueBinaryDataToFloatingPointValue(b"\x01\x02")
 
-        with (
-            mock.patch.object(
-                plugin,
-                "_ReadStructureFromByteStream",
-                side_effect=ValueError("bad float"),
-            ),
-            self.assertRaises(errors.ParseError),
-        ):
-            plugin._ConvertValueBinaryDataToFloatingPointValue(struct.pack("<d", 1.0))
+        failing_plugin = _TestSystemResourceUsageMonitorESEDBPlugin(
+            read_structure_error=ValueError("bad float")
+        )
+        with self.assertRaises(errors.ParseError):
+            failing_plugin._ConvertValueBinaryDataToFloatingPointValue(
+                struct.pack("<d", 1.0)
+            )
 
         # _GetOLEAutomationDateRecordValue with missing timestamp.
         self.assertIsNone(plugin._GetOLEAutomationDateRecordValue({}, "TimeStamp"))
@@ -177,7 +212,6 @@ class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
     def testParseIdentifierMappingsErrors(self):
         """Tests _ParseIdentifierMappingRecord and _ParseIdentifierMappingsTable."""
-        plugin = srum.SystemResourceUsageMonitorESEDBPlugin()
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
@@ -190,9 +224,11 @@ class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
             ({"IdIndex": 5, "IdType": 0, "IdBlob": "app".encode("utf-16le")}, False),
             ({"IdIndex": 5, "IdType": 0, "IdBlob": "dup".encode("utf-16le")}, False),
         ]
+        plugin = _TestSystemResourceUsageMonitorESEDBPlugin(
+            record_results=records_values
+        )
         table = _FakeTable("SruDbIdMapTable", [object()] * len(records_values))
-        with mock.patch.object(plugin, "_GetRecordValues", side_effect=records_values):
-            mappings = plugin._ParseIdentifierMappingsTable(parser_mediator, table)
+        mappings = plugin._ParseIdentifierMappingsTable(parser_mediator, table)
 
         self.assertEqual(mappings, {5: "app"})
         self.assertEqual(

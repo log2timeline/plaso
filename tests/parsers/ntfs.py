@@ -2,8 +2,8 @@
 """Tests for the NTFS metadata file parser."""
 
 import struct
+import types
 import unittest
-from unittest import mock
 
 import pyfsntfs
 
@@ -313,27 +313,36 @@ class NTFSMFTParserTest(test_lib.ParserTestCase):
         """Tests error handling in NTFSMFTParser."""
         parser = ntfs.NTFSMFTParser()
         storage_writer = self._CreateStorageWriter()
-        fake_mediator_entry = mock.MagicMock(path_spec=None)
-        fake_mediator_entry.name = "$MFT"
+        fake_mediator_entry = types.SimpleNamespace(path_spec=None, name="$MFT")
         parser_mediator = self._CreateParserMediator(
             storage_writer, file_entry=fake_mediator_entry
         )
 
-        # OverflowError on all four timestamps in _ParseFileStatAttribute.
-        fake_entry = mock.MagicMock()
-        fake_entry.file_reference = 1
-        fake_entry.is_allocated.return_value = True
-        fake_entry.get_symbolic_link_target.return_value = None
+        def _MakeOverflowRaiser(message):
+            def _RaiseOverflow():
+                raise OverflowError(message)
 
-        bad_time_attr = mock.MagicMock()
-        bad_time_attr.attribute_type = parser._MFT_ATTRIBUTE_STANDARD_INFORMATION
-        bad_time_attr.get_access_time_as_integer.side_effect = OverflowError("acc")
-        bad_time_attr.get_creation_time_as_integer.side_effect = OverflowError("cre")
-        bad_time_attr.get_entry_modification_time_as_integer.side_effect = (
-            OverflowError("em")
+            return _RaiseOverflow
+
+        def _MakeOSErrorRaiser(message):
+            def _RaiseOSError(*unused_args):
+                raise OSError(message)
+
+            return _RaiseOSError
+
+        # OverflowError on all four timestamps in _ParseFileStatAttribute.
+        fake_entry = types.SimpleNamespace(
+            file_reference=1,
+            is_allocated=lambda: True,
+            get_symbolic_link_target=lambda: None,
         )
-        bad_time_attr.get_modification_time_as_integer.side_effect = OverflowError(
-            "mod"
+
+        bad_time_attr = types.SimpleNamespace(
+            attribute_type=parser._MFT_ATTRIBUTE_STANDARD_INFORMATION,
+            get_access_time_as_integer=_MakeOverflowRaiser("acc"),
+            get_creation_time_as_integer=_MakeOverflowRaiser("cre"),
+            get_entry_modification_time_as_integer=_MakeOverflowRaiser("em"),
+            get_modification_time_as_integer=_MakeOverflowRaiser("mod"),
         )
 
         parser._ParseFileStatAttribute(parser_mediator, fake_entry, bad_time_attr, [])
@@ -344,32 +353,39 @@ class NTFSMFTParserTest(test_lib.ParserTestCase):
 
         # _ParseMFTEntry: OSError on get_attribute, empty path_hint -> "\\",
         # and OSError when parsing standard_information_attribute.
-        fn_attr = mock.MagicMock()
-        fn_attr.attribute_type = parser._MFT_ATTRIBUTE_FILE_NAME
-        fn_attr.file_attribute_flags = 0
-        fn_attr.name = "test"
-        fn_attr.parent_file_reference = 5
-        fn_attr.name_space = 1
-        fn_attr.get_access_time_as_integer.return_value = 0
-        fn_attr.get_creation_time_as_integer.return_value = 0
-        fn_attr.get_entry_modification_time_as_integer.return_value = 0
-        fn_attr.get_modification_time_as_integer.return_value = 0
+        fn_attr = types.SimpleNamespace(
+            attribute_type=parser._MFT_ATTRIBUTE_FILE_NAME,
+            file_attribute_flags=0,
+            name="test",
+            parent_file_reference=5,
+            name_space=1,
+            get_access_time_as_integer=lambda: 0,
+            get_creation_time_as_integer=lambda: 0,
+            get_entry_modification_time_as_integer=lambda: 0,
+            get_modification_time_as_integer=lambda: 0,
+        )
 
-        si_attr = mock.MagicMock()
-        si_attr.attribute_type = parser._MFT_ATTRIBUTE_STANDARD_INFORMATION
-        si_attr.get_access_time_as_integer.side_effect = OSError("si error")
+        si_attr = types.SimpleNamespace(
+            attribute_type=parser._MFT_ATTRIBUTE_STANDARD_INFORMATION,
+            get_access_time_as_integer=_MakeOSErrorRaiser("si error"),
+        )
 
-        mft_entry = mock.MagicMock()
-        mft_entry.file_reference = 2
-        mft_entry.is_allocated.return_value = True
-        mft_entry.get_symbolic_link_target.return_value = None
-        mft_entry.number_of_attributes = 3
-        mft_entry.get_attribute.side_effect = [
-            OSError("attr error"),
-            fn_attr,
-            si_attr,
-        ]
-        mft_entry.get_path_hint.return_value = ""
+        attributes = [OSError("attr error"), fn_attr, si_attr]
+
+        def _GetAttribute(index):
+            result = attributes[index]
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        mft_entry = types.SimpleNamespace(
+            file_reference=2,
+            is_allocated=lambda: True,
+            get_symbolic_link_target=lambda: None,
+            number_of_attributes=3,
+            get_attribute=_GetAttribute,
+            get_path_hint=lambda unused_index: "",
+        )
 
         parser._ParseMFTEntry(parser_mediator, mft_entry)
 
@@ -379,13 +395,22 @@ class NTFSMFTParserTest(test_lib.ParserTestCase):
         )
 
         # ParseFileObject when get_file_entry raises OSError.
-        fake_mft_file = mock.MagicMock()
-        fake_mft_file.number_of_file_entries = 1
-        fake_mft_file.get_file_entry.side_effect = OSError("bad entry")
-        with mock.patch.object(
-            pyfsntfs, "mft_metadata_file", return_value=fake_mft_file
-        ):
+        fake_mft_file = types.SimpleNamespace(
+            open_file_object=lambda unused_file_object: None,
+            number_of_file_entries=1,
+            get_file_entry=_MakeOSErrorRaiser("bad entry"),
+            close=lambda: None,
+        )
+
+        def _FakeMFTMetadataFile():
+            return fake_mft_file
+
+        original_mft_metadata_file = pyfsntfs.mft_metadata_file
+        pyfsntfs.mft_metadata_file = _FakeMFTMetadataFile
+        try:
             parser.ParseFileObject(parser_mediator, self._CreateFileObject("MFT", b""))
+        finally:
+            pyfsntfs.mft_metadata_file = original_mft_metadata_file
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -461,9 +486,10 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         parser._ParseUSNChangeJournal(parser_mediator, None)
 
         # Truncated USN record raises ParseError.
-        bad_journal = mock.MagicMock()
-        bad_journal.read_usn_record.return_value = b"short"
-        bad_journal.get_offset.return_value = 0
+        bad_journal = types.SimpleNamespace(
+            read_usn_record=lambda: b"short",
+            get_offset=lambda: 0,
+        )
         with self.assertRaises(errors.ParseError):
             parser._ParseUSNChangeJournal(parser_mediator, bad_journal)
 
@@ -487,9 +513,11 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
             )
             + b"\x00\xd8"
         )
-        corrupt_name_journal = mock.MagicMock()
-        corrupt_name_journal.read_usn_record.side_effect = [usn_record_data, b""]
-        corrupt_name_journal.get_offset.return_value = 62
+        usn_records = iter([usn_record_data, b""])
+        corrupt_name_journal = types.SimpleNamespace(
+            read_usn_record=lambda: next(usn_records),
+            get_offset=lambda: 62,
+        )
         parser._ParseUSNChangeJournal(parser_mediator, corrupt_name_journal)
 
         # ParseFileObject with invalid volume produces warning.

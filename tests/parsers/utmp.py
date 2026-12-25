@@ -3,12 +3,20 @@
 
 import types
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import utmp
 
 from tests.parsers import test_lib
+
+
+class _TestUtmpParserWithReadError(utmp.UtmpParser):
+    """Test utmp parser whose _ReadStructureFromFileObject raises ParseError."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromFileObject(self, file_object, file_offset, data_type_map):
+        """Raises ParseError to simulate a structure read failure."""
+        raise errors.ParseError("read error")
 
 
 class UtmpParserTest(test_lib.ParserTestCase):
@@ -360,16 +368,14 @@ class UtmpParserTest(test_lib.ParserTestCase):
         self.assertFalse(parser._IsValidEntry(invalid_entry))
 
         # ParseError inside _CountValidEntries and _GetEntryFormat are skipped.
-        entry_map = parser._GetDataTypeMap("linux_libc6_utmp_entry_32bit_little_endian")
-        with mock.patch.object(
-            parser,
-            "_ReadStructureFromFileObject",
-            side_effect=errors.ParseError("read error"),
-        ):
-            self.assertEqual(
-                parser._CountValidEntries(file_object, entry_map, 384, 768), 0
-            )
-            self.assertEqual(parser._GetEntryFormat(file_object, 768), (None, None))
+        error_parser = _TestUtmpParserWithReadError()
+        entry_map = error_parser._GetDataTypeMap(
+            "linux_libc6_utmp_entry_32bit_little_endian"
+        )
+        self.assertEqual(
+            error_parser._CountValidEntries(file_object, entry_map, 384, 768), 0
+        )
+        self.assertEqual(error_parser._GetEntryFormat(file_object, 768), (None, None))
 
         # File too small raises WrongParser.
         short_file = self._CreateFileObject("short", b"\x00" * 16)

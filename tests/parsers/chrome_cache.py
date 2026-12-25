@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the Chrome Cache files parser."""
 
+import contextlib
 import struct
+import types
 import unittest
-from unittest import mock
 
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -12,6 +13,31 @@ from plaso.lib import errors
 from plaso.parsers import chrome_cache
 
 from tests.parsers import test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", {})
+    has_own_attribute = attribute_name in target_dict
+    if has_own_attribute:
+        original_value = target_dict[attribute_name]
+    else:
+        original_value = None
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
 
 
 class ChromeCacheParserTest(test_lib.ParserTestCase):
@@ -104,10 +130,11 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
             )
 
         # Error while mapping cache address in _ParseIndexTable.
-        with mock.patch.object(
-            index_parser,
-            "_ReadStructureFromByteStream",
-            side_effect=errors.ParseError("bad address"),
+        def _RaiseParseError(*unused_args, **unused_kwargs):
+            raise errors.ParseError("bad address")
+
+        with _PatchAttribute(
+            index_parser, "_ReadStructureFromByteStream", _RaiseParseError
         ):
             with self.assertRaises(errors.ParseError):
                 # pylint: disable=protected-access
@@ -159,8 +186,7 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
         """Tests _ParseCacheEntries, _ParseIndexTable, and ParseFileEntry errors."""
         parser = chrome_cache.ChromeCacheParser()
         storage_writer = self._CreateStorageWriter()
-        fake_mediator_entry = mock.MagicMock(path_spec=None)
-        fake_mediator_entry.name = "index"
+        fake_mediator_entry = types.SimpleNamespace(path_spec=None, name="index")
         parser_mediator = self._CreateParserMediator(
             storage_writer, file_entry=fake_mediator_entry
         )
@@ -176,16 +202,16 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
         cycle_entry.payloads = []
         cycle_entry.next = addr_cycle
 
-        def _FakeParseCacheEntry(file_object, _block_offset):
+        def _FakeParseCacheEntry(file_object, unused_block_offset):
             if file_object == "err_file":
                 raise errors.ParseError("corrupt entry")
             return cycle_entry
 
         # pylint: disable=protected-access
-        with mock.patch.object(
+        with _PatchAttribute(
             parser._data_block_file_parser,
             "ParseCacheEntry",
-            side_effect=_FakeParseCacheEntry,
+            _FakeParseCacheEntry,
         ):
             parser._ParseCacheEntries(
                 parser_mediator,
@@ -201,30 +227,45 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
 
         # Test _ParseIndexTable with parent path_spec, RuntimeError, None entry,
         # and invalid data block file header.
-        file_system = mock.MagicMock()
-        file_system.SplitPath.return_value = ["cache", "index"]
-        file_system.JoinPath.side_effect = lambda parts: "/" + "/".join(parts)
-
-        file_entry = mock.MagicMock()
-        file_entry.path_spec.location = "/cache/index"
-        file_entry.path_spec.parent = mock.MagicMock()
-        file_entry.path_spec.TYPE_INDICATOR = "OS"
-
-        bad_data_entry = mock.MagicMock()
-        bad_data_entry.GetFileObject.return_value = self._CreateFileObject(
-            "data_3", b"bad"
+        file_system = types.SimpleNamespace(
+            SplitPath=lambda unused_path: ["cache", "index"],
+            JoinPath=lambda parts: "/" + "/".join(parts),
         )
 
+        file_entry = types.SimpleNamespace(
+            path_spec=types.SimpleNamespace(
+                location="/cache/index",
+                parent=types.SimpleNamespace(),
+                TYPE_INDICATOR="OS",
+            )
+        )
+
+        bad_data_file_object = self._CreateFileObject("data_3", b"bad")
+        bad_data_entry = types.SimpleNamespace(
+            GetFileObject=lambda: bad_data_file_object
+        )
+
+        open_results = iter([RuntimeError("open error"), None, bad_data_entry])
+
+        def _FakeNewPathSpec(*unused_args, **unused_kwargs):
+            return types.SimpleNamespace()
+
+        def _FakeOpenFileEntry(unused_path_spec):
+            result = next(open_results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
         with (
-            mock.patch.object(
+            _PatchAttribute(
                 path_spec_factory.Factory,
                 "NewPathSpec",
-                return_value=mock.MagicMock(),
+                staticmethod(_FakeNewPathSpec),
             ),
-            mock.patch.object(
+            _PatchAttribute(
                 path_spec_resolver.Resolver,
                 "OpenFileEntry",
-                side_effect=[RuntimeError("open error"), None, bad_data_entry],
+                staticmethod(_FakeOpenFileEntry),
             ),
         ):
             parser._ParseIndexTable(
@@ -235,16 +276,13 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
             )
 
         # ParseFileEntry with None file object -> WrongParser.
-        empty_entry = mock.MagicMock()
-        empty_entry.GetFileObject.return_value = None
+        empty_entry = types.SimpleNamespace(GetFileObject=lambda: None)
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileEntry(parser_mediator, empty_entry)
 
         # ParseFileEntry with invalid index file -> WrongParser.
-        invalid_entry = mock.MagicMock()
-        invalid_entry.GetFileObject.return_value = self._CreateFileObject(
-            "index", b"bad"
-        )
+        invalid_file_object = self._CreateFileObject("index", b"bad")
+        invalid_entry = types.SimpleNamespace(GetFileObject=lambda: invalid_file_object)
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileEntry(parser_mediator, invalid_entry)
 

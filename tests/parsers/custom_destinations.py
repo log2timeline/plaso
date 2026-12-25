@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the .customDestinations-ms file parser."""
 
+import contextlib
 import struct
 import types
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import errors as dfvfs_errors
@@ -14,6 +14,49 @@ from plaso.lib import errors
 from plaso.parsers import custom_destinations
 
 from tests.parsers import test_lib
+
+
+@contextlib.contextmanager
+def _OverrideAttribute(target, attribute_name, value):
+    """Temporarily overrides an attribute on an object, class, or module."""
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is not None:
+        has_own_attribute = attribute_name in target_dict
+        original_value = target_dict[attribute_name] if has_own_attribute else None
+    else:
+        has_own_attribute = True
+        original_value = getattr(target, attribute_name)
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _TestCustomDestinationsParser(custom_destinations.CustomDestinationsParser):
+    """Custom destinations parser with injectable structure reading."""
+
+    def __init__(self, read_structure_callback=None):
+        """Initializes a test custom destinations parser."""
+        super().__init__()
+        self._read_structure_callback = read_structure_callback
+
+    def _ReadStructureFromFileObject(self, file_object, file_offset, data_type_map):
+        """Delegates structure reading to a callback when configured."""
+        if self._read_structure_callback is not None:
+            return self._read_structure_callback(
+                super()._ReadStructureFromFileObject,
+                file_object,
+                file_offset,
+                data_type_map,
+            )
+        return super()._ReadStructureFromFileObject(
+            file_object, file_offset, data_type_map
+        )
 
 
 class CustomDestinationsParserTest(test_lib.ParserTestCase):
@@ -210,13 +253,19 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
             parser.ParseFileObject(parser_mediator, file_object)
 
         # _ParseCategoryHeader rejects category_type > 2 directly.
-        with mock.patch.object(
-            parser,
-            "_ReadStructureFromFileObject",
-            return_value=(types.SimpleNamespace(category_type=5), 4),
+        def _ReturnInvalidCategoryHeader(
+            unused_original_read,
+            unused_file_obj,
+            unused_offset,
+            unused_data_type_map,
         ):
-            with self.assertRaises(errors.ParseError):
-                parser._ParseCategoryHeader(file_object, 0)
+            return types.SimpleNamespace(category_type=5), 4
+
+        test_parser = _TestCustomDestinationsParser(
+            read_structure_callback=_ReturnInvalidCategoryHeader
+        )
+        with self.assertRaises(errors.ParseError):
+            test_parser._ParseCategoryHeader(file_object, 0)
 
         # Category claiming 1 entry with < 16 bytes remaining breaks to footer.
         short_remaining = struct.pack("<IIIII", 2, 1, 0, 2, 1) + b"\xab\xfb\xbf\xba"
@@ -254,17 +303,16 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
         parser_mediator = self._CreateParserMediator(
             storage_writer, file_entry=file_entry
         )
-        original_read = parser._ReadStructureFromFileObject
 
-        def _ReadSideEffect(file_obj, offset, data_type_map):
+        def _ReadSideEffect(original_read, file_obj, offset, data_type_map):
             if data_type_map.name == "custom_entry_header":
                 raise errors.ParseError("bad entry header")
             return original_read(file_obj, offset, data_type_map)
 
-        with mock.patch.object(
-            parser, "_ReadStructureFromFileObject", side_effect=_ReadSideEffect
-        ):
-            parser.ParseFileObject(parser_mediator, file_object)
+        test_parser = _TestCustomDestinationsParser(
+            read_structure_callback=_ReadSideEffect
+        )
+        test_parser.ParseFileObject(parser_mediator, file_object)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
@@ -283,10 +331,14 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
         parser_mediator = self._CreateParserMediator(
             storage_writer, file_entry=file_entry
         )
-        with mock.patch.object(
+
+        def _FailOpenFileObject(unused_path_spec, **unused_kwargs):
+            raise dfvfs_errors.BackEndError("cannot open")
+
+        with _OverrideAttribute(
             resolver.Resolver,
             "OpenFileObject",
-            side_effect=dfvfs_errors.BackEndError("cannot open"),
+            staticmethod(_FailOpenFileObject),
         ):
             result = parser._ParseLNKFile(parser_mediator, file_entry, 4, 16)
         self.assertEqual(result, 0)

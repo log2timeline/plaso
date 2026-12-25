@@ -4,7 +4,6 @@
 import os
 import sys
 import unittest
-from unittest import mock
 
 from plaso.cli import tools
 from plaso.cli.helpers import artifact_definitions
@@ -105,15 +104,27 @@ Test argument parser.
         test_tool._data_location = "/nonexistent/data"
         options = cli_test_lib.TestOptions()
 
-        with (
-            mock.patch("os.path.exists", return_value=False),
-            mock.patch.dict(os.environ, {"VIRTUAL_ENV": "/nonexistent/venv"}),
-            mock.patch("sys.prefix", "/custom/prefix"),
-        ):
+        def _FalseExists(unused_path):
+            return False
+
+        original_path_exists = os.path.exists
+        original_prefix = sys.prefix
+        original_virtual_env = os.environ.get("VIRTUAL_ENV")
+        os.path.exists = _FalseExists
+        os.environ["VIRTUAL_ENV"] = "/nonexistent/venv"
+        sys.prefix = "/custom/prefix"
+        try:
             with self.assertRaises(errors.BadConfigOption):
                 artifact_definitions.ArtifactDefinitionsArgumentsHelper.ParseOptions(
                     options, test_tool
                 )
+        finally:
+            os.path.exists = original_path_exists
+            sys.prefix = original_prefix
+            if original_virtual_env is None:
+                os.environ.pop("VIRTUAL_ENV", None)
+            else:
+                os.environ["VIRTUAL_ENV"] = original_virtual_env
 
         # Non-existent custom artifact definitions path.
         test_tool = tools.CLITool()

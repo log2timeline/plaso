@@ -2,8 +2,8 @@
 """Tests for the Chrome Preferences file parser."""
 
 import json
+import types
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import chrome_preferences
@@ -84,8 +84,7 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
         """Tests error handling and edge cases in ChromePreferencesParser."""
         parser = chrome_preferences.ChromePreferencesParser()
         storage_writer = self._CreateStorageWriter()
-        fake_mediator_entry = mock.MagicMock(path_spec=None)
-        fake_mediator_entry.name = "Preferences"
+        fake_mediator_entry = types.SimpleNamespace(name="Preferences", path_spec=None)
         parser_mediator = self._CreateParserMediator(
             storage_writer, file_entry=fake_mediator_entry
         )
@@ -104,11 +103,18 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
             )
 
         # OSError from json.loads -> WrongParser.
-        with mock.patch.object(json, "loads", side_effect=OSError("read error")):
+        def _FailJsonLoads(unused_content):
+            raise OSError("read error")
+
+        original_json_loads = json.loads
+        try:
+            json.loads = _FailJsonLoads
             with self.assertRaises(errors.WrongParser):
                 parser.ParseFileObject(
                     parser_mediator, self._CreateFileObject("Preferences", b"{}")
                 )
+        finally:
+            json.loads = original_json_loads
 
         # Missing required keys -> WrongParser.
         with self.assertRaises(errors.WrongParser):

@@ -2,13 +2,13 @@
 """Tests for Microsoft OneDrive log file parser."""
 
 import base64
-import io
 import json
 import struct
 import unittest
-from unittest import mock
 
 import pycaes
+
+from dfvfs.helpers import fake_file_system_builder
 
 from plaso.lib import errors
 from plaso.parsers import onedrive
@@ -102,10 +102,11 @@ class OneDriveTest(test_lib.ParserTestCase):
         parser_mediator = self._CreateParserMediator(storage_writer)
 
         def _MakeFileEntry(content):
-            file_entry = mock.MagicMock()
-            file_entry.name = "general.keystore"
-            file_entry.GetFileObject.return_value = io.BytesIO(content)
-            return file_entry
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            file_system_builder.AddFile("/general.keystore", content)
+            return file_system_builder.file_system.GetFileEntryByPath(
+                "/general.keystore"
+            )
 
         # Valid 32-byte key.
         encoded_key = base64.b64encode(self._AES_KEY).decode("ascii")
@@ -198,26 +199,11 @@ class OneDriveTest(test_lib.ParserTestCase):
         parser_mediator = self._CreateParserMediator(storage_writer)
 
         def _MakeFileEntry(data, keystore_content=None):
-            file_entry = mock.MagicMock()
-            file_entry.size = len(data)
-            file_entry.GetFileObject.return_value = self._CreateFileObject(
-                "test.odl", data
-            )
-            parent_entry = mock.MagicMock()
-            keystore_entry = None
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            file_system_builder.AddFile("/test.odl", data)
             if keystore_content is not None:
-                keystore_entry = mock.MagicMock()
-                keystore_entry.name = "general.keystore"
-                keystore_entry.GetFileObject.return_value = io.BytesIO(keystore_content)
-
-            def _GetSubEntry(name):
-                if name == "general.keystore":
-                    return keystore_entry
-                return None
-
-            parent_entry.GetSubFileEntryByName.side_effect = _GetSubEntry
-            file_entry.GetParentFileEntry.return_value = parent_entry
-            return file_entry
+                file_system_builder.AddFile("/general.keystore", keystore_content)
+            return file_system_builder.file_system.GetFileEntryByPath("/test.odl")
 
         # Invalid file header -> WrongParser.
         with self.assertRaises(errors.WrongParser):

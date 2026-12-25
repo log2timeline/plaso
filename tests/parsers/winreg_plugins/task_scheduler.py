@@ -3,7 +3,6 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import fake as dfwinreg_fake
@@ -12,6 +11,17 @@ from plaso.lib import errors
 from plaso.parsers.winreg_plugins import task_scheduler
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _TestTaskCachePluginWithReadError(task_scheduler.TaskCacheWindowsRegistryPlugin):
+    """Test TaskCache plugin whose _ReadStructureFromByteStream fails."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises ParseError to simulate corrupt DynamicInfo data."""
+        raise errors.ParseError("corrupt dynamic info")
 
 
 class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
@@ -146,12 +156,8 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         self.assertIsNotNone(event_data.unknown_time)
 
         # DynamicInfo parse error sets corrupted=True and emits a warning.
-        with mock.patch.object(
-            plugin,
-            "_ReadStructureFromByteStream",
-            side_effect=errors.ParseError("corrupt dynamic info"),
-        ):
-            storage_writer = self._ParseKeyWithPlugin(task_cache_key, plugin)
+        error_plugin = _TestTaskCachePluginWithReadError()
+        storage_writer = self._ParseKeyWithPlugin(task_cache_key, error_plugin)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
         )

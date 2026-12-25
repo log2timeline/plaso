@@ -3,7 +3,6 @@
 
 import codecs
 import unittest
-from unittest import mock
 
 from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import fake as dfwinreg_fake
@@ -12,6 +11,17 @@ from plaso.lib import errors
 from plaso.parsers.winreg_plugins import userassist
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _TestUserAssistPluginWithReadError(userassist.UserAssistPlugin):
+    """Test UserAssist plugin whose _ReadStructureFromByteStream fails."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises ParseError to simulate a corrupt UserAssist entry."""
+        raise errors.ParseError("corrupt entry")
 
 
 class UserAssistPluginTest(test_lib.RegistryPluginTestCase):
@@ -214,12 +224,8 @@ class UserAssistPluginTest(test_lib.RegistryPluginTestCase):
         )
         key_with_count.AddSubkey("Count", count_subkey)
 
-        with mock.patch.object(
-            plugin,
-            "_ReadStructureFromByteStream",
-            side_effect=errors.ParseError("corrupt entry"),
-        ):
-            storage_writer = self._ParseKeyWithPlugin(key_with_count, plugin)
+        error_plugin = _TestUserAssistPluginWithReadError()
+        storage_writer = self._ParseKeyWithPlugin(key_with_count, error_plugin)
 
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3

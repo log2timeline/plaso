@@ -2,7 +2,6 @@
 """Tests for the preprocess plugins manager."""
 
 import unittest
-from unittest import mock
 
 from artifacts import reader as artifacts_reader
 from artifacts import registry as artifacts_registry
@@ -78,6 +77,22 @@ class _FailingWindowsRegistryPlugin(
         raise errors.PreProcessFail("reg failure")
 
 
+class _TestNoneFileObjectFileEntry:
+    """File entry stub whose GetFileObject returns None."""
+
+    def GetFileObject(self):
+        """Returns None."""
+        return None
+
+
+class _TestFailingPathResolver:
+    """Windows path resolver stub that raises BackEndError."""
+
+    def ResolvePath(self, unused_path):
+        """Raises dfVFS BackEndError."""
+        raise dfvfs_errors.BackEndError("backend boom")
+
+
 class FileSystemWinRegistryFileReaderTest(shared_test_lib.BaseTestCase):
     """Tests for FileSystemWinRegistryFileReader."""
 
@@ -103,17 +118,23 @@ class FileSystemWinRegistryFileReaderTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(reader._OpenPathSpec(missing_spec))
 
         # File entry returning None for GetFileObject() -> returns None.
-        fake_entry = mock.MagicMock()
-        fake_entry.GetFileObject.return_value = None
-        with mock.patch.object(
-            file_system_builder.file_system,
-            "GetFileEntryByPathSpec",
-            return_value=fake_entry,
-        ):
+        fake_entry = _TestNoneFileObjectFileEntry()
+
+        def _ReturnFakeEntry(unused_path_spec):
+            """Returns the fake file entry."""
+            return fake_entry
+
+        original_get_file_entry = file_system_builder.file_system.GetFileEntryByPathSpec
+        file_system_builder.file_system.GetFileEntryByPathSpec = _ReturnFakeEntry
+        try:
             self.assertIsNone(
                 reader._OpenPathSpec(
                     fake_path_spec.FakePathSpec(location="/Windows/System32/config")
                 )
+            )
+        finally:
+            file_system_builder.file_system.GetFileEntryByPathSpec = (
+                original_get_file_entry
             )
 
         # Invalid REGF file logs warning and returns None.
@@ -124,9 +145,17 @@ class FileSystemWinRegistryFileReaderTest(shared_test_lib.BaseTestCase):
             self.assertIsNone(reader._OpenPathSpec(invalid_spec))
 
         # Valid REGF file returns opened registry file.
-        with mock.patch("dfwinreg.regf.REGFWinRegistryFile.Open", return_value=None):
-            reg_file = reader._OpenPathSpec(invalid_spec)
+        test_file_path = self._GetTestFilePath(["NTUSER-RunTests.DAT"])
+        self._SkipIfPathNotExists(test_file_path)
+        file_system_builder.AddFileReadData(
+            "/Windows/System32/config/VALID", test_file_path
+        )
+        valid_spec = fake_path_spec.FakePathSpec(
+            location="/Windows/System32/config/VALID"
+        )
+        reg_file = reader._OpenPathSpec(valid_spec)
         self.assertIsNotNone(reg_file)
+        reg_file.Close()
 
         # Environment variables filtering and BackEndError handling in Open().
         env_vars = [
@@ -142,13 +171,13 @@ class FileSystemWinRegistryFileReaderTest(shared_test_lib.BaseTestCase):
             mount_point,
             environment_variables=env_vars,
         )
-        with mock.patch.object(
-            reader._path_resolver,
-            "ResolvePath",
-            side_effect=dfvfs_errors.BackEndError("backend boom"),
-        ):
+        original_path_resolver = reader._path_resolver
+        reader._path_resolver = _TestFailingPathResolver()
+        try:
             with self.assertLogs("preprocessors", level="WARNING"):
                 self.assertIsNone(reader.Open("%SystemRoot%\\System32\\config\\SYSTEM"))
+        finally:
+            reader._path_resolver = original_path_resolver
 
 
 class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):

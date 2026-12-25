@@ -1,17 +1,146 @@
 #!/usr/bin/env python3
 """Tests for the multi-processing base process."""
 
+import logging
 import os
+import random
 import signal
 import sys
+import time
+import types
 import unittest
-from unittest import mock
 
 from plaso.engine import configurations
+from plaso.lib import loggers
 from plaso.multi_process import base_process
 from plaso.multi_process import plaso_xmlrpc
 
 from tests import test_lib as shared_test_lib
+
+
+class _AttributePatch:
+    """Context manager that temporarily replaces an attribute."""
+
+    def __init__(self, target, attribute_name, value):
+        """Initializes an attribute patch.
+
+        Args:
+          target (object): object or module whose attribute is replaced.
+          attribute_name (str): name of the attribute to replace.
+          value (object): temporary replacement value.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._had_attribute = False
+        self._original_value = None
+        self._target = target
+        self._value = value
+
+    def __enter__(self):
+        """Replaces the attribute."""
+        target_dict = getattr(self._target, "__dict__", None)
+        if target_dict is not None:
+            self._had_attribute = self._attribute_name in target_dict
+            if self._had_attribute:
+                self._original_value = target_dict[self._attribute_name]
+        else:
+            self._had_attribute = True
+            self._original_value = getattr(self._target, self._attribute_name)
+        setattr(self._target, self._attribute_name, self._value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        if self._had_attribute:
+            setattr(self._target, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target, self._attribute_name)
+
+
+class TestProfile:
+    """cProfile.Profile stand-in for testing.
+
+    Attributes:
+      disabled (bool): True if disable was called.
+      dumped_paths (list[str]): paths passed to dump_stats.
+      enabled (bool): True if enable was called.
+      runcall_targets (list[object]): callables passed to runcall.
+    """
+
+    # The method names match those of cProfile.Profile.
+    # pylint: disable=invalid-name
+
+    def __init__(self):
+        """Initializes a profile stand-in."""
+        super().__init__()
+        self.disabled = False
+        self.dumped_paths = []
+        self.enabled = False
+        self.runcall_targets = []
+
+    def disable(self):
+        """Records disabling the profiler."""
+        self.disabled = True
+
+    def dump_stats(self, file_path):
+        """Records dumping profile statistics.
+
+        Args:
+          file_path (str): path where statistics would be written.
+        """
+        self.dumped_paths.append(file_path)
+
+    def enable(self):
+        """Records enabling the profiler."""
+        self.enabled = True
+
+    def runcall(self, func, *unused_args, **unused_kwargs):
+        """Records the callable passed to runcall.
+
+        Args:
+          func (function): function to run.
+        """
+        self.runcall_targets.append(func)
+
+
+class TestRPCServer:
+    """RPC server stand-in for testing.
+
+    Attributes:
+      start_calls (list[tuple[str, int]]): recorded (hostname, port) arguments
+          passed to Start.
+      stopped (bool): True if Stop was called.
+    """
+
+    def __init__(self, start_results=None):
+        """Initializes an RPC server stand-in.
+
+        Args:
+          start_results (Optional[list[bool]]): sequence of return values for
+              Start. When exhausted or None, Start returns False.
+        """
+        super().__init__()
+        self._start_results = list(start_results) if start_results else []
+        self.start_calls = []
+        self.stopped = False
+
+    def Start(self, hostname, port):
+        """Records a start attempt and returns the next configured result.
+
+        Args:
+          hostname (str): hostname or IP address to bind to.
+          port (int): port to bind to.
+
+        Returns:
+          bool: True if the server started successfully.
+        """
+        self.start_calls.append((hostname, port))
+        if self._start_results:
+            return self._start_results.pop(0)
+        return False
+
+    def Stop(self):
+        """Records that the server was stopped."""
+        self.stopped = True
 
 
 class TestProcess(base_process.MultiProcessBaseProcess):
@@ -166,15 +295,24 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         test_process._pid = 12345
         test_process._original_sigsegv_handler = signal.SIG_DFL
 
+        signal_calls = []
+        kill_calls = []
+
+        def _RecordSignal(signal_number, handler):
+            signal_calls.append((signal_number, handler))
+
+        def _RecordKill(pid, signal_number):
+            kill_calls.append((pid, signal_number))
+
         with (
-            mock.patch("signal.signal") as mock_signal,
-            mock.patch("os.kill") as mock_kill,
+            _AttributePatch(signal, "signal", _RecordSignal),
+            _AttributePatch(os, "kill", _RecordKill),
         ):
             test_process._SigSegvHandler(signal.SIGSEGV, None)
 
         self.assertTrue(test_process.critical_error_handled)
-        mock_signal.assert_called_once_with(signal.SIGSEGV, signal.SIG_DFL)
-        mock_kill.assert_called_once_with(12345, signal.SIGSEGV)
+        self.assertEqual(signal_calls, [(signal.SIGSEGV, signal.SIG_DFL)])
+        self.assertEqual(kill_calls, [(12345, signal.SIGSEGV)])
 
     def testStartProcessStatusRPCServerPidPortAndRetries(self):
         """Tests _StartProcessStatusRPCServer with PID port, retry, and failure."""
@@ -184,28 +322,39 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         test_process = TestProcess(configuration, name="TestBase")
         test_process._pid = 20000
 
-        mock_server = mock.MagicMock()
-        mock_server.Start.side_effect = [False, False, True]
+        fake_server = TestRPCServer(start_results=[False, False, True])
+
+        def _CreateRPCServer(unused_callback):
+            return fake_server
+
+        def _FixedRandint(unused_low, unused_high):
+            return 30000
 
         with (
-            mock.patch.object(
-                plaso_xmlrpc, "XMLProcessStatusRPCServer", return_value=mock_server
+            _AttributePatch(
+                plaso_xmlrpc, "XMLProcessStatusRPCServer", _CreateRPCServer
             ),
-            mock.patch("random.randint", return_value=30000),
+            _AttributePatch(random, "randint", _FixedRandint),
         ):
             test_process._StartProcessStatusRPCServer()
 
-        self.assertIs(test_process._rpc_server, mock_server)
+        self.assertIs(test_process._rpc_server, fake_server)
         self.assertEqual(test_process.rpc_port.value, 30000)
+        self.assertEqual(
+            fake_server.start_calls,
+            [("localhost", 20000), ("localhost", 30000), ("localhost", 30000)],
+        )
 
         # All attempts fail -> _rpc_server reset to None.
         test_process_fail = TestProcess(configuration, name="TestBaseFail")
         test_process_fail._pid = 100
-        mock_server_fail = mock.MagicMock()
-        mock_server_fail.Start.return_value = False
+        fake_server_fail = TestRPCServer()
 
-        with mock.patch.object(
-            plaso_xmlrpc, "XMLProcessStatusRPCServer", return_value=mock_server_fail
+        def _CreateFailingRPCServer(unused_callback):
+            return fake_server_fail
+
+        with _AttributePatch(
+            plaso_xmlrpc, "XMLProcessStatusRPCServer", _CreateFailingRPCServer
         ):
             test_process_fail._StartProcessStatusRPCServer()
 
@@ -222,15 +371,20 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(test_process._rpc_server)
 
         # Calling when RPC server is running waits, stops, and resets state.
-        mock_server = mock.MagicMock()
-        test_process._rpc_server = mock_server
+        fake_server = TestRPCServer()
+        test_process._rpc_server = fake_server
         test_process.rpc_port.value = 12345
 
-        with mock.patch.object(test_process, "_WaitForStatusNotRunning") as mock_wait:
+        wait_calls = []
+
+        def _RecordWait():
+            wait_calls.append(True)
+
+        with _AttributePatch(test_process, "_WaitForStatusNotRunning", _RecordWait):
             test_process._StopProcessStatusRPCServer()
 
-        mock_wait.assert_called_once()
-        mock_server.Stop.assert_called_once()
+        self.assertEqual(len(wait_calls), 1)
+        self.assertTrue(fake_server.stopped)
         self.assertIsNone(test_process._rpc_server)
         self.assertEqual(test_process.rpc_port.value, 0)
 
@@ -277,16 +431,22 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         configuration = configurations.ProcessingConfiguration()
         test_process = TestProcess(configuration, name="TestBase")
 
-        with mock.patch("time.sleep") as mock_sleep:
+        sleep_calls = []
+
+        def _RecordSleep(seconds):
+            sleep_calls.append(seconds)
+
+        with _AttributePatch(time, "sleep", _RecordSleep):
             test_process._status_is_running = False
             test_process._WaitForStatusNotRunning()
-            mock_sleep.assert_called_once_with(2.0)
+            self.assertEqual(sleep_calls, [2.0])
 
-        with mock.patch("time.sleep") as mock_sleep:
+        sleep_calls = []
+        with _AttributePatch(time, "sleep", _RecordSleep):
             test_process._status_is_running = True
             test_process._WaitForStatusNotRunning()
             # 2.0 + 6 * 0.5 = 5.0 == _PROCESS_JOIN_TIMEOUT
-            self.assertGreater(mock_sleep.call_count, 1)
+            self.assertGreater(len(sleep_calls), 1)
 
     def testRunAndRunProcess(self):
         """Tests the run and _RunProcess functions."""
@@ -295,47 +455,87 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
             configuration, enable_sigsegv_handler=True, name="TestBase"
         )
 
+        signal_calls = []
+        configure_logging_calls = []
+        shutdown_calls = []
+        start_rpc_calls = []
+        stop_rpc_calls = []
+        main_calls = []
+
+        def _RecordSignal(signal_number, handler):
+            signal_calls.append((signal_number, handler))
+
+        def _RecordConfigureLogging(**kwargs):
+            configure_logging_calls.append(kwargs)
+
+        def _RecordShutdown():
+            shutdown_calls.append(True)
+
+        def _RecordStartRPC():
+            start_rpc_calls.append(True)
+
+        def _RecordStopRPC():
+            stop_rpc_calls.append(True)
+
+        def _RecordMain():
+            main_calls.append(True)
+
         with (
-            mock.patch("signal.signal") as mock_signal,
-            mock.patch("plaso.lib.loggers.ConfigureLogging") as mock_config_logging,
-            mock.patch("logging.shutdown") as mock_shutdown,
-            mock.patch.object(
-                test_process, "_StartProcessStatusRPCServer"
-            ) as mock_start_rpc,
-            mock.patch.object(
-                test_process, "_StopProcessStatusRPCServer"
-            ) as mock_stop_rpc,
-            mock.patch.object(test_process, "_Main") as mock_main,
+            _AttributePatch(signal, "signal", _RecordSignal),
+            _AttributePatch(loggers, "ConfigureLogging", _RecordConfigureLogging),
+            _AttributePatch(logging, "shutdown", _RecordShutdown),
+            _AttributePatch(
+                test_process, "_StartProcessStatusRPCServer", _RecordStartRPC
+            ),
+            _AttributePatch(
+                test_process, "_StopProcessStatusRPCServer", _RecordStopRPC
+            ),
+            _AttributePatch(test_process, "_Main", _RecordMain),
         ):
             test_process.run()
 
-        self.assertEqual(mock_signal.call_count, 3)
-        mock_config_logging.assert_called_once()
-        mock_start_rpc.assert_called_once()
-        mock_main.assert_called_once()
-        mock_stop_rpc.assert_called_once()
-        mock_shutdown.assert_called_once()
+        self.assertEqual(len(signal_calls), 3)
+        self.assertEqual(len(configure_logging_calls), 1)
+        self.assertEqual(len(start_rpc_calls), 1)
+        self.assertEqual(len(main_calls), 1)
+        self.assertEqual(len(stop_rpc_calls), 1)
+        self.assertEqual(len(shutdown_calls), 1)
         self.assertFalse(test_process._status_is_running)
 
         # Test run() when _lsprof is in sys.modules (cProfile path).
-        mock_profile_instance = mock.MagicMock()
-        mock_cprofile = mock.MagicMock()
-        mock_cprofile.Profile.return_value = mock_profile_instance
+        fake_profile = TestProfile()
 
-        with (
-            mock.patch.dict(
-                sys.modules, {"_lsprof": mock.MagicMock(), "cProfile": mock_cprofile}
-            ),
-            mock.patch.object(test_process, "_RunProcess") as mock_run_process,
-        ):
-            test_process.run()
+        def _CreateProfile():
+            return fake_profile
 
-        mock_profile_instance.enable.assert_called_once()
-        mock_profile_instance.runcall.assert_called_once_with(mock_run_process)
-        mock_profile_instance.disable.assert_called_once()
-        mock_profile_instance.dump_stats.assert_called_once_with(
-            "TestBase-profile.output"
-        )
+        fake_cprofile = types.SimpleNamespace(Profile=_CreateProfile)
+
+        def _RecordRunProcess():
+            return
+
+        sentinel = object()
+        original_lsprof = sys.modules.get("_lsprof", sentinel)
+        original_cprofile = sys.modules.get("cProfile", sentinel)
+        sys.modules["_lsprof"] = types.SimpleNamespace()
+        sys.modules["cProfile"] = fake_cprofile
+        try:
+            with _AttributePatch(test_process, "_RunProcess", _RecordRunProcess):
+                test_process.run()
+        finally:
+            if original_lsprof is sentinel:
+                sys.modules.pop("_lsprof", None)
+            else:
+                sys.modules["_lsprof"] = original_lsprof
+
+            if original_cprofile is sentinel:
+                sys.modules.pop("cProfile", None)
+            else:
+                sys.modules["cProfile"] = original_cprofile
+
+        self.assertTrue(fake_profile.enabled)
+        self.assertEqual(fake_profile.runcall_targets, [_RecordRunProcess])
+        self.assertTrue(fake_profile.disabled)
+        self.assertEqual(fake_profile.dumped_paths, ["TestBase-profile.output"])
 
 
 if __name__ == "__main__":

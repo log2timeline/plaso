@@ -6,7 +6,6 @@ import collections
 import os
 import platform
 import unittest
-from unittest import mock
 
 from dfvfs.resolver import resolver as dfvfs_resolver
 
@@ -24,6 +23,45 @@ from plaso.storage.sqlite import sqlite_file
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class TestLog2TimelineTool(log2timeline_tool.Log2TimelineTool):
+    """Log2TimelineTool for testing."""
+
+    def __init__(self, output_writer=None):
+        """Initializes a CLI tool.
+
+        Args:
+          output_writer (Optional[CLIOutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(output_writer=output_writer)
+        self.generate_storage_file_name_override = None
+        self.print_user_warning_calls = []
+        self.wait_user_warning_calls = 0
+
+    def _GenerateStorageFileName(self):
+        """Generates a name for the storage file.
+
+        Returns:
+          str: path of the storage file.
+        """
+        if self.generate_storage_file_name_override is not None:
+            return self.generate_storage_file_name_override
+        return super()._GenerateStorageFileName()
+
+    def _PrintUserWarning(self, warning_text):
+        """Records a user warning without writing to stderr.
+
+        Args:
+          warning_text (str): text used to warn the user.
+        """
+        self.print_user_warning_calls.append(warning_text)
+        self._has_user_warning = True
+
+    def _WaitUserWarning(self):
+        """Records a wait user warning call without sleeping."""
+        self.wait_user_warning_calls += 1
 
 
 class Log2TimelineToolTest(test_lib.CLIToolTestCase):
@@ -154,28 +192,27 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         self.assertTrue(output.startswith("ERROR: Missing source path.\n\nusage: "))
 
         # Test UnicodeEncodeError while parsing arguments.
-        with mock.patch.object(
-            argparse.ArgumentParser,
-            "parse_args",
-            side_effect=UnicodeEncodeError("ascii", "", 0, 1, "encoding error"),
-        ):
+        def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        original_parse_args = argparse.ArgumentParser.parse_args
+        argparse.ArgumentParser.parse_args = _RaiseUnicodeEncodeError
+        try:
             result = test_tool.ParseArguments(["--help"])
+        finally:
+            argparse.ArgumentParser.parse_args = original_parse_args
         self.assertFalse(result)
         output = output_writer.ReadOutput()
         self.assertIn("usage:", output)
 
         # Test successful ParseArguments with ASCII preferred encoding warning.
-        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
+        test_tool = TestLog2TimelineTool(output_writer=output_writer)
         test_tool.preferred_encoding = "ascii"
-        with (
-            mock.patch.object(test_tool, "_PrintUserWarning") as mock_warn,
-            mock.patch.object(test_tool, "_WaitUserWarning") as mock_wait,
-        ):
-            result = test_tool.ParseArguments(["--info"])
+        result = test_tool.ParseArguments(["--info"])
         self.assertTrue(result)
         self.assertTrue(test_tool.show_info)
-        mock_warn.assert_called_once()
-        mock_wait.assert_called_once()
+        self.assertEqual(len(test_tool.print_user_warning_calls), 1)
+        self.assertEqual(test_tool.wait_user_warning_calls, 1)
 
     def testParseOptions(self):
         """Tests the ParseOptions function."""
@@ -244,10 +281,10 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         self.assertTrue(test_tool._storage_file_path.endswith("-testdir.plaso"))
 
         # Test empty generated storage filename raises BadConfigOption.
-        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
-        with mock.patch.object(test_tool, "_GenerateStorageFileName", return_value=""):
-            with self.assertRaises(errors.BadConfigOption):
-                test_tool.ParseOptions(options)
+        test_tool = TestLog2TimelineTool(output_writer=output_writer)
+        test_tool.generate_storage_file_name_override = ""
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ParseOptions(options)
 
         # Test unsupported serializer format raises BadConfigOption.
         options.storage_file = "storage.plaso"

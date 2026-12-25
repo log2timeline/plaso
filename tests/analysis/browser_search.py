@@ -4,7 +4,6 @@
 import collections
 import re
 import unittest
-from unittest import mock
 
 from plaso.analysis import browser_search
 from plaso.containers import reports
@@ -293,7 +292,15 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
 
     def testExamineEventMissingCallbackAndDecodeError(self):
         """Tests missing callback warning and unquote TypeError handling."""
-        plugin = browser_search.BrowserSearchPlugin()
+
+        class _BrokenCallbackBrowserSearchPlugin(browser_search.BrowserSearchPlugin):
+            """Browser search plugin with a missing callback for testing."""
+
+            _URL_FILTERS = frozenset(
+                [("Broken", re.compile(r"google\.com"), "_NonExistentCallback")]
+            )
+
+        plugin = _BrokenCallbackBrowserSearchPlugin()
 
         event_values_list = [
             {
@@ -304,13 +311,8 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
             }
         ]
 
-        with mock.patch.object(
-            plugin,
-            "_URL_FILTERS",
-            frozenset([("Broken", re.compile(r"google\.com"), "_NonExistentCallback")]),
-        ):
-            with self.assertLogs("analysis", level="WARNING") as context_manager:
-                self._AnalyzeEvents(event_values_list, plugin)
+        with self.assertLogs("analysis", level="WARNING") as context_manager:
+            self._AnalyzeEvents(event_values_list, plugin)
 
         self.assertTrue(
             any(
@@ -319,12 +321,16 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
             )
         )
 
+        def _RaiseTypeError(unused_value):
+            raise TypeError("bad type")
+
         plugin = browser_search.BrowserSearchPlugin()
-        with mock.patch(
-            "plaso.analysis.browser_search.urlparse.unquote",
-            side_effect=TypeError("bad type"),
-        ):
+        original_unquote = browser_search.urlparse.unquote
+        browser_search.urlparse.unquote = _RaiseTypeError
+        try:
             storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+        finally:
+            browser_search.urlparse.unquote = original_unquote
 
         warnings = list(storage_writer.GetAttributeContainers("analysis_warning"))
         self.assertEqual(len(warnings), 1)

@@ -2,7 +2,6 @@
 """Tests for the Opera browser history parsers."""
 
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import text_file
 
@@ -85,6 +84,12 @@ class OperaTypedParserTest(test_lib.ParserTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 2)
+
+
+class _TestOperaGlobalHistoryParser(opera.OperaGlobalHistoryParser):
+    """Test Opera global history parser with no default encoding."""
+
+    _ENCODING = None
 
 
 class OperaGlobalParserTest(test_lib.ParserTestCase):
@@ -222,11 +227,11 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
         # Valid first record with distinct title, negative popularity index,
         # and fallback to parser_mediator.GetCodePage() when _ENCODING is None.
         valid_record = b"Custom Title\nhttp://example.com\n1384209946\n-1\n"
-        with mock.patch.object(parser, "_ENCODING", None):
-            parser.ParseFileObject(
-                parser_mediator,
-                self._CreateFileObject("global_history.dat", valid_record),
-            )
+        test_parser = _TestOperaGlobalHistoryParser()
+        test_parser.ParseFileObject(
+            parser_mediator,
+            self._CreateFileObject("global_history.dat", valid_record),
+        )
 
         # Valid first record with non-negative popularity index ("Last Visit").
         self.assertTrue(

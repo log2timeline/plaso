@@ -4,8 +4,8 @@
 import argparse
 import json
 import os
+import types
 import unittest
-from unittest import mock
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
@@ -93,25 +93,113 @@ class TestFakeFileSystem:
         ]
 
 
+class _AttributeOverride:
+    """Context manager to temporarily override an attribute on an object."""
+
+    def __init__(self, target_object, attribute_name, replacement_value):
+        """Initializes an attribute override context manager.
+
+        Args:
+          target_object (object): object on which to override the attribute.
+          attribute_name (str): name of the attribute to override.
+          replacement_value (object): temporary value for the attribute.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._has_own_attribute = False
+        self._original_value = None
+        self._replacement_value = replacement_value
+        self._target_object = target_object
+
+    def __enter__(self):
+        """Overrides the target attribute."""
+        object_dict = getattr(self._target_object, "__dict__", None)
+        self._has_own_attribute = (
+            object_dict is not None and self._attribute_name in object_dict
+        )
+        if self._has_own_attribute:
+            self._original_value = object_dict[self._attribute_name]
+        else:
+            self._original_value = getattr(self._target_object, self._attribute_name)
+
+        setattr(self._target_object, self._attribute_name, self._replacement_value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        object_dict = getattr(self._target_object, "__dict__", None)
+        if self._has_own_attribute or object_dict is None:
+            setattr(self._target_object, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target_object, self._attribute_name)
+
+
+class _TestFindSpec:
+    """Minimal find specification stub for testing."""
+
+    def __init__(self, matches=True):
+        """Initializes a test find specification.
+
+        Args:
+          matches (Optional[bool]): value returned by CompareLocation.
+        """
+        super().__init__()
+        self._matches = matches
+
+    def CompareLocation(self, unused_file_entry):
+        """Compares the location of a file entry.
+
+        Returns:
+          bool: True if the file entry matches.
+        """
+        return self._matches
+
+
 class TestFakeFileEntry:
     """A minimal file entry for testing.
 
     Attributes:
+      data_streams (list[object]): data streams of the file entry.
       path_spec (PathSpec): path specification of the file entry.
     """
 
-    def __init__(self, path_spec, path_segments=None):
+    def __init__(
+        self,
+        path_spec,
+        data_streams=None,
+        file_object=None,
+        is_file=True,
+        path_segments=None,
+    ):
         """Initializes a fake file entry.
 
         Args:
           path_spec (PathSpec): path specification of the file entry.
+          data_streams (Optional[list[object]]): data streams of the file entry.
+          file_object (Optional[object]): file-like object returned by
+              GetFileObject.
+          is_file (Optional[bool]): value returned by IsFile.
           path_segments (Optional[list[str]]): path segments to return for the
               location of the path specification, where None indicates that
               the location should be split on "/".
         """
         super().__init__()
+        self._file_object = file_object
+        self._is_file = is_file
         self._path_segments = path_segments
+        self.data_streams = data_streams if data_streams is not None else []
         self.path_spec = path_spec
+
+    def GetFileObject(self, data_stream_name=""):
+        """Retrieves a file-like object for a data stream.
+
+        Args:
+          data_stream_name (Optional[str]): name of the data stream.
+
+        Returns:
+          object: configured file-like object or None.
+        """
+        _ = data_stream_name
+        return self._file_object
 
     def GetFileSystem(self):
         """Retrieves a file system.
@@ -120,6 +208,14 @@ class TestFakeFileEntry:
           TestFakeFileSystem: file system that splits paths.
         """
         return TestFakeFileSystem(path_segments=self._path_segments)
+
+    def IsFile(self):
+        """Determines if the file entry is a file.
+
+        Returns:
+          bool: True if the file entry is a file.
+        """
+        return self._is_file
 
 
 class ImageExportToolTest(test_lib.CLIToolTestCase):
@@ -1617,8 +1713,7 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
 
         # _CalculateDigestHash and _WriteFileEntry when GetFileObject returns None.
-        fake_entry = mock.MagicMock()
-        fake_entry.GetFileObject.return_value = None
+        fake_entry = TestFakeFileEntry(None, file_object=None)
         self.assertIsNone(test_tool._CalculateDigestHash(fake_entry, ""))
         with shared_test_lib.TempDirectory() as temp_directory:
             dest_file = os.path.join(temp_directory, "out.bin")
@@ -1660,110 +1755,134 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 test_tool._CreateDirectoryPath(dest_path, temp_directory)
 
         # _ExtractDataStream error branches.
-        mock_entry = mock.MagicMock()
-        mock_entry.IsFile.return_value = False
-        test_tool._ExtractDataStream(mock_entry, "", "/tmp")
+        non_file_entry = TestFakeFileEntry(os_path_spec, is_file=False)
+        test_tool._ExtractDataStream(non_file_entry, "", "/tmp")
 
-        mock_entry.IsFile.return_value = True
-        mock_entry.path_spec = os_path_spec
+        file_entry = TestFakeFileEntry(os_path_spec, is_file=True)
+
+        def _RaiseReadError(unused_entry, unused_stream):
+            raise OSError("read err")
+
+        def _RaiseDiffDrive(unused_paths):
+            raise ValueError("diff drive")
+
+        def _RaiseDiskFull(unused_entry, unused_stream, unused_dest):
+            raise OSError("disk full")
+
         with shared_test_lib.TempDirectory() as temp_directory:
             with (
-                mock.patch.object(
-                    test_tool, "_CalculateDigestHash", side_effect=OSError("read err")
+                _AttributeOverride(test_tool, "_CalculateDigestHash", _RaiseReadError),
+                self.assertLogs("cli", level="ERROR"),
+            ):
+                test_tool._ExtractDataStream(file_entry, "", temp_directory)
+
+            with (
+                _AttributeOverride(
+                    test_tool,
+                    "_CalculateDigestHash",
+                    lambda unused_entry, unused_stream: None,
                 ),
                 self.assertLogs("cli", level="ERROR"),
             ):
-                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+                test_tool._ExtractDataStream(file_entry, "", temp_directory)
 
             with (
-                mock.patch.object(test_tool, "_CalculateDigestHash", return_value=None),
-                self.assertLogs("cli", level="ERROR"),
-            ):
-                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
-
-            with (
-                mock.patch.object(
-                    test_tool, "_CalculateDigestHash", return_value="abcd"
+                _AttributeOverride(
+                    test_tool,
+                    "_CalculateDigestHash",
+                    lambda unused_entry, unused_stream: "abcd",
                 ),
-                mock.patch.object(
+                _AttributeOverride(
                     test_tool,
                     "_CreateSanitizedDestination",
-                    return_value=(temp_directory, None),
+                    lambda *unused_args: (temp_directory, None),
                 ),
                 self.assertLogs("cli", level="ERROR"),
             ):
-                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+                test_tool._ExtractDataStream(file_entry, "", temp_directory)
 
             # commonpath raising ValueError.
             with (
-                mock.patch.object(
-                    test_tool, "_CalculateDigestHash", return_value="abcd"
+                _AttributeOverride(
+                    test_tool,
+                    "_CalculateDigestHash",
+                    lambda unused_entry, unused_stream: "abcd",
                 ),
-                mock.patch.object(
+                _AttributeOverride(
                     test_tool,
                     "_CreateSanitizedDestination",
-                    return_value=(temp_directory, "file.bin"),
+                    lambda *unused_args: (temp_directory, "file.bin"),
                 ),
-                mock.patch("os.path.commonpath", side_effect=ValueError("diff drive")),
+                _AttributeOverride(os.path, "commonpath", _RaiseDiffDrive),
                 self.assertLogs("cli", level="ERROR"),
             ):
-                test_tool._ExtractDataStream(mock_entry, "", temp_directory)
+                test_tool._ExtractDataStream(file_entry, "", temp_directory)
 
             # Existing target file triggers warning and skips.
             existing_file = os.path.join(temp_directory, "existing.bin")
             with open(existing_file, "wb") as file_object:
                 file_object.write(b"data")
             with (
-                mock.patch.object(
-                    test_tool, "_CalculateDigestHash", return_value="ef01"
+                _AttributeOverride(
+                    test_tool,
+                    "_CalculateDigestHash",
+                    lambda unused_entry, unused_stream: "ef01",
                 ),
-                mock.patch.object(
+                _AttributeOverride(
                     test_tool,
                     "_CreateSanitizedDestination",
-                    return_value=(temp_directory, "existing.bin"),
+                    lambda *unused_args: (temp_directory, "existing.bin"),
                 ),
                 self.assertLogs("cli", level="WARNING"),
             ):
                 test_tool._ExtractDataStream(
-                    mock_entry, "", temp_directory, skip_duplicates=False
+                    file_entry, "", temp_directory, skip_duplicates=False
                 )
 
             # _WriteFileEntry raising OSError cleans up and ignores remove OSError.
             with (
-                mock.patch.object(
-                    test_tool, "_CalculateDigestHash", return_value="1234"
+                _AttributeOverride(
+                    test_tool,
+                    "_CalculateDigestHash",
+                    lambda unused_entry, unused_stream: "1234",
                 ),
-                mock.patch.object(
+                _AttributeOverride(
                     test_tool,
                     "_CreateSanitizedDestination",
-                    return_value=(temp_directory, "fail.bin"),
+                    lambda *unused_args: (temp_directory, "fail.bin"),
                 ),
-                mock.patch.object(
-                    test_tool, "_WriteFileEntry", side_effect=OSError("disk full")
-                ),
+                _AttributeOverride(test_tool, "_WriteFileEntry", _RaiseDiskFull),
                 self.assertLogs("cli", level="ERROR"),
             ):
                 test_tool._ExtractDataStream(
-                    mock_entry, "", temp_directory, skip_duplicates=False
+                    file_entry, "", temp_directory, skip_duplicates=False
                 )
 
         # _ExtractFileEntry abort and no data_streams branches.
-        mock_stream = mock.MagicMock(name="stream1")
-        mock_stream.name = "s1"
-        mock_entry.data_streams = [mock_stream]
+        file_entry.data_streams = [types.SimpleNamespace(name="s1")]
         test_tool._abort = True
-        with mock.patch.object(test_tool, "_ExtractDataStream") as mock_extract_ds:
-            test_tool._ExtractFileEntry(mock_entry, "/tmp")
-            # Aborted before processing stream -> falls through to empty stream name.
-            mock_extract_ds.assert_called_once_with(
-                mock_entry, "", "/tmp", skip_duplicates=True
+        extract_ds_calls = []
+
+        def _RecordExtractDataStream(
+            entry, stream_name, destination_path, skip_duplicates=True
+        ):
+            extract_ds_calls.append(
+                (entry, stream_name, destination_path, skip_duplicates)
             )
+
+        with _AttributeOverride(
+            test_tool, "_ExtractDataStream", _RecordExtractDataStream
+        ):
+            test_tool._ExtractFileEntry(file_entry, "/tmp")
+            # Aborted before processing stream -> falls through to empty stream name.
+            self.assertEqual(extract_ds_calls, [(file_entry, "", "/tmp", True)])
         test_tool._abort = False
 
         # _ParseSignatureIdentifiers and ListSignatureIdentifiers errors.
-        with mock.patch.object(
-            test_tool, "_ReadSpecificationFile", side_effect=OSError("bad file")
-        ):
+        def _RaiseBadFile(unused_path):
+            raise OSError("bad file")
+
+        with _AttributeOverride(test_tool, "_ReadSpecificationFile", _RaiseBadFile):
             with self.assertRaises(OSError):
                 test_tool._ParseSignatureIdentifiers(shared_test_lib.DATA_PATH, "gzip")
 
@@ -1784,10 +1903,11 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
 
         # ParseArguments UnicodeEncodeError and success path.
-        with mock.patch.object(
-            argparse.ArgumentParser,
-            "parse_args",
-            side_effect=UnicodeEncodeError("ascii", "", 0, 1, "encoding error"),
+        def _RaiseUnicodeEncodeError(unused_self, unused_args=None):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        with _AttributeOverride(
+            argparse.ArgumentParser, "parse_args", _RaiseUnicodeEncodeError
         ):
             self.assertFalse(test_tool.ParseArguments(["--help"]))
 
@@ -1807,7 +1927,7 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         )
         orig_parse = helpers_manager.ArgumentHelperManager.ParseOptions
 
-        def _MockParseNoDataLocation(opts, config_obj, names=None):
+        def _ParseNoDataLocation(opts, config_obj, names=None):
             if names == ["data_location"]:
                 config_obj._data_location = None
                 return
@@ -1824,10 +1944,10 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 options.vfs_back_end = backend
                 if backend == "fsext":
                     with (
-                        mock.patch.object(
+                        _AttributeOverride(
                             helpers_manager.ArgumentHelperManager,
                             "ParseOptions",
-                            side_effect=_MockParseNoDataLocation,
+                            staticmethod(_ParseNoDataLocation),
                         ),
                         self.assertLogs("cli", level="WARNING"),
                     ):
@@ -1850,37 +1970,45 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         os_path_spec = path_spec_factory.Factory.NewPathSpec(
             dfvfs_definitions.TYPE_INDICATOR_OS, location="/excluded/file.txt"
         )
-        mock_find_spec = mock.MagicMock()
-        mock_find_spec.CompareLocation.return_value = True
-        mock_file_entry = mock.MagicMock(path_spec=os_path_spec)
+        excluded_find_spec = _TestFindSpec(matches=True)
+        excluded_file_entry = TestFakeFileEntry(os_path_spec)
+        open_results = iter([None, excluded_file_entry])
+        extract_fe_calls = []
+
+        def _RaisePreprocessError(unused_self, *unused_args, **unused_kwargs):
+            raise OSError("preprocess failed")
+
+        def _OpenFileEntry(unused_path_spec, **unused_kwargs):
+            return next(open_results)
+
+        def _RecordExtractFileEntry(*args, **kwargs):
+            extract_fe_calls.append((args, kwargs))
 
         with (
-            mock.patch.object(
-                engine.BaseEngine,
-                "PreprocessSource",
-                side_effect=OSError("preprocess failed"),
+            _AttributeOverride(
+                engine.BaseEngine, "PreprocessSource", _RaisePreprocessError
             ),
-            mock.patch.object(
+            _AttributeOverride(
                 engine.BaseEngine,
                 "GetCollectionExcludedFindSpecs",
-                return_value=[mock_find_spec],
+                lambda unused_self: [excluded_find_spec],
             ),
-            mock.patch.object(
+            _AttributeOverride(
                 engine.BaseEngine,
                 "GetCollectionIncludedFindSpecs",
-                return_value=None,
+                lambda unused_self: None,
             ),
-            mock.patch.object(
+            _AttributeOverride(
                 test_tool._path_spec_extractor,
                 "ExtractPathSpecs",
-                return_value=[os_path_spec, os_path_spec],
+                lambda unused_spec, **unused_kwargs: [os_path_spec, os_path_spec],
             ),
-            mock.patch.object(
+            _AttributeOverride(
                 path_spec_resolver.Resolver,
                 "OpenFileEntry",
-                side_effect=[None, mock_file_entry],
+                staticmethod(_OpenFileEntry),
             ),
-            mock.patch.object(test_tool, "_ExtractFileEntry") as mock_extract_fe,
+            _AttributeOverride(test_tool, "_ExtractFileEntry", _RecordExtractFileEntry),
             self.assertLogs("cli", level="INFO"),
         ):
             test_tool._Extract(
@@ -1892,15 +2020,22 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 test_artifacts_path,
                 None,
             )
-        mock_extract_fe.assert_not_called()
+        self.assertEqual(extract_fe_calls, [])
 
         # ProcessSource UserAbort, makedirs OSError, and symlinked artifacts_map.json.
+        def _NoOp(*unused_args, **unused_kwargs):
+            return None
+
+        def _RaiseUserAbort(unused_source_path):
+            raise dfvfs_errors.UserAbort("aborted")
+
+        def _RaisePermissionDenied(unused_path):
+            raise OSError("permission denied")
+
         test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
         test_tool._destination_path = "/tmp/export_unused"
         test_tool._source_path = test_file_path
-        with mock.patch.object(
-            test_tool, "ScanSource", side_effect=dfvfs_errors.UserAbort("aborted")
-        ):
+        with _AttributeOverride(test_tool, "ScanSource", _RaiseUserAbort):
             with self.assertRaises(errors.UserAbort):
                 test_tool.ProcessSource()
 
@@ -1910,8 +2045,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             test_tool._source_path = test_file_path
             test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
             with (
-                mock.patch.object(test_tool, "ScanSource"),
-                mock.patch("os.makedirs", side_effect=OSError("permission denied")),
+                _AttributeOverride(test_tool, "ScanSource", _NoOp),
+                _AttributeOverride(os, "makedirs", _RaisePermissionDenied),
             ):
                 with self.assertRaises(errors.BadConfigOption):
                     test_tool.ProcessSource()
@@ -1933,8 +2068,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             test_tool._no_hashes = True
             test_tool._enable_artifacts_map = True
             with (
-                mock.patch.object(test_tool, "ScanSource"),
-                mock.patch.object(test_tool, "_Extract"),
+                _AttributeOverride(test_tool, "ScanSource", _NoOp),
+                _AttributeOverride(test_tool, "_Extract", _NoOp),
                 self.assertLogs("cli", level="WARNING"),
             ):
                 test_tool.ProcessSource()

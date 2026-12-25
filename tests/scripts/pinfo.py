@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the pinfo console script."""
 
+import contextlib
 import io
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.scripts import pinfo
@@ -11,70 +11,186 @@ from plaso.scripts import pinfo
 from tests import test_lib as shared_test_lib
 
 
+class TestPinfoTool:
+    """PinfoTool test double.
+
+    Attributes:
+      called_list_methods (list[str]): names of list methods invoked.
+      check_outdated_exception (Optional[BaseException]): exception raised by
+          CheckOutDated.
+      compare_storage_information (bool): True if stores should be compared.
+      compare_stores_calls (int): number of calls to CompareStores.
+      compare_stores_result (bool): return value of CompareStores.
+      generate_report (bool): True if a report should be generated.
+      generate_report_calls (int): number of calls to GenerateReport.
+      list_reports (bool): True if reports should be listed.
+      list_sections (bool): True if sections should be listed.
+      parse_arguments_calls (list[list[str]]): arguments passed to
+          ParseArguments.
+      parse_arguments_result (bool): return value of ParseArguments.
+      print_storage_information_calls (int): number of calls to
+          PrintStorageInformation.
+      print_storage_information_exception (Optional[BaseException]): exception
+          raised by PrintStorageInformation.
+      show_troubleshooting (bool): True if troubleshooting information should
+          be shown.
+      version_information (str): version information string returned by
+          GetVersionInformation.
+    """
+
+    def __init__(self):
+        """Initializes a PinfoTool test double."""
+        super().__init__()
+        self.called_list_methods = []
+        self.check_outdated_exception = None
+        self.compare_storage_information = False
+        self.compare_stores_calls = 0
+        self.compare_stores_result = True
+        self.generate_report = False
+        self.generate_report_calls = 0
+        self.list_reports = False
+        self.list_sections = False
+        self.parse_arguments_calls = []
+        self.parse_arguments_result = True
+        self.print_storage_information_calls = 0
+        self.print_storage_information_exception = None
+        self.show_troubleshooting = False
+        self.version_information = "pinfo test version"
+
+    def CheckOutDated(self):
+        """Checks if the tool is outdated or raises a configured exception."""
+        if self.check_outdated_exception is not None:
+            raise self.check_outdated_exception
+
+    def CompareStores(self):
+        """Records a call to CompareStores.
+
+        Returns:
+          bool: configured comparison result.
+        """
+        self.compare_stores_calls += 1
+        return self.compare_stores_result
+
+    def GenerateReport(self):
+        """Records a call to GenerateReport."""
+        self.generate_report_calls += 1
+
+    def GetVersionInformation(self):
+        """Retrieves version information.
+
+        Returns:
+          str: version information string.
+        """
+        return self.version_information
+
+    def ListReports(self):
+        """Records a call to ListReports."""
+        self.called_list_methods.append("ListReports")
+
+    def ListSections(self):
+        """Records a call to ListSections."""
+        self.called_list_methods.append("ListSections")
+
+    def ParseArguments(self, arguments):
+        """Records arguments passed to ParseArguments.
+
+        Args:
+          arguments (list[str]): command line arguments.
+
+        Returns:
+          bool: configured parse result.
+        """
+        self.parse_arguments_calls.append(list(arguments))
+        return self.parse_arguments_result
+
+    def PrintStorageInformation(self):
+        """Records a call to PrintStorageInformation or raises an exception."""
+        self.print_storage_information_calls += 1
+        if self.print_storage_information_exception is not None:
+            raise self.print_storage_information_exception
+
+
 class PinfoScriptTest(shared_test_lib.BaseTestCase):
     """Tests for the pinfo console script."""
 
-    def _CreateMockTool(self):
-        """Creates a mock PinfoTool instance.
+    def _RunMain(
+        self,
+        tool,
+        argv=None,
+        check_dependencies_calls=None,
+        stdout=None,
+    ):
+        """Runs pinfo.Main with patched script dependencies.
+
+        Args:
+          tool (TestPinfoTool): test tool instance to return.
+          argv (Optional[list[str]]): values to assign to sys.argv.
+          check_dependencies_calls (Optional[list[bool]]): list to record
+              verbose_output values passed to CheckDependencies.
+          stdout (Optional[io.StringIO]): stream to capture standard output.
 
         Returns:
-          unittest.mock.MagicMock: mock tool configured with default values.
+          int: exit code returned by pinfo.Main.
         """
-        mock_tool = mock.MagicMock()
-        mock_tool.ParseArguments.return_value = True
-        mock_tool.show_troubleshooting = False
-        mock_tool.list_reports = False
-        mock_tool.list_sections = False
-        mock_tool.compare_storage_information = False
-        mock_tool.generate_report = False
-        mock_tool.CompareStores.return_value = True
-        mock_tool.GetVersionInformation.return_value = "pinfo test version"
-        return mock_tool
+        original_tool_class = pinfo.pinfo_tool.PinfoTool
+        original_check_dependencies = pinfo.dependencies.CheckDependencies
+        original_argv = pinfo.sys.argv
+
+        def _CreateTool():
+            return tool
+
+        def _CheckDependencies(verbose_output=False):
+            if check_dependencies_calls is not None:
+                check_dependencies_calls.append(verbose_output)
+            return True
+
+        pinfo.pinfo_tool.PinfoTool = _CreateTool
+        pinfo.dependencies.CheckDependencies = _CheckDependencies
+        pinfo.sys.argv = argv if argv is not None else ["pinfo.py"]
+        try:
+            if stdout is not None:
+                with contextlib.redirect_stdout(stdout):
+                    return pinfo.Main()
+            return pinfo.Main()
+        finally:
+            pinfo.pinfo_tool.PinfoTool = original_tool_class
+            pinfo.dependencies.CheckDependencies = original_check_dependencies
+            pinfo.sys.argv = original_argv
 
     def testMainParseArgumentsFailure(self):
         """Tests Main when ParseArguments returns False."""
-        mock_tool = self._CreateMockTool()
-        mock_tool.ParseArguments.return_value = False
+        test_tool = TestPinfoTool()
+        test_tool.parse_arguments_result = False
 
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py", "--bad"]),
-        ):
-            exit_code = pinfo.Main()
+        exit_code = self._RunMain(test_tool, argv=["pinfo.py", "--bad"])
 
         self.assertEqual(exit_code, 1)
-        mock_tool.ParseArguments.assert_called_once_with(["--bad"])
+        self.assertEqual(test_tool.parse_arguments_calls, [["--bad"]])
 
     def testMainShowTroubleshooting(self):
         """Tests Main with show_troubleshooting enabled."""
-        mock_tool = self._CreateMockTool()
-        mock_tool.show_troubleshooting = True
+        test_tool = TestPinfoTool()
+        test_tool.show_troubleshooting = True
+        check_dependencies_calls = []
+        stdout = io.StringIO()
 
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(
-                pinfo.dependencies, "CheckDependencies"
-            ) as mock_check_deps,
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
-        ):
-            exit_code = pinfo.Main()
+        exit_code = self._RunMain(
+            test_tool,
+            check_dependencies_calls=check_dependencies_calls,
+            stdout=stdout,
+        )
 
         self.assertEqual(exit_code, 0)
-        mock_check_deps.assert_called_once_with(verbose_output=True)
+        self.assertEqual(check_dependencies_calls, [True])
         self.assertIn("pinfo test version", stdout.getvalue())
         self.assertIn("Troubleshooting.html", stdout.getvalue())
 
     def testMainCheckOutDatedKeyboardInterrupt(self):
         """Tests Main when CheckOutDated raises KeyboardInterrupt."""
-        mock_tool = self._CreateMockTool()
-        mock_tool.CheckOutDated.side_effect = KeyboardInterrupt
+        test_tool = TestPinfoTool()
+        test_tool.check_outdated_exception = KeyboardInterrupt()
 
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-        ):
-            exit_code = pinfo.Main()
+        exit_code = self._RunMain(test_tool)
 
         self.assertEqual(exit_code, 1)
 
@@ -86,71 +202,50 @@ class PinfoScriptTest(shared_test_lib.BaseTestCase):
         ]
 
         for attribute_name, method_name in list_options:
-            mock_tool = self._CreateMockTool()
-            setattr(mock_tool, attribute_name, True)
+            test_tool = TestPinfoTool()
+            setattr(test_tool, attribute_name, True)
 
-            with (
-                mock.patch.object(
-                    pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool
-                ),
-                mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-            ):
-                exit_code = pinfo.Main()
+            exit_code = self._RunMain(test_tool)
 
             self.assertEqual(exit_code, 0)
-            getattr(mock_tool, method_name).assert_called_once_with()
-            mock_tool.PrintStorageInformation.assert_not_called()
+            self.assertEqual(test_tool.called_list_methods, [method_name])
+            self.assertEqual(test_tool.print_storage_information_calls, 0)
 
     def testMainPrintStorageInformation(self):
         """Tests Main printing storage information."""
-        mock_tool = self._CreateMockTool()
+        test_tool = TestPinfoTool()
 
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-        ):
-            exit_code = pinfo.Main()
+        exit_code = self._RunMain(test_tool)
 
         self.assertEqual(exit_code, 0)
-        mock_tool.PrintStorageInformation.assert_called_once_with()
+        self.assertEqual(test_tool.print_storage_information_calls, 1)
 
     def testMainGenerateReport(self):
         """Tests Main generating a report."""
-        mock_tool = self._CreateMockTool()
-        mock_tool.generate_report = True
+        test_tool = TestPinfoTool()
+        test_tool.generate_report = True
 
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-        ):
-            exit_code = pinfo.Main()
+        exit_code = self._RunMain(test_tool)
 
         self.assertEqual(exit_code, 0)
-        mock_tool.GenerateReport.assert_called_once_with()
+        self.assertEqual(test_tool.generate_report_calls, 1)
 
     def testMainCompareStores(self):
         """Tests Main comparing storage files."""
-        mock_tool = self._CreateMockTool()
-        mock_tool.compare_storage_information = True
-        mock_tool.CompareStores.return_value = True
+        test_tool = TestPinfoTool()
+        test_tool.compare_storage_information = True
+        test_tool.compare_stores_result = True
 
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-        ):
-            exit_code = pinfo.Main()
+        exit_code = self._RunMain(test_tool)
 
         self.assertEqual(exit_code, 0)
-        mock_tool.CompareStores.assert_called_once_with()
+        self.assertEqual(test_tool.compare_stores_calls, 1)
 
-        mock_tool.CompareStores.return_value = False
-        with (
-            mock.patch.object(pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool),
-            mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-        ):
-            exit_code = pinfo.Main()
+        test_tool.compare_stores_result = False
+        exit_code = self._RunMain(test_tool)
 
         self.assertEqual(exit_code, 1)
+        self.assertEqual(test_tool.compare_stores_calls, 2)
 
     def testMainExceptions(self):
         """Tests Main handling exceptions during storage processing."""
@@ -162,23 +257,18 @@ class PinfoScriptTest(shared_test_lib.BaseTestCase):
         ]
 
         for exception, expected_code, expect_warning in exception_cases:
-            mock_tool = self._CreateMockTool()
-            mock_tool.PrintStorageInformation.side_effect = exception
+            test_tool = TestPinfoTool()
+            test_tool.print_storage_information_exception = exception
 
-            with (
-                mock.patch.object(
-                    pinfo.pinfo_tool, "PinfoTool", return_value=mock_tool
-                ),
-                mock.patch.object(pinfo.sys, "argv", ["pinfo.py"]),
-                mock.patch.object(pinfo.logging, "warning") as mock_warning,
-            ):
-                exit_code = pinfo.Main()
+            if expect_warning:
+                with self.assertLogs(level="WARNING") as log_context:
+                    exit_code = self._RunMain(test_tool)
+                self.assertEqual(len(log_context.records), 1)
+            else:
+                with self.assertNoLogs(level="WARNING"):
+                    exit_code = self._RunMain(test_tool)
 
             self.assertEqual(exit_code, expected_code)
-            if expect_warning:
-                mock_warning.assert_called_once()
-            else:
-                mock_warning.assert_not_called()
 
 
 if __name__ == "__main__":

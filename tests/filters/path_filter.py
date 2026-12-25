@@ -2,7 +2,6 @@
 """Tests for the scan tree-based path filter."""
 
 import unittest
-from unittest import mock
 
 from plaso.filters import path_filter
 
@@ -251,12 +250,24 @@ class PathFilterScanTreeTest(test_lib.FilterTestCase):
             )
 
         # Out-of-bounds path_segment_index (< 0) in _BuildScanTreeNode.
+        class _InvalidIndexScanTree(path_filter.PathFilterScanTree):
+            """Scan tree that returns an invalid path segment index."""
+
+            # pylint: disable=unused-argument
+            def _GetMostSignificantPathSegmentIndex(
+                self,
+                paths,
+                similarity_weights,
+                occurrence_weights,
+                value_weights,
+            ):
+                """Returns an out-of-bounds path segment index."""
+                return -1
+
         table = path_filter._PathFilterTable(["/a/b"], [])
-        with mock.patch.object(
-            single_tree, "_GetMostSignificantPathSegmentIndex", return_value=-1
-        ):
-            with self.assertRaises(ValueError):
-                single_tree._BuildScanTreeNode(table, [])
+        invalid_tree = _InvalidIndexScanTree([])
+        with self.assertRaises(ValueError):
+            invalid_tree._BuildScanTreeNode(table, [])
 
         # Empty paths_per_segment_list in _BuildScanTreeNode.
         bad_table = path_filter._PathFilterTable(["/a"], [])

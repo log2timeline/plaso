@@ -3,7 +3,6 @@
 
 import io
 import unittest
-from unittest import mock
 
 from plaso.parsers import winevt
 
@@ -61,6 +60,46 @@ class _FakeEvtRecord:
         if self._fail_written_time:
             raise OverflowError("written time overflow")
         return 1311748907
+
+
+class _FakeEvtFile:
+    """Fake pyevt file for testing error handling and abort behavior."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, records=None, recovered_records=None):
+        """Initializes a fake EVT file."""
+        super().__init__()
+        self._records = records or []
+        self._recovered_records = recovered_records or []
+        self.get_record_call_count = 0
+        self.get_recovered_record_call_count = 0
+
+    @property
+    def number_of_records(self):
+        """int: number of records."""
+        return len(self._records)
+
+    @property
+    def number_of_recovered_records(self):
+        """int: number of recovered records."""
+        return len(self._recovered_records)
+
+    def get_record(self, record_index):
+        """Retrieves a specific record."""
+        self.get_record_call_count += 1
+        record = self._records[record_index]
+        if isinstance(record, Exception):
+            raise record
+        return record
+
+    def get_recovered_record(self, record_index):
+        """Retrieves a specific recovered record."""
+        self.get_recovered_record_call_count += 1
+        record = self._recovered_records[record_index]
+        if isinstance(record, Exception):
+            raise record
+        return record
 
 
 class WinEvtParserTest(test_lib.ParserTestCase):
@@ -161,11 +200,10 @@ class WinEvtParserTest(test_lib.ParserTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
-        fake_evt_file = mock.MagicMock()
-        fake_evt_file.number_of_records = 1
-        fake_evt_file.get_record.side_effect = OSError("bad record")
-        fake_evt_file.number_of_recovered_records = 1
-        fake_evt_file.get_recovered_record.side_effect = OSError("bad recovered")
+        fake_evt_file = _FakeEvtFile(
+            records=[OSError("bad record")],
+            recovered_records=[OSError("bad recovered")],
+        )
 
         # pylint: disable=protected-access
         parser._ParseRecords(parser_mediator, fake_evt_file)
@@ -182,11 +220,11 @@ class WinEvtParserTest(test_lib.ParserTestCase):
 
         # Test abort during both loops.
         parser_mediator.SignalAbort()
-        fake_evt_file.get_record.reset_mock()
-        fake_evt_file.get_recovered_record.reset_mock()
+        fake_evt_file.get_record_call_count = 0
+        fake_evt_file.get_recovered_record_call_count = 0
         parser._ParseRecords(parser_mediator, fake_evt_file)
-        fake_evt_file.get_record.assert_not_called()
-        fake_evt_file.get_recovered_record.assert_not_called()
+        self.assertEqual(fake_evt_file.get_record_call_count, 0)
+        self.assertEqual(fake_evt_file.get_recovered_record_call_count, 0)
 
     def testParseFileObjectOpenError(self):
         """Tests the ParseFileObject function when opening fails."""

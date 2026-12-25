@@ -3,7 +3,6 @@
 
 import decimal
 import unittest
-from unittest import mock
 
 from dfdatetime import semantic_time as dfdatetime_semantic_time
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -18,6 +17,61 @@ from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
 from tests.engine import test_lib
+
+
+class _FakeDateTime:
+    """Fake date and time object for testing error and bounds handling.
+
+    Attributes:
+      is_delta (bool): True if the date and time value is a delta.
+      is_local_time (bool): True if the date and time value is in local time.
+    """
+
+    is_delta = False
+    is_local_time = False
+
+    def __init__(self, timestamp=None, error=None):
+        """Initializes a fake date and time object.
+
+        Args:
+          timestamp (Optional[int]): Plaso timestamp to return.
+          error (Optional[Exception]): exception to raise on GetPlasoTimestamp.
+        """
+        self._error = error
+        self._timestamp = timestamp
+
+    def GetPlasoTimestamp(self):
+        """Retrieves the Plaso timestamp.
+
+        Returns:
+          int: Plaso timestamp or None.
+
+        Raises:
+          Exception: configured error if set.
+        """
+        if self._error:
+            raise self._error
+        return self._timestamp
+
+
+class _OverflowEventDataTimeliner(timeliner.EventDataTimeliner):
+    """Event data timeliner whose _AddEvent raises OverflowError."""
+
+    # pylint: disable=unused-argument
+    def _AddEvent(
+        self,
+        storage_writer,
+        parser_name,
+        event_data,
+        event,
+        labels,
+    ):
+        """Raises OverflowError when adding an event.
+
+        Raises:
+          OverflowError: always raised.
+        """
+        raise OverflowError("overflow")
 
 
 class TestEventData1(events.EventData):
@@ -543,9 +597,7 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
         storage_writer = self._CreateStorageWriter(event_data)
 
         # decimal.InvalidOperation from GetPlasoTimestamp -> InvalidTime.
-        bad_decimal_dt = mock.MagicMock()
-        bad_decimal_dt.is_delta = False
-        bad_decimal_dt.GetPlasoTimestamp.side_effect = decimal.InvalidOperation("bad")
+        bad_decimal_dt = _FakeDateTime(error=decimal.InvalidOperation("bad"))
         event = event_data_timeliner._GetEvent(
             storage_writer, event_data, None, bad_decimal_dt, "Test Time"
         )
@@ -553,18 +605,14 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
         self.assertEqual(event.timestamp, 0)
 
         # GetPlasoTimestamp returning None -> InvalidTime.
-        none_dt = mock.MagicMock()
-        none_dt.is_delta = False
-        none_dt.GetPlasoTimestamp.return_value = None
+        none_dt = _FakeDateTime(timestamp=None)
         event = event_data_timeliner._GetEvent(
             storage_writer, event_data, None, none_dt, "Test Time"
         )
         self.assertIsInstance(event.date_time, dfdatetime_semantic_time.InvalidTime)
 
         # Timestamp out of 64-bit bounds -> InvalidTime.
-        oob_dt = mock.MagicMock()
-        oob_dt.is_delta = False
-        oob_dt.GetPlasoTimestamp.return_value = 1 << 65
+        oob_dt = _FakeDateTime(timestamp=1 << 65)
         event = event_data_timeliner._GetEvent(
             storage_writer, event_data, None, oob_dt, "Test Time"
         )
@@ -654,15 +702,15 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
         )
 
         # OverflowError when adding a regular event produces a warning.
+        overflow_timeliner = _OverflowEventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
         overflow_data = TestEventData1()
         overflow_data.access_time = dfdatetime_time_elements.TimeElementsInMicroseconds(
             time_elements_tuple=(2020, 1, 15, 12, 0, 0, 0)
         )
         storage_writer = self._CreateStorageWriter(overflow_data)
-        with mock.patch.object(
-            event_data_timeliner, "_AddEvent", side_effect=OverflowError("overflow")
-        ):
-            event_data_timeliner.ProcessEventData(storage_writer, overflow_data, None)
+        overflow_timeliner.ProcessEventData(storage_writer, overflow_data, None)
         # Both the regular event and the fallback placeholder event raise OverflowError.
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("timelining_warning"), 2

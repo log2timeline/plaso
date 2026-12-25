@@ -2,7 +2,6 @@
 """Tests for the Microsoft Internet Explorer WebCache database."""
 
 import unittest
-from unittest import mock
 
 from plaso.parsers.esedb_plugins import msie_webcache
 
@@ -28,6 +27,25 @@ class _FakeDatabase:
     def GetTableByName(self, table_name):
         """Retrieves a table by name."""
         return self._tables.get(table_name)
+
+
+class _TestMsieWebCacheESEDBPlugin(msie_webcache.MsieWebCacheESEDBPlugin):
+    """MSIE WebCache ESEDB plugin with injectable record values for testing."""
+
+    def __init__(self, record_results):
+        """Initializes a test MSIE WebCache ESEDB plugin."""
+        super().__init__()
+        self._record_results = iter(record_results)
+
+    # pylint: disable=unused-argument
+    def _GetRecordValues(
+        self, parser_mediator, table_name, record_index, record, value_mappings=None
+    ):
+        """Returns the next configured record value or raises an exception."""
+        result = next(self._record_results)
+        if isinstance(result, Exception):
+            raise result
+        return result
 
 
 class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
@@ -220,13 +238,12 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
     def testParseContainerAndCookieTableEdgeCases(self):
         """Tests _ParseContainerTable, _ParseCookieExTable, and ParseContainersTable."""
-        plugin = msie_webcache.MsieWebCacheESEDBPlugin()
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
         # _ParseContainerTable: UnicodeDecodeError, control-char URL, non-str headers.
         container_table = _FakeTable("Container_1", [object(), object()])
-        side_effects = [
+        record_results = [
             UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
             (
                 {
@@ -237,10 +254,8 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
                 False,
             ),
         ]
-        with mock.patch.object(plugin, "_GetRecordValues", side_effect=side_effects):
-            plugin._ParseContainerTable(
-                parser_mediator, container_table, "MSHist012014"
-            )
+        plugin = _TestMsieWebCacheESEDBPlugin(record_results)
+        plugin._ParseContainerTable(parser_mediator, container_table, "MSHist012014")
 
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
@@ -255,12 +270,10 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
         cookie_table = _FakeTable("CookieEntryEx_1", [object()])
-        with mock.patch.object(
-            plugin,
-            "_GetRecordValues",
-            side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
-        ):
-            plugin._ParseCookieExTable(parser_mediator, cookie_table)
+        plugin = _TestMsieWebCacheESEDBPlugin(
+            [UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")]
+        )
+        plugin._ParseCookieExTable(parser_mediator, cookie_table)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
@@ -269,12 +282,10 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
         containers_table = _FakeTable("Containers", [object()])
-        with mock.patch.object(
-            plugin, "_GetRecordValues", return_value=({"ContainerId": None}, False)
-        ):
-            plugin.ParseContainersTable(
-                parser_mediator, database=_FakeDatabase(), table=containers_table
-            )
+        plugin = _TestMsieWebCacheESEDBPlugin([({"ContainerId": None}, False)])
+        plugin.ParseContainersTable(
+            parser_mediator, database=_FakeDatabase(), table=containers_table
+        )
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
 
 

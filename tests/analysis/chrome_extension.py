@@ -3,8 +3,8 @@
 
 import collections
 import os
+import types
 import unittest
-from unittest import mock
 
 import requests
 
@@ -41,6 +41,50 @@ class MockChromeExtensionPlugin(chrome_extension.ChromeExtensionPlugin):
             page_content = file_object.read()
 
         return page_content.decode("utf-8")
+
+
+class _StubChromeExtensionPlugin(chrome_extension.ChromeExtensionPlugin):
+    """Chrome extension plugin with configurable page content for testing.
+
+    Attributes:
+      number_of_page_fetches (int): number of _GetChromeWebStorePage calls.
+      page_content (str): page content returned by _GetChromeWebStorePage.
+    """
+
+    def __init__(self):
+        """Initializes a stub Chrome extension plugin."""
+        super().__init__()
+        self.number_of_page_fetches = 0
+        self.page_content = None
+
+    # pylint: disable=unused-argument
+    def _GetChromeWebStorePage(self, extension_identifier):
+        """Retrieves the configured page content for testing.
+
+        Args:
+          extension_identifier (str): Chrome extension identifier.
+
+        Returns:
+          str: configured page content or None.
+        """
+        self.number_of_page_fetches += 1
+        return self.page_content
+
+
+class _NullTitleChromeExtensionPlugin(chrome_extension.ChromeExtensionPlugin):
+    """Chrome extension plugin whose web store title lookup returns None."""
+
+    # pylint: disable=unused-argument
+    def _GetTitleFromChromeWebStore(self, extension_identifier):
+        """Returns None for every extension title lookup.
+
+        Args:
+          extension_identifier (str): Chrome extension identifier.
+
+        Returns:
+          None: always returns None.
+        """
+        return None
 
 
 class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
@@ -129,71 +173,77 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
         """Tests the _GetChromeWebStorePage function."""
         plugin = chrome_extension.ChromeExtensionPlugin()
 
-        fake_response = mock.MagicMock()
-        fake_response.text = "<title>Chrome Web Store - Test Extension</title>"
-        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+        fake_response = types.SimpleNamespace(
+            text="<title>Chrome Web Store - Test Extension</title>"
+        )
+        get_calls = []
+
+        def _FakeGet(url, **kwargs):
+            get_calls.append((url, kwargs))
+            return fake_response
+
+        def _RaiseConnectionError(unused_url, **unused_kwargs):
+            raise requests.ConnectionError("offline")
+
+        def _RaiseHTTPError(unused_url, **unused_kwargs):
+            raise requests.HTTPError("404")
+
+        original_get = requests.get
+        try:
+            requests.get = _FakeGet
             page = plugin._GetChromeWebStorePage("abcdefghijklmnop")
+            self.assertEqual(page, "<title>Chrome Web Store - Test Extension</title>")
+            self.assertEqual(len(get_calls), 1)
 
-        self.assertEqual(page, "<title>Chrome Web Store - Test Extension</title>")
-        mock_get.assert_called_once()
-
-        with mock.patch(
-            "requests.get", side_effect=requests.ConnectionError("offline")
-        ):
+            requests.get = _RaiseConnectionError
             with self.assertLogs("analysis", level="WARNING"):
                 page = plugin._GetChromeWebStorePage("abcdefghijklmnop")
-        self.assertIsNone(page)
+            self.assertIsNone(page)
 
-        with mock.patch("requests.get", side_effect=requests.HTTPError("404")):
+            requests.get = _RaiseHTTPError
             with self.assertLogs("analysis", level="WARNING"):
                 page = plugin._GetChromeWebStorePage("abcdefghijklmnop")
-        self.assertIsNone(page)
+            self.assertIsNone(page)
+        finally:
+            requests.get = original_get
 
     def testGetTitleFromChromeWebStore(self):
         """Tests the _GetTitleFromChromeWebStore function."""
-        plugin = chrome_extension.ChromeExtensionPlugin()
+        plugin = _StubChromeExtensionPlugin()
 
         # Prefix format: "Chrome Web Store - <name>".
-        with mock.patch.object(
-            plugin,
-            "_GetChromeWebStorePage",
-            return_value="<html><title>Chrome Web Store - My Ext</title></html>\nbody",
-        ) as mock_get_page:
-            title = plugin._GetTitleFromChromeWebStore("ext_prefix")
-            self.assertEqual(title, "My Ext")
-            # Second call uses cached value without fetching again.
-            cached_title = plugin._GetTitleFromChromeWebStore("ext_prefix")
-            self.assertEqual(cached_title, "My Ext")
-            mock_get_page.assert_called_once()
+        plugin.page_content = (
+            "<html><title>Chrome Web Store - My Ext</title></html>\nbody"
+        )
+        title = plugin._GetTitleFromChromeWebStore("ext_prefix")
+        self.assertEqual(title, "My Ext")
+        # Second call uses cached value without fetching again.
+        cached_title = plugin._GetTitleFromChromeWebStore("ext_prefix")
+        self.assertEqual(cached_title, "My Ext")
+        self.assertEqual(plugin.number_of_page_fetches, 1)
 
         # Suffix format: "<name> - Chrome Web Store".
-        with mock.patch.object(
-            plugin,
-            "_GetChromeWebStorePage",
-            return_value="<html><title>Another Ext - Chrome Web Store</title></html>",
-        ):
-            self.assertEqual(
-                plugin._GetTitleFromChromeWebStore("ext_suffix"), "Another Ext"
-            )
+        plugin.page_content = (
+            "<html><title>Another Ext - Chrome Web Store</title></html>"
+        )
+        self.assertEqual(
+            plugin._GetTitleFromChromeWebStore("ext_suffix"), "Another Ext"
+        )
 
         # No page content returned.
-        with mock.patch.object(plugin, "_GetChromeWebStorePage", return_value=None):
-            with self.assertLogs("analysis", level="WARNING"):
-                self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_missing"))
+        plugin.page_content = None
+        with self.assertLogs("analysis", level="WARNING"):
+            self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_missing"))
 
         # Page content without a matching title format.
-        with mock.patch.object(
-            plugin,
-            "_GetChromeWebStorePage",
-            return_value="<html><title>Unrecognized</title></html>",
-        ):
-            self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_unknown"))
-            self.assertIn("ext_unknown", plugin._extensions)
-            self.assertIsNone(plugin._extensions["ext_unknown"])
+        plugin.page_content = "<html><title>Unrecognized</title></html>"
+        self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_unknown"))
+        self.assertIn("ext_unknown", plugin._extensions)
+        self.assertIsNone(plugin._extensions["ext_unknown"])
 
     def testExamineEventEdgeCases(self):
         """Tests ExamineEvent with unsupported types, missing fields, and unknowns."""
-        plugin = chrome_extension.ChromeExtensionPlugin()
+        plugin = _NullTitleChromeExtensionPlugin()
 
         event_values_list = [
             # Unsupported data type.
@@ -225,10 +275,7 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
             },
         ]
 
-        with mock.patch.object(
-            plugin, "_GetTitleFromChromeWebStore", return_value=None
-        ):
-            storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+        storage_writer = self._AnalyzeEvents(event_values_list, plugin)
 
         analysis_results = list(
             storage_writer.GetAttributeContainers("chrome_extension_analysis_result")

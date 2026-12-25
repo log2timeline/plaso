@@ -2,15 +2,18 @@
 """Tests for the Apple Unified Logging (AUL) tracev3 file parser."""
 
 import collections
+import contextlib
 import io
 import os
 import struct
+import types
 import unittest
-from unittest import mock
 import uuid
 
+from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.lib import errors
@@ -4684,27 +4687,74 @@ class UnifiedLoggingParserTest(test_lib.ParserTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
-        mock_file_system = mock.MagicMock()
-        mock_file_system.SplitPath.return_value = [
-            "var",
-            "db",
-            "diagnostics",
-            "Persist",
-            "bad.tracev3",
-        ]
-        mock_file_system.JoinPath.return_value = "/timesync"
-        mock_file_system.FileEntryExistsByPathSpec.return_value = False
-
-        mock_file_entry = mock.MagicMock()
-        mock_file_entry.type_indicator = dfvfs_definitions.TYPE_INDICATOR_OS
-        mock_file_entry.path_spec = path_spec_factory.Factory.NewPathSpec(
-            dfvfs_definitions.TYPE_INDICATOR_OS, location="/bad.tracev3"
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/var/db/diagnostics/Persist/bad.tracev3", b"bad")
+        file_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(
+                location="/var/db/diagnostics/Persist/bad.tracev3"
+            )
         )
-        mock_file_entry.GetFileSystem.return_value = mock_file_system
-        mock_file_entry.GetFileObject.return_value = io.BytesIO(b"bad")
 
         with self.assertRaises(errors.WrongParser):
-            parser.ParseFileEntry(parser_mediator, mock_file_entry)
+            parser.ParseFileEntry(parser_mediator, file_entry)
+
+
+@contextlib.contextmanager
+def _OverrideAttribute(target, attribute_name, value):
+    """Temporarily overrides an attribute on an object."""
+    original_value = getattr(target, attribute_name)
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        setattr(target, attribute_name, original_value)
+
+
+def _MakeConstantCallable(value):
+    """Creates a callable that ignores its arguments and returns value."""
+
+    def _Constant(*unused_args, **unused_kwargs):
+        return value
+
+    return _Constant
+
+
+class _TestClosableFile:
+    """Test file stub that counts Close calls."""
+
+    def __init__(self):
+        """Initializes a test closable file stub."""
+        super().__init__()
+        self.close_calls = 0
+
+    def Close(self):
+        """Records a Close call."""
+        self.close_calls += 1
+
+
+class _TestUUIDTextFile:
+    """Test UUIDText file stub."""
+
+    def GetImagePath(self):
+        """Retrieves the image path."""
+        return "/bin/test"
+
+    def GetString(self, unused_offset):
+        """Retrieves a string at the given offset."""
+        return None
+
+
+class _TestTimesyncDatabaseFile:
+    """Test timesync database file stub."""
+
+    def __init__(self, records):
+        """Initializes a test timesync database file stub."""
+        super().__init__()
+        self._records = list(records)
+
+    def ReadRecords(self):
+        """Yields configured timesync records."""
+        return iter(self._records)
 
 
 class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
@@ -4965,19 +5015,24 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
 
         # Open twice raises OSError.
         valid_dsc_header = b"hcsd" + struct.pack("<HHII", 1, 0, 0, 0)
-        mock_file_entry = mock.MagicMock()
-        mock_file_entry.GetFileObject.return_value = io.BytesIO(valid_dsc_header)
-        dsc_file.Open(mock_file_entry)
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/dsc", valid_dsc_header)
+        file_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/dsc")
+        )
+        dsc_file.Open(file_entry)
         with self.assertRaises(OSError):
-            dsc_file.Open(mock_file_entry)
+            dsc_file.Open(file_entry)
         dsc_file.Close()
 
-        # DSCFile._ReadFileHeader wrong signature (mocked) and unsupported version.
-        bad_sig_header = mock.MagicMock(
+        # DSCFile._ReadFileHeader wrong signature and unsupported version.
+        bad_sig_header = types.SimpleNamespace(
             signature=b"XXXX", major_format_version=1, minor_format_version=0
         )
-        with mock.patch.object(
-            dsc_file, "_ReadStructureFromFileObject", return_value=(bad_sig_header, 16)
+        with _OverrideAttribute(
+            dsc_file,
+            "_ReadStructureFromFileObject",
+            _MakeConstantCallable((bad_sig_header, 16)),
         ):
             with self.assertRaises(errors.ParseError):
                 dsc_file._ReadFileHeader(io.BytesIO(b""))
@@ -5011,10 +5066,10 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         tracev3_file = unified_logging.TraceV3File()
 
         # _BuildCatalogProcessInformationEntries duplicate proc_id.
-        proc_entry = mock.MagicMock(
+        proc_entry = types.SimpleNamespace(
             main_uuid_index=-1, dsc_uuid_index=-1, proc_id_upper=1, proc_id_lower=2
         )
-        dup_catalog = mock.MagicMock(
+        dup_catalog = types.SimpleNamespace(
             sub_system_strings=[],
             uuids=[],
             process_information_entries=[proc_entry, proc_entry],
@@ -5034,7 +5089,7 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         )
 
         # _GetDataItemsAndValuesData missing oversize chunk.
-        tp_ref = mock.MagicMock(data_reference=0x1234)
+        tp_ref = types.SimpleNamespace(data_reference=0x1234)
         self.assertEqual(
             tracev3_file._GetDataItemsAndValuesData("1@2", tp_ref, b"v", b"p", {}),
             (None, b"v", b"p"),
@@ -5046,78 +5101,86 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(tracev3_file._OpenUUIDTextFile("00" * 16))
 
         # _OpenDSCFile when file entry does not exist.
-        mock_fs = mock.MagicMock()
-        mock_fs.JoinPath.return_value = "/uuidtext/dsc/abc"
-        mock_fs.GetFileEntryByPathSpec.return_value = None
-        tracev3_file._file_system = mock_fs
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/test.tracev3", b"")
+        tracev3_file._file_system = file_system_builder.file_system
         tracev3_file._uuidtext_path = "/uuidtext"
-        tracev3_file._file_entry = mock.MagicMock(
-            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
-            path_spec=path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.tracev3"
-            ),
+        tracev3_file._file_entry = (
+            file_system_builder.file_system.GetFileEntryByPathSpec(
+                fake_path_spec.FakePathSpec(location="/test.tracev3")
+            )
         )
         self.assertIsNone(tracev3_file._OpenDSCFile("AA" * 16))
         self.assertIsNone(tracev3_file._OpenUUIDTextFile("AA" * 16))
 
         # Cache eviction in _GetDSCFile and _GetUUIDTextFile.
-        old_dsc = mock.MagicMock()
-        new_dsc = mock.MagicMock()
+        old_dsc = _TestClosableFile()
+        new_dsc = _TestClosableFile()
         tracev3_file._cached_dsc_files["OLD"] = old_dsc
         with (
-            mock.patch.object(tracev3_file, "_MAXIMUM_CACHED_FILES", 1),
-            mock.patch.object(tracev3_file, "_OpenDSCFile", return_value=new_dsc),
+            _OverrideAttribute(tracev3_file, "_MAXIMUM_CACHED_FILES", 1),
+            _OverrideAttribute(
+                tracev3_file, "_OpenDSCFile", _MakeConstantCallable(new_dsc)
+            ),
         ):
             self.assertIs(tracev3_file._GetDSCFile("NEW"), new_dsc)
-        old_dsc.Close.assert_called_once()
+        self.assertEqual(old_dsc.close_calls, 1)
 
-        old_uuid = mock.MagicMock()
-        new_uuid = mock.MagicMock()
+        old_uuid = _TestClosableFile()
+        new_uuid = _TestClosableFile()
         tracev3_file._cached_uuidtext_files["OLD"] = old_uuid
         with (
-            mock.patch.object(tracev3_file, "_MAXIMUM_CACHED_FILES", 1),
-            mock.patch.object(tracev3_file, "_OpenUUIDTextFile", return_value=new_uuid),
+            _OverrideAttribute(tracev3_file, "_MAXIMUM_CACHED_FILES", 1),
+            _OverrideAttribute(
+                tracev3_file, "_OpenUUIDTextFile", _MakeConstantCallable(new_uuid)
+            ),
         ):
             self.assertIs(tracev3_file._GetUUIDTextFile("NEW"), new_uuid)
-        old_uuid.Close.assert_called_once()
+        self.assertEqual(old_uuid.close_calls, 1)
 
         # _GetImageValues edge cases.
-        bad_flags_tp = mock.MagicMock(flags=0x0000)
+        bad_flags_tp = types.SimpleNamespace(flags=0x0000)
         with self.assertRaises(errors.ParseError):
-            tracev3_file._GetImageValues(mock.MagicMock(), bad_flags_tp, None, 0, False)
+            tracev3_file._GetImageValues(
+                types.SimpleNamespace(), bad_flags_tp, None, 0, False
+            )
 
         # flags 0x0008 with no matching uuid_entry returns None.
-        tp_08 = mock.MagicMock(flags=0x0008)
-        proc_no_uuid = mock.MagicMock(uuid_entries=[])
-        tp_data = mock.MagicMock(load_address_upper=0, load_address_lower=0x100)
+        tp_08 = types.SimpleNamespace(flags=0x0008)
+        proc_no_uuid = types.SimpleNamespace(uuid_entries=[])
+        tp_data = types.SimpleNamespace(load_address_upper=0, load_address_lower=0x100)
         self.assertIsNone(
             tracev3_file._GetImageValues(proc_no_uuid, tp_08, tp_data, 0, False)
         )
 
         # flags 0x0002 with main_uuid=None raises ParseError.
-        tp_02 = mock.MagicMock(flags=0x0002)
-        proc_none = mock.MagicMock(main_uuid=None)
+        tp_02 = types.SimpleNamespace(flags=0x0002)
+        proc_none = types.SimpleNamespace(main_uuid=None)
         with self.assertRaises(errors.ParseError):
             tracev3_file._GetImageValues(proc_none, tp_02, tp_data, 0, False)
 
         # flags 0x0002 with uuidtext_file.GetString returning None sets text_offset.
         test_uuid = uuid.UUID("11111111-2222-3333-4444-555555555555")
-        proc_with_uuid = mock.MagicMock(main_uuid=test_uuid, dsc_uuid=test_uuid)
-        mock_ut = mock.MagicMock()
-        mock_ut.GetImagePath.return_value = "/bin/test"
-        mock_ut.GetString.return_value = None
-        tp_large = mock.MagicMock(large_offset_data=2, large_shared_cache_data=10)
-        with mock.patch.object(tracev3_file, "_GetUUIDTextFile", return_value=mock_ut):
+        proc_with_uuid = types.SimpleNamespace(main_uuid=test_uuid, dsc_uuid=test_uuid)
+        test_ut = _TestUUIDTextFile()
+        tp_large = types.SimpleNamespace(
+            large_offset_data=2, large_shared_cache_data=10
+        )
+        with _OverrideAttribute(
+            tracev3_file, "_GetUUIDTextFile", _MakeConstantCallable(test_ut)
+        ):
             img_vals = tracev3_file._GetImageValues(
                 proc_with_uuid, tp_02, tp_large, 0x10, False
             )
             self.assertEqual(img_vals.text_offset, 2 << 31)
 
         # flags 0x0004 (DSC) with mismatched large_offset_data and cache eviction.
-        tp_04 = mock.MagicMock(flags=0x0004)
+        tp_04 = types.SimpleNamespace(flags=0x0004)
         with (
-            mock.patch.object(tracev3_file, "_MAXIMUM_CACHED_IMAGE_VALUES", 1),
-            mock.patch.object(tracev3_file, "_GetDSCFile", return_value=None),
+            _OverrideAttribute(tracev3_file, "_MAXIMUM_CACHED_IMAGE_VALUES", 1),
+            _OverrideAttribute(
+                tracev3_file, "_GetDSCFile", _MakeConstantCallable(None)
+            ),
         ):
             img_vals = tracev3_file._GetImageValues(
                 proc_with_uuid, tp_04, tp_large, 0x20, False
@@ -5126,7 +5189,7 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
             self.assertEqual(img_vals.text_offset, 0)
 
         # _ReadChunkSet: bv4- block, invalid start marker, invalid end marker.
-        chunk_hdr = mock.MagicMock(chunk_data_size=12)
+        chunk_hdr = types.SimpleNamespace(chunk_data_size=12)
         bv4_uncompressed = b"bv4-" + struct.pack("<I", 0) + b"bv4$"
         entries = list(
             tracev3_file._ReadChunkSet(io.BytesIO(bv4_uncompressed), 0, chunk_hdr, {})
@@ -5142,7 +5205,7 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
             list(tracev3_file._ReadChunkSet(io.BytesIO(bad_end), 0, chunk_hdr, {}))
 
         # _ReadDataItems unsupported value_type.
-        bad_item = mock.MagicMock(value_type=0x99)
+        bad_item = types.SimpleNamespace(value_type=0x99)
         with self.assertRaises(errors.ParseError):
             tracev3_file._ReadDataItems([bad_item], b"", b"", 0, None)
 
@@ -5153,13 +5216,15 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         # _ReadFirehoseTracepointTraceValuesData: 0 values and unsupported size.
         self.assertEqual(
             tracev3_file._ReadFirehoseTracepointTraceValuesData(
-                mock.MagicMock(number_of_values=0), b"", None
+                types.SimpleNamespace(number_of_values=0), b"", None
             ),
             [],
         )
         with self.assertRaises(errors.ParseError):
             tracev3_file._ReadFirehoseTracepointTraceValuesData(
-                mock.MagicMock(number_of_values=1), b"\x00\x00\x00\x03\x01", None
+                types.SimpleNamespace(number_of_values=1),
+                b"\x00\x00\x00\x03\x01",
+                None,
             )
 
         # _ReadHeaderChunk unsupported flags (flags & 1 == 0).
@@ -5214,7 +5279,7 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
             list(tracev3_file._ReadFirehoseChunkData(chunk_missing, 0, {}))
 
         # Register process info entry 1@2.
-        proc_entry = mock.MagicMock(
+        proc_entry = types.SimpleNamespace(
             main_uuid=None,
             dsc_uuid=None,
             uuid_entries=[],
@@ -5263,7 +5328,9 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         # Valid TRACE record with image_values=None hits trace values + missing compose.
         # Payload: load_address_lower(4 bytes) + number_of_values=0 (last byte).
         trace_payload = struct.pack("<I", 0x10) + b"\x00"
-        with mock.patch.object(tracev3_file, "_GetImageValues", return_value=None):
+        with _OverrideAttribute(
+            tracev3_file, "_GetImageValues", _MakeConstantCallable(None)
+        ):
             entries = list(
                 tracev3_file._ReadFirehoseChunkData(
                     _MakeFirehoseChunk(
@@ -5283,7 +5350,9 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         # Signpost with flags=0x0002: load_address_lower(4) + signpost_id(8) +
         # unknown1(1) + number_of_data_items(1) = 14 bytes.
         signpost_payload = struct.pack("<IQBB", 0x10, 123, 0, 0)
-        with mock.patch.object(tracev3_file, "_GetImageValues", return_value=None):
+        with _OverrideAttribute(
+            tracev3_file, "_GetImageValues", _MakeConstantCallable(None)
+        ):
             entries = list(
                 tracev3_file._ReadFirehoseChunkData(
                     _MakeFirehoseChunk(
@@ -5300,37 +5369,31 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         tracev3_file._timesync_path = None
         tracev3_file._ReadTimesyncRecords("boot-1")
 
-        mock_fs = mock.MagicMock()
-        mock_fs.GetFileEntryByPathSpec.return_value = None
-        tracev3_file._file_system = mock_fs
+        ts_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        ts_builder.AddFile("/test.tracev3", b"")
+        tracev3_file._file_system = ts_builder.file_system
         tracev3_file._timesync_path = "/timesync"
-        tracev3_file._file_entry = mock.MagicMock(
-            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
-            path_spec=path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.tracev3"
-            ),
+        tracev3_file._file_entry = ts_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/test.tracev3")
         )
         tracev3_file._ReadTimesyncRecords("boot-1")
 
         # Directory with non-timesync file, matching boot record + second boot record,
         # and extra sub_file_entry to hit break on line 4368 and line 4381.
-        non_ts = mock.MagicMock()
-        non_ts.name = "readme.txt"
-        ts1 = mock.MagicMock()
-        ts1.name = "00000001.timesync"
-        ts2 = mock.MagicMock()
-        ts2.name = "00000002.timesync"
-        dir_entry = mock.MagicMock(sub_file_entries=[non_ts, ts1, ts2])
-        mock_fs.GetFileEntryByPathSpec.return_value = dir_entry
+        ts_builder.AddDirectory("/timesync")
+        ts_builder.AddFile("/timesync/00000000_readme.txt", b"")
+        ts_builder.AddFile("/timesync/00000001.timesync", b"")
+        ts_builder.AddFile("/timesync/00000002.timesync", b"")
 
-        boot1 = mock.MagicMock(
+        boot1 = types.SimpleNamespace(
             boot_identifier="boot-1", timebase_numerator=1, timebase_denominator=1
         )
-        boot2 = mock.MagicMock(boot_identifier="boot-2")
-        mock_ts_file = mock.MagicMock()
-        mock_ts_file.ReadRecords.return_value = [boot1, boot2]
-        with mock.patch.object(
-            tracev3_file, "_OpenTimesyncDatabaseFile", return_value=mock_ts_file
+        boot2 = types.SimpleNamespace(boot_identifier="boot-2")
+        test_ts_file = _TestTimesyncDatabaseFile([boot1, boot2])
+        with _OverrideAttribute(
+            tracev3_file,
+            "_OpenTimesyncDatabaseFile",
+            _MakeConstantCallable(test_ts_file),
         ):
             tracev3_file._ReadTimesyncRecords("boot-1")
         self.assertIs(tracev3_file._timesync_boot_record, boot1)
@@ -5351,26 +5414,17 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         hdr_chunk_header = struct.pack("<IIQ", 0x1000, 0x11, len(valid_hdr_chunk) + 1)
         file_bytes = hdr_chunk_header + valid_hdr_chunk + b"\x00" * 8
 
-        logarchive_fs = mock.MagicMock()
-        logarchive_fs.SplitPath.return_value = [
-            "test.logarchive",
-            "Persist",
-            "0001.tracev3",
-        ]
-        logarchive_fs.JoinPath.side_effect = lambda segs: "/" + "/".join(segs)
-        logarchive_fs.FileEntryExistsByPathSpec.return_value = True
-        logarchive_fs.GetFileEntryByPathSpec.return_value = None
+        la_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        la_builder.AddDirectory("/test.logarchive/dsc")
+        la_builder.AddDirectory("/test.logarchive/timesync")
+        la_builder.AddFile("/test.logarchive/Persist/0001.tracev3", file_bytes)
 
-        la_trace = unified_logging.TraceV3File(file_system=logarchive_fs)
-        la_entry = mock.MagicMock(
-            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
-            path_spec=path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS,
-                location="/test.logarchive/Persist/0001.tracev3",
-            ),
-            size=len(file_bytes),
+        la_trace = unified_logging.TraceV3File(file_system=la_builder.file_system)
+        la_entry = la_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(
+                location="/test.logarchive/Persist/0001.tracev3"
+            )
         )
-        la_entry.GetFileObject.return_value = io.BytesIO(file_bytes)
         la_trace.Open(la_entry)
         self.assertEqual(la_trace._uuidtext_path, "/test.logarchive")
         la_trace.Close()
@@ -5378,7 +5432,7 @@ class UnifiedLoggingEdgeCasesTest(shared_test_lib.BaseTestCase):
         # ReadLogEntries unsupported chunk_tag raises ParseError.
         bad_chunk_header = struct.pack("<IIQ", 0x9999, 0, 0)
         la_trace._file_object = io.BytesIO(bad_chunk_header)
-        la_trace._file_entry = mock.MagicMock(size=len(bad_chunk_header))
+        la_trace._file_entry = types.SimpleNamespace(size=len(bad_chunk_header))
         la_trace._timesync_boot_record = None
         la_trace._timesync_sync_records = []
         with self.assertRaises(errors.ParseError):

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the CLI tools classes."""
 
+import contextlib
 import io
 import locale
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -16,6 +18,58 @@ from plaso.cli import tools
 from plaso.lib import errors
 
 from tests.cli import test_lib
+
+
+class FakeResource:
+    """Fake resource module for testing."""
+
+    RLIM_INFINITY = -1
+    RLIMIT_DATA = 2
+
+    def __init__(self):
+        """Initializes a fake resource module."""
+        super().__init__()
+        self.raise_value_error = False
+        self.setrlimit_calls = []
+
+    # pylint: disable=invalid-name
+    def getrlimit(self, unused_resource_type):
+        """Retrieves a fake resource limit.
+
+        Returns:
+          tuple[int, int]: soft and hard resource limits.
+        """
+        return (1024, 1024)
+
+    # pylint: disable=invalid-name
+    def setrlimit(self, resource_type, limits):
+        """Records or raises on a setrlimit call.
+
+        Args:
+          resource_type (int): resource identifier.
+          limits (tuple[int, int]): soft and hard resource limits.
+
+        Raises:
+          ValueError: when raise_value_error is True.
+        """
+        self.setrlimit_calls.append((resource_type, limits))
+        if self.raise_value_error:
+            raise ValueError("cannot lower limit")
+
+
+class FakeStdout(io.StringIO):
+    """StringIO subclass that counts flush calls."""
+
+    def __init__(self):
+        """Initializes a fake stdout buffer."""
+        super().__init__()
+        self.flush_calls = 0
+
+    # pylint: disable=invalid-name
+    def flush(self):
+        """Flushes the buffer and increments the call counter."""
+        self.flush_calls += 1
+        super().flush()
 
 
 class CLIToolTest(test_lib.CLIToolTestCase):
@@ -60,33 +114,44 @@ Test argument parser.
 
     def testInitializeEncodingFallbacks(self):
         """Tests __init__ preferred encoding fallback paths."""
-        with mock.patch("locale.getpreferredencoding", return_value=""):
+
+        def _EmptyEncoding(unused_do_setlocale=True):
+            return ""
+
+        def _BytesEncoding(unused_do_setlocale=True):
+            return b"utf-8"
+
+        original_getpreferredencoding = locale.getpreferredencoding
+        try:
+            locale.getpreferredencoding = _EmptyEncoding
             test_tool = tools.CLITool()
             self.assertEqual(test_tool.preferred_encoding, "utf-8")
 
-        with mock.patch("locale.getpreferredencoding", return_value=b"utf-8"):
+            locale.getpreferredencoding = _BytesEncoding
             test_tool = tools.CLITool()
             self.assertEqual(test_tool.preferred_encoding, "utf-8")
+        finally:
+            locale.getpreferredencoding = original_getpreferredencoding
 
     def testEnforceProcessMemoryLimit(self):
         """Tests the _EnforceProcessMemoryLimit function."""
         test_tool = tools.CLITool()
+        fake_resource = FakeResource()
 
-        mock_resource = mock.MagicMock()
-        mock_resource.RLIM_INFINITY = -1
-        mock_resource.RLIMIT_DATA = 2
-        mock_resource.getrlimit.return_value = (1024, 1024)
-
-        with mock.patch.object(tools, "resource", mock_resource):
+        original_resource = tools.resource
+        tools.resource = fake_resource
+        try:
             test_tool._EnforceProcessMemoryLimit(0)
-            mock_resource.setrlimit.assert_called_with(2, (-1, -1))
+            self.assertEqual(fake_resource.setrlimit_calls, [(2, (-1, -1))])
 
-            mock_resource.setrlimit.side_effect = ValueError("cannot lower limit")
+            fake_resource.raise_value_error = True
             with self.assertLogs("cli", level="WARNING") as log_context:
                 test_tool._EnforceProcessMemoryLimit(None)
             self.assertTrue(
                 any("Unable to set memory limit" in msg for msg in log_context.output)
             )
+        finally:
+            tools.resource = original_resource
 
     def testGetPathSpecificationString(self):
         """Tests the _GetPathSpecificationString function."""
@@ -98,18 +163,25 @@ Test argument parser.
         test_tool = tools.CLITool()
 
         stderr_buffer = io.StringIO()
-        with mock.patch("sys.stderr", stderr_buffer):
+        with contextlib.redirect_stderr(stderr_buffer):
             test_tool._PrintUserWarning("something went wrong")
         self.assertTrue(test_tool._has_user_warning)
         self.assertIn("WARNING: something went wrong", stderr_buffer.getvalue())
 
+        sleep_calls = []
+
+        def _RecordSleep(seconds):
+            sleep_calls.append(seconds)
+
         stdout_buffer = io.StringIO()
-        with (
-            mock.patch("sys.stdout", stdout_buffer),
-            mock.patch("plaso.cli.tools.time.sleep") as mock_sleep,
-        ):
-            test_tool._WaitUserWarning()
-        mock_sleep.assert_called_once_with(15)
+        original_sleep = tools.time.sleep
+        tools.time.sleep = _RecordSleep
+        try:
+            with contextlib.redirect_stdout(stdout_buffer):
+                test_tool._WaitUserWarning()
+        finally:
+            tools.time.sleep = original_sleep
+        self.assertEqual(sleep_calls, [15])
         self.assertIn("Waiting for 15 second", stdout_buffer.getvalue())
 
     def testEncodeString(self):
@@ -195,12 +267,16 @@ Test argument parser.
         cli_tool.CheckOutDated()
 
         stderr_buffer = io.StringIO()
-        with (
-            mock.patch.object(plaso, "__version__", "20200101"),
-            mock.patch("sys.stderr", stderr_buffer),
-            self.assertLogs("cli", level="WARNING") as log_context,
-        ):
-            cli_tool.CheckOutDated()
+        original_version = plaso.__version__
+        plaso.__version__ = "20200101"
+        try:
+            with (
+                contextlib.redirect_stderr(stderr_buffer),
+                self.assertLogs("cli", level="WARNING") as log_context,
+            ):
+                cli_tool.CheckOutDated()
+        finally:
+            plaso.__version__ = original_version
         self.assertTrue(cli_tool._has_user_warning)
         self.assertIn("more than 6 months old", stderr_buffer.getvalue())
         self.assertTrue(
@@ -215,23 +291,24 @@ Test argument parser.
         command_line_arguments = cli_tool.GetCommandLineArguments()
         self.assertIsNotNone(command_line_arguments)
 
-        with mock.patch.object(sys, "argv", []):
+        original_argv = sys.argv
+        original_stdin = sys.stdin
+        fake_stdin = types.SimpleNamespace(encoding=None)
+        try:
+            sys.argv = []
             self.assertEqual(cli_tool.GetCommandLineArguments(), "")
 
-        mock_stdin = mock.MagicMock(encoding=None)
-        with (
-            mock.patch.object(sys, "argv", [b"tool", b"arg"]),
-            mock.patch.object(sys, "stdin", mock_stdin),
-        ):
+            sys.argv = [b"tool", b"arg"]
+            sys.stdin = fake_stdin
             self.assertEqual(cli_tool.GetCommandLineArguments(), "tool arg")
 
-        with (
-            mock.patch.object(sys, "argv", [b"tool", b"\xff\xfe"]),
-            mock.patch.object(sys, "stdin", mock_stdin),
-            self.assertLogs("cli", level="ERROR"),
-        ):
-            result = cli_tool.GetCommandLineArguments()
+            sys.argv = [b"tool", b"\xff\xfe"]
+            with self.assertLogs("cli", level="ERROR"):
+                result = cli_tool.GetCommandLineArguments()
             self.assertEqual(result, "tool \\xff\\xfe")
+        finally:
+            sys.argv = original_argv
+            sys.stdin = original_stdin
 
     def testListTimeZones(self):
         """Tests the ListTimeZones function."""
@@ -243,19 +320,22 @@ Test argument parser.
         string = output_writer.ReadOutput()
         self.assertTrue(string[:4], self._EXPECTED_TIME_ZONE_OPTIONS)
 
-        orig_timezone = pytz.timezone
+        original_all_timezones = pytz.all_timezones
+        original_timezone = pytz.timezone
 
         def _FlakyTimezone(name):
             if name == "UTC":
                 raise AssertionError("bad zone")
-            return orig_timezone(name)
+            return original_timezone(name)
 
-        with (
-            mock.patch.object(pytz, "all_timezones", ["UTC", "US/Eastern"]),
-            mock.patch.object(pytz, "timezone", side_effect=_FlakyTimezone),
-            self.assertLogs("cli", level="ERROR") as log_context,
-        ):
-            cli_tool.ListTimeZones()
+        pytz.all_timezones = ["UTC", "US/Eastern"]
+        pytz.timezone = _FlakyTimezone
+        try:
+            with self.assertLogs("cli", level="ERROR") as log_context:
+                cli_tool.ListTimeZones()
+        finally:
+            pytz.all_timezones = original_all_timezones
+            pytz.timezone = original_timezone
         self.assertTrue(
             any("Unable to determine information" in msg for msg in log_context.output)
         )
@@ -337,11 +417,15 @@ Test argument parser.
                 cli_tool.ParseStringOption(options, "test")
 
         # Test bytes value when sys.stdin.encoding is None.
-        mock_stdin = mock.MagicMock(encoding=None)
+        fake_stdin = types.SimpleNamespace(encoding=None)
         options = test_lib.TestOptions()
         options.test = b"hello"
-        with mock.patch.object(sys, "stdin", mock_stdin):
+        original_stdin = sys.stdin
+        sys.stdin = fake_stdin
+        try:
             self.assertEqual(cli_tool.ParseStringOption(options, "test"), "hello")
+        finally:
+            sys.stdin = original_stdin
 
         # Test non-string / non-bytes option raises BadConfigOption.
         options = test_lib.TestOptions()
@@ -467,13 +551,18 @@ class StdinInputReaderTest(unittest.TestCase):
 
     def testRead(self):
         """Tests the Read function."""
-        with (
-            mock.patch.object(sys, "stdin", io.StringIO("line1\n")),
-            mock.patch("sys.stdout.flush") as mock_flush,
-        ):
+        fake_stdout = FakeStdout()
+        original_stdin = sys.stdin
+        original_stdout = sys.stdout
+        sys.stdin = io.StringIO("line1\n")
+        sys.stdout = fake_stdout
+        try:
             input_reader = tools.StdinInputReader()
             self.assertEqual(input_reader.Read(), "line1\n")
-        mock_flush.assert_called_once()
+        finally:
+            sys.stdin = original_stdin
+            sys.stdout = original_stdout
+        self.assertEqual(fake_stdout.flush_calls, 1)
 
 
 class FileObjectOutputWriterTest(unittest.TestCase):

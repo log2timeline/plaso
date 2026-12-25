@@ -4,7 +4,6 @@
 import os
 import sqlite3
 import unittest
-from unittest import mock
 
 from acstore.containers import interface as containers_interface
 
@@ -272,29 +271,30 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
 
     def testCacheEvictionAndVersionLookup(self):
         """Tests cache eviction, event_version keys, and log_source lookup."""
-        test_helper = winevt_rc.WinevtResourcesHelper(None, None, 0x0409)
-        with (
-            mock.patch.object(test_helper, "_MAXIMUM_CACHED_MESSAGE_STRINGS", 1),
-            mock.patch.object(
-                test_helper, "_MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS", 1
-            ),
-        ):
-            test_helper._CacheMessageString("{guid1}", "Source1", 1, 2, "msg1")
-            test_helper._CacheMessageString("{guid2}", "Source2", 3, 4, "msg2")
 
-            # Lookup via provider_identifier with event_version.
-            self.assertEqual(
-                test_helper._GetCachedMessageString("{guid2}", None, 3, 4), "msg2"
-            )
-            # Lookup via log_source with event_version.
-            self.assertEqual(
-                test_helper._GetCachedMessageString(None, "Source2", 3, 4), "msg2"
-            )
+        class _SmallCacheWinevtResourcesHelper(winevt_rc.WinevtResourcesHelper):
+            """Windows EventLog resources helper with cache limits of 1."""
 
-            # Missing strings cache clears at limit.
-            test_helper._CacheMissingMessageString(("message", "{g1}", "s1", 1, None))
-            test_helper._CacheMissingMessageString(("message", "{g2}", "s2", 2, None))
-            self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+            _MAXIMUM_CACHED_MESSAGE_STRINGS = 1
+            _MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS = 1
+
+        test_helper = _SmallCacheWinevtResourcesHelper(None, None, 0x0409)
+        test_helper._CacheMessageString("{guid1}", "Source1", 1, 2, "msg1")
+        test_helper._CacheMessageString("{guid2}", "Source2", 3, 4, "msg2")
+
+        # Lookup via provider_identifier with event_version.
+        self.assertEqual(
+            test_helper._GetCachedMessageString("{guid2}", None, 3, 4), "msg2"
+        )
+        # Lookup via log_source with event_version.
+        self.assertEqual(
+            test_helper._GetCachedMessageString(None, "Source2", 3, 4), "msg2"
+        )
+
+        # Missing strings cache clears at limit.
+        test_helper._CacheMissingMessageString(("message", "{g1}", "s1", 1, None))
+        test_helper._CacheMissingMessageString(("message", "{g2}", "s2", 2, None))
+        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
 
     def testWinevtRcDatabaseErrorPaths(self):
         """Tests database reader error paths and missing provider/files."""
@@ -352,13 +352,16 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             )
 
         # Clear default parameter message files so parameter lookup also finds none.
-        with mock.patch.object(test_helper, "_DEFAULT_PARAMETER_MESSAGE_FILES", ()):
+        setattr(test_helper, "_DEFAULT_PARAMETER_MESSAGE_FILES", ())
+        try:
             with self.assertLogs("output", level="WARNING"):
                 self.assertIsNone(
                     test_helper._GetWinevtRcDatabaseParameterMessageString(
                         "{empty-provider}", "EmptySource", 1
                     )
                 )
+        finally:
+            delattr(test_helper, "_DEFAULT_PARAMETER_MESSAGE_FILES")
 
     def testGetMessageStringsWithMessageTableNoneEntry(self):
         """Tests _GetMessageStringsWithMessageTable skipping None entries."""

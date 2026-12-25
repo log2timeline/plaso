@@ -3,7 +3,6 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
@@ -13,6 +12,28 @@ from plaso.lib import errors
 from plaso.parsers.winreg_plugins import appcompatcache
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _TestAppCompatCacheMissingMapPlugin(
+    appcompatcache.AppCompatCacheWindowsRegistryPlugin
+):
+    """Test AppCompatCache plugin whose _GetCachedEntryDataTypeMap returns None."""
+
+    # pylint: disable=unused-argument
+    def _GetCachedEntryDataTypeMap(self, format_type, value_data, cached_entry_offset):
+        """Returns None to simulate a missing cached entry data type map."""
+        return None
+
+
+class _TestAppCompatCacheVistaPlugin(
+    appcompatcache.AppCompatCacheWindowsRegistryPlugin
+):
+    """Test AppCompatCache plugin whose _CheckSignature reports Vista format."""
+
+    # pylint: disable=unused-argument
+    def _CheckSignature(self, value_data):
+        """Returns the Vista format type to exercise Vista format dispatch."""
+        return self._FORMAT_TYPE_VISTA
 
 
 class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
@@ -1706,19 +1727,13 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         vista_key = self._CreateTestKey(
             "2015-06-15 11:53:37.043061", self._TEST_DATA_VISTA
         )
-        with (
-            mock.patch.object(plugin, "_GetCachedEntryDataTypeMap", return_value=None),
-            self.assertRaises(errors.ParseError),
-        ):
-            self._ParseKeyWithPlugin(vista_key, plugin)
+        missing_map_plugin = _TestAppCompatCacheMissingMapPlugin()
+        with self.assertRaises(errors.ParseError):
+            self._ParseKeyWithPlugin(vista_key, missing_map_plugin)
 
         # Vista format dispatch through ExtractEvents.
-        with mock.patch.object(
-            plugin,
-            "_CheckSignature",
-            return_value=plugin._FORMAT_TYPE_VISTA,  # pylint: disable=protected-access
-        ):
-            storage_writer = self._ParseKeyWithPlugin(vista_key, plugin)
+        vista_plugin = _TestAppCompatCacheVistaPlugin()
+        storage_writer = self._ParseKeyWithPlugin(vista_key, vista_plugin)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
 
 

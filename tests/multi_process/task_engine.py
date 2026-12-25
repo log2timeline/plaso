@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the task-based multi-process processing engine."""
 
+import contextlib
 import os
+import types
 import unittest
-from unittest import mock
 
 from plaso.containers import sessions
 from plaso.containers import tasks
@@ -15,8 +16,108 @@ from plaso.storage import factory as storage_factory
 from tests import test_lib as shared_test_lib
 
 
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is None:
+        has_original = True
+        original_value = getattr(target, attribute_name)
+    elif attribute_name in target_dict:
+        has_original = True
+        original_value = target_dict[attribute_name]
+    else:
+        has_original = False
+        original_value = None
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_original:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
 class _FakeRedisTimeoutError(Exception):
     """Fake Redis TimeoutError for testing."""
+
+
+class _FakeRedisClient:
+    """Fake Redis client for testing."""
+
+    # Method names match the redis-py client API.
+    # pylint: disable=invalid-name
+
+    def __init__(self):
+        """Initializes a fake Redis client."""
+        super().__init__()
+        self.client_names = []
+        self.deleted_keys = []
+        self.hdel_result = 0
+        self.hkeys_error = None
+        self.hkeys_result = []
+        self.hset_calls = []
+        self.keys_result = []
+
+    def client_setname(self, name):
+        """Sets the client name.
+
+        Args:
+          name (str): client name.
+        """
+        self.client_names.append(name)
+
+    def delete(self, key):
+        """Deletes a key.
+
+        Args:
+          key (bytes): key to delete.
+        """
+        self.deleted_keys.append(key)
+
+    def hdel(self, unused_name, unused_key):
+        """Deletes a key from a hash.
+
+        Returns:
+          int: configured number of deleted keys.
+        """
+        return self.hdel_result
+
+    def hkeys(self, unused_name):
+        """Retrieves keys of a hash.
+
+        Returns:
+          list[bytes]: configured hash keys.
+        """
+        if self.hkeys_error is not None:
+            raise self.hkeys_error
+        return self.hkeys_result
+
+    def hset(self, name, key=None, value=None):
+        """Sets a key in a hash.
+
+        Args:
+          name (str): hash name.
+          key (Optional[str]): key name.
+          value (Optional[bytes]): value.
+        """
+        self.hset_calls.append((name, key, value))
+
+    def keys(self, unused_pattern):
+        """Retrieves keys matching a pattern.
+
+        Returns:
+          list[bytes]: configured keys.
+        """
+        return self.keys_result
 
 
 class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
@@ -48,8 +149,10 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
             # _GetMergeTaskStorage raises OSError when merge path is not set.
             test_engine._merge_task_storage_path = None
-            with mock.patch.object(
-                test_engine, "_GetMergeTaskStorageFilePath", return_value="/nonexistent"
+            with _PatchAttribute(
+                test_engine,
+                "_GetMergeTaskStorageFilePath",
+                lambda unused_format, unused_task: "/nonexistent",
             ):
                 with self.assertRaises(OSError):
                     test_engine._GetMergeTaskStorage(
@@ -118,8 +221,14 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     [task.identifier],
                 )
 
+                def _RaiseRenameError(*unused_args):
+                    raise OSError("rename failed")
+
+                def _RaiseRemoveError(*unused_args):
+                    raise OSError("remove failed")
+
                 # Prepare merge (os.rename failure raises OSError).
-                with mock.patch("os.rename", side_effect=OSError("rename failed")):
+                with _PatchAttribute(os, "rename", _RaiseRenameError):
                     with self.assertRaises(OSError):
                         test_engine._PrepareMergeTaskStorage(
                             definitions.STORAGE_FORMAT_SQLITE, task
@@ -136,7 +245,7 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 reader.Close()
 
                 # Remove merge storage (os.remove failure raises OSError).
-                with mock.patch("os.remove", side_effect=OSError("remove failed")):
+                with _PatchAttribute(os, "remove", _RaiseRemoveError):
                     with self.assertRaises(OSError):
                         test_engine._RemoveMergeTaskStorage(
                             definitions.STORAGE_FORMAT_SQLITE, task
@@ -150,7 +259,7 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 with open(processed_path, "wb") as file_object:
                     file_object.write(b"test")
 
-                with mock.patch("os.remove", side_effect=OSError("remove failed")):
+                with _PatchAttribute(os, "remove", _RaiseRemoveError):
                     with self.assertRaises(OSError):
                         test_engine._RemoveProcessedTaskStorage(
                             definitions.STORAGE_FORMAT_SQLITE, task
@@ -179,30 +288,31 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             self.assertIsNone(test_engine._task_storage_path)
 
     def testRedisTaskStorageOperations(self):
-        """Tests Redis task storage helper methods with mocked Redis client."""
+        """Tests Redis task storage helper methods with a fake Redis client."""
         session = sessions.Session()
         task = tasks.Task(session_identifier=session.identifier)
 
         test_engine = task_engine.TaskMultiProcessEngine()
-        mock_redis_client = mock.MagicMock()
+        fake_redis_client = _FakeRedisClient()
 
-        mock_redis_module = mock.MagicMock()
-        mock_redis_module.exceptions.TimeoutError = _FakeRedisTimeoutError
-        mock_redis_module.from_url.return_value = mock_redis_client
-
-        mock_redis_store = mock.MagicMock()
-        mock_redis_store.RedisAttributeContainerStore.DEFAULT_REDIS_URL = (
-            "redis://localhost:6379/0"
+        fake_redis_module = types.SimpleNamespace(
+            exceptions=types.SimpleNamespace(TimeoutError=_FakeRedisTimeoutError),
+            from_url=lambda *unused_args, **unused_kwargs: fake_redis_client,
+        )
+        fake_redis_store = types.SimpleNamespace(
+            RedisAttributeContainerStore=types.SimpleNamespace(
+                DEFAULT_REDIS_URL="redis://localhost:6379/0"
+            )
         )
 
         with (
-            mock.patch.object(task_engine, "redis", mock_redis_module),
-            mock.patch.object(task_engine, "redis_store", mock_redis_store),
+            _PatchAttribute(task_engine, "redis", fake_redis_module),
+            _PatchAttribute(task_engine, "redis_store", fake_redis_store),
         ):
             # Start Redis task storage.
             test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_REDIS)
-            self.assertIs(test_engine._redis_client, mock_redis_client)
-            mock_redis_client.client_setname.assert_called_once_with("task_engine")
+            self.assertIs(test_engine._redis_client, fake_redis_client)
+            self.assertEqual(fake_redis_client.client_names, ["task_engine"])
 
             # Hash names.
             self.assertEqual(
@@ -215,49 +325,49 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
 
             # _GetProcessedTaskIdentifiers: normal and TimeoutError.
-            mock_redis_client.hkeys.return_value = [task.identifier.encode("utf-8")]
+            fake_redis_client.hkeys_result = [task.identifier.encode("utf-8")]
             identifiers = test_engine._GetProcessedTaskIdentifiers(
                 definitions.STORAGE_FORMAT_REDIS, session.identifier
             )
             self.assertEqual(identifiers, [task.identifier])
 
-            mock_redis_client.hkeys.side_effect = _FakeRedisTimeoutError("timeout")
+            fake_redis_client.hkeys_error = _FakeRedisTimeoutError("timeout")
             identifiers = test_engine._GetProcessedTaskIdentifiers(
                 definitions.STORAGE_FORMAT_REDIS, session.identifier
             )
             self.assertEqual(identifiers, [])
-            mock_redis_client.hkeys.side_effect = None
+            fake_redis_client.hkeys_error = None
 
             # _PrepareMergeTaskStorage: not processed -> OSError.
-            mock_redis_client.hdel.return_value = 0
+            fake_redis_client.hdel_result = 0
             with self.assertRaises(OSError):
                 test_engine._PrepareMergeTaskStorage(
                     definitions.STORAGE_FORMAT_REDIS, task
                 )
 
             # _PrepareMergeTaskStorage: success.
-            mock_redis_client.hdel.return_value = 1
+            fake_redis_client.hdel_result = 1
             test_engine._PrepareMergeTaskStorage(definitions.STORAGE_FORMAT_REDIS, task)
             self.assertEqual(task.storage_file_size, 1000)
-            mock_redis_client.hset.assert_called_once()
+            self.assertEqual(len(fake_redis_client.hset_calls), 1)
 
             # _RemoveMergeTaskStorage and _RemoveProcessedTaskStorage.
-            mock_redis_client.keys.return_value = [b"hash1", b"hash2"]
+            fake_redis_client.keys_result = [b"hash1", b"hash2"]
             test_engine._RemoveMergeTaskStorage(definitions.STORAGE_FORMAT_REDIS, task)
-            self.assertEqual(mock_redis_client.delete.call_count, 2)
+            self.assertEqual(len(fake_redis_client.deleted_keys), 2)
 
-            mock_redis_client.delete.reset_mock()
+            fake_redis_client.deleted_keys.clear()
             test_engine._RemoveProcessedTaskStorage(
                 definitions.STORAGE_FORMAT_REDIS, task
             )
-            self.assertEqual(mock_redis_client.delete.call_count, 2)
+            self.assertEqual(len(fake_redis_client.deleted_keys), 2)
 
             # _StopTaskStorage.
-            mock_redis_client.delete.reset_mock()
+            fake_redis_client.deleted_keys.clear()
             test_engine._StopTaskStorage(
                 definitions.STORAGE_FORMAT_REDIS, session.identifier
             )
-            self.assertEqual(mock_redis_client.delete.call_count, 2)
+            self.assertEqual(len(fake_redis_client.deleted_keys), 2)
             self.assertIsNone(test_engine._redis_client)
 
 

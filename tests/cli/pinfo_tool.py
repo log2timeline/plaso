@@ -6,7 +6,6 @@ import collections
 import json
 import os
 import unittest
-from unittest import mock
 import uuid
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -28,6 +27,38 @@ from plaso.storage import factory as storage_factory
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class TestPinfoTool(pinfo_tool.PinfoTool):
+    """PinfoTool for testing."""
+
+    def __init__(self, output_writer=None):
+        """Initializes a CLI tool.
+
+        Args:
+          output_writer (Optional[CLIOutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(output_writer=output_writer)
+        self.analysis_reports_counter = None
+        self.analysis_reports_reader = None
+
+    def _CalculateStorageCounters(self, storage_reader):
+        """Calculates the counters of the entire storage.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+
+        Returns:
+          dict[str, collections.Counter]: storage counters.
+        """
+        storage_counters = super()._CalculateStorageCounters(storage_reader)
+        if (
+            self.analysis_reports_reader is not None
+            and storage_reader is self.analysis_reports_reader
+        ):
+            storage_counters["analysis_reports"] = self.analysis_reports_counter
+        return storage_counters
 
 
 class PinfoToolTest(test_lib.CLIToolTestCase):
@@ -1407,17 +1438,27 @@ Storage files are different.
             with self.assertLogs("cli", level="WARNING"):
                 test_tool._CheckStorageFile(existing_file, warn_about_existing=True)
 
-        with mock.patch("os.access", return_value=True):
+        def _AllowAccess(unused_path, unused_mode):
+            return True
+
+        def _DenyAccess(unused_path, unused_mode):
+            return False
+
+        original_access = os.access
+        try:
+            os.access = _AllowAccess
             test_tool._CheckStorageFile("relative.plaso")
 
-        with mock.patch("os.access", return_value=False):
+            os.access = _DenyAccess
             with self.assertRaises(errors.BadConfigOption):
                 test_tool._CheckStorageFile("relative.plaso")
+        finally:
+            os.access = original_access
 
     def testCompareStoresWarningsAndReports(self):
         """Tests _CompareStores with recovery, timelining, and report differences."""
         output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool = TestPinfoTool(output_writer=output_writer)
         test_tool._output_format = "text"
 
         with shared_test_lib.TempDirectory() as temp_directory:
@@ -1434,22 +1475,11 @@ Storage files are different.
             reader1 = test_tool._GetStorageReader(rich_path)
             reader2 = test_tool._GetStorageReader(empty_path)
             try:
-                orig_calc = test_tool._CalculateStorageCounters
-
-                def _CalcWithAnalysisReports(reader):
-                    result = orig_calc(reader)
-                    if reader is reader1:
-                        result["analysis_reports"] = self._CreateCounter(
-                            counts.WarningCount, {"tagging": 1}
-                        )
-                    return result
-
-                with mock.patch.object(
-                    test_tool,
-                    "_CalculateStorageCounters",
-                    side_effect=_CalcWithAnalysisReports,
-                ):
-                    identical = test_tool._CompareStores(reader1, reader2)
+                test_tool.analysis_reports_reader = reader1
+                test_tool.analysis_reports_counter = self._CreateCounter(
+                    counts.WarningCount, {"tagging": 1}
+                )
+                identical = test_tool._CompareStores(reader1, reader2)
             finally:
                 reader2.Close()
                 reader1.Close()
@@ -1637,12 +1667,15 @@ Storage files are different.
         self.assertIn("warnings", output_writer.ReadOutput())
 
         # ParseArguments UnicodeEncodeError and success path.
-        with mock.patch.object(
-            argparse.ArgumentParser,
-            "parse_args",
-            side_effect=UnicodeEncodeError("ascii", "", 0, 1, "encoding error"),
-        ):
+        def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        original_parse_args = argparse.ArgumentParser.parse_args
+        argparse.ArgumentParser.parse_args = _RaiseUnicodeEncodeError
+        try:
             self.assertFalse(test_tool.ParseArguments(["--help"]))
+        finally:
+            argparse.ArgumentParser.parse_args = original_parse_args
 
         self.assertTrue(test_tool.ParseArguments(["--sections", "list"]))
         self.assertTrue(test_tool.list_sections)

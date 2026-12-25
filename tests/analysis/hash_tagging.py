@@ -3,7 +3,6 @@
 
 import collections
 import unittest
-from unittest import mock
 
 import requests
 
@@ -19,6 +18,39 @@ from plaso.storage.fake import writer as fake_writer
 
 from tests.analysis import test_lib
 from tests.containers import test_lib as containers_test_lib
+
+
+class _FakeHTTPResponse:
+    """Fake HTTP response for testing."""
+
+    def __init__(self, json_data=None, status_error=None):
+        """Initializes a fake HTTP response.
+
+        Args:
+          json_data (Optional[dict[str, object]]): JSON data to return.
+          status_error (Optional[Exception]): error raised by raise_for_status.
+        """
+        self._json_data = json_data
+        self._status_error = status_error
+
+    # pylint: disable=invalid-name
+    def json(self):
+        """Returns the decoded JSON response body.
+
+        Returns:
+          dict[str, object]: decoded JSON data.
+        """
+        return self._json_data
+
+    # pylint: disable=invalid-name
+    def raise_for_status(self):
+        """Raises the configured HTTP error, if any.
+
+        Raises:
+          Exception: configured status error.
+        """
+        if self._status_error:
+            raise self._status_error
 
 
 class TestHashTaggingAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
@@ -238,32 +270,50 @@ class HashTaggingAnalysisPluginTest(test_lib.AnalysisPluginTestCase):
         with self.assertRaises(ValueError):
             plugin._MakeRequestAndDecodeJSON("https://example.com", "DELETE")
 
-        fake_response = mock.MagicMock()
-        fake_response.json.return_value = {"status": "ok"}
+        fake_response = _FakeHTTPResponse(json_data={"status": "ok"})
+        http_error_response = _FakeHTTPResponse(status_error=requests.HTTPError("500"))
+        get_calls = []
+        post_calls = []
 
-        with mock.patch("requests.get", return_value=fake_response) as mock_get:
+        def _FakeGet(url, **kwargs):
+            get_calls.append((url, kwargs))
+            return fake_response
+
+        def _FakePost(url, **kwargs):
+            post_calls.append((url, kwargs))
+            return fake_response
+
+        def _RaiseConnectionError(unused_url, **unused_kwargs):
+            raise requests.ConnectionError("connection failed")
+
+        def _ReturnHTTPErrorResponse(unused_url, **unused_kwargs):
+            return http_error_response
+
+        original_get = requests.get
+        original_post = requests.post
+        try:
+            requests.get = _FakeGet
             result = plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
-        self.assertEqual(result, {"status": "ok"})
-        mock_get.assert_called_once()
+            self.assertEqual(result, {"status": "ok"})
+            self.assertEqual(len(get_calls), 1)
 
-        with mock.patch("requests.post", return_value=fake_response) as mock_post:
+            requests.post = _FakePost
             result = plugin._MakeRequestAndDecodeJSON(
                 "https://example.com", "post", json={"a": 1}
             )
-        self.assertEqual(result, {"status": "ok"})
-        mock_post.assert_called_once()
+            self.assertEqual(result, {"status": "ok"})
+            self.assertEqual(len(post_calls), 1)
 
-        with mock.patch(
-            "requests.get", side_effect=requests.ConnectionError("connection failed")
-        ):
+            requests.get = _RaiseConnectionError
             with self.assertRaises(errors.ConnectionError):
                 plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
 
-        http_error_response = mock.MagicMock()
-        http_error_response.raise_for_status.side_effect = requests.HTTPError("500")
-        with mock.patch("requests.post", return_value=http_error_response):
+            requests.post = _ReturnHTTPErrorResponse
             with self.assertRaises(errors.ConnectionError):
                 plugin._MakeRequestAndDecodeJSON("https://example.com", "POST")
+        finally:
+            requests.get = original_get
+            requests.post = original_post
 
     def testProduceEventTagInvalidLabelAndUnknownHash(self):
         """Tests invalid label fallback, unknown hash handling, and batch flush."""

@@ -277,11 +277,13 @@ class SQLiteDatabase:
             self._database.close()
             self._database = None
 
-            os.remove(self._temp_db_file_path)
+            if os.path.exists(self._temp_db_file_path):
+                os.remove(self._temp_db_file_path)
             self._temp_db_file_path = ""
-            if self._temp_wal_file_path:
+
+            if os.path.exists(self._temp_wal_file_path):
                 os.remove(self._temp_wal_file_path)
-                self._temp_wal_file_path = ""
+            self._temp_wal_file_path = ""
 
             logger.debug(
                 f"Unable to parse SQLite database: {self._filename:s} with error: "

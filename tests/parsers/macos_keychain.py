@@ -5,7 +5,6 @@ import codecs
 import io
 import struct
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import macos_keychain
@@ -232,7 +231,11 @@ class MacKeychainParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.ParseError):
             parser._ParseApplicationPasswordRecord(parser_mediator, {"_key_": b"bad"})
 
-        # _ParseApplicationPasswordRecord with non-UTF-8 ssgp_hash (mocked).
+        def _ReturnInvalidUTF8(unused_value, unused_encoding=None):
+            """Returns invalid UTF-8 bytes to exercise decode error handling."""
+            return b"\xff"
+
+        # _ParseApplicationPasswordRecord with non-UTF-8 ssgp_hash.
         app_record = {
             "_key_": b"ssgp1234",
             "acct": b"user",
@@ -242,8 +245,12 @@ class MacKeychainParserTest(test_lib.ParserTestCase):
             "mdat": None,
             "desc": None,
         }
-        with mock.patch.object(codecs, "encode", return_value=b"\xff"):
+        original_codecs_encode = codecs.encode
+        codecs.encode = _ReturnInvalidUTF8
+        try:
             parser._ParseApplicationPasswordRecord(parser_mediator, app_record)
+        finally:
+            codecs.encode = original_codecs_encode
 
         # _ParseInternetPasswordRecord missing/invalid _key_.
         with self.assertRaises(errors.ParseError):
@@ -262,8 +269,11 @@ class MacKeychainParserTest(test_lib.ParserTestCase):
             "atyp": b"dflt",
             "srvr": b"example.com",
         }
-        with mock.patch.object(codecs, "encode", return_value=b"\xff"):
+        codecs.encode = _ReturnInvalidUTF8
+        try:
             parser._ParseInternetPasswordRecord(parser_mediator, inet_record)
+        finally:
+            codecs.encode = original_codecs_encode
 
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
         self.assertEqual(

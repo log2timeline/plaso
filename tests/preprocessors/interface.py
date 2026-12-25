@@ -2,7 +2,6 @@
 """Tests for the artifact preprocessor plugin interface classes."""
 
 import unittest
-from unittest import mock
 
 from artifacts import artifact as artifacts_artifact
 from artifacts import definitions as artifact_definitions
@@ -108,6 +107,45 @@ class _TestRegistryValuePlugin(
         self.parsed_values.append(value_data)
 
 
+class _TestFailingFileSystemSearcher(file_system_searcher.FileSystemSearcher):
+    """File system searcher that raises OSError when retrieving a file entry."""
+
+    def GetFileEntryByPathSpec(self, unused_path_specification):
+        """Raises OSError."""
+        raise OSError("io error")
+
+
+class _TestWinRegistrySearcher:
+    """Windows Registry searcher stub for testing key lookup and error handling."""
+
+    def __init__(self, find_paths=None, registry_key=None, raise_error=None):
+        """Initializes a Windows Registry searcher stub."""
+        super().__init__()
+        self._find_paths = list(find_paths or [])
+        self._raise_error = raise_error
+        self._registry_key = registry_key
+        self.seen_specs = []
+
+    def Find(self, find_specs=None):
+        """Records find specs and yields configured key paths."""
+        self.seen_specs.extend(find_specs or [])
+        yield from self._find_paths
+
+    def GetKeyByPath(self, unused_key_path):
+        """Returns the configured key or raises the configured error."""
+        if self._raise_error:
+            raise self._raise_error
+        return self._registry_key
+
+
+class _TestFailingWinRegistryKey(dfwinreg_fake.FakeWinRegistryKey):
+    """Fake Windows Registry key that raises OSError from GetValueByName."""
+
+    def GetValueByName(self, unused_name):
+        """Raises OSError."""
+        raise OSError("val error")
+
+
 class FileSystemArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase):
     """Tests for FileSystem, FileEntry, and File artifact preprocessor plugins."""
 
@@ -172,7 +210,7 @@ class FileSystemArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase):
         file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
         file_system_builder.AddFile("/etc/test.txt", b"data")
         mount_point = fake_path_spec.FakePathSpec(location="/")
-        searcher = file_system_searcher.FileSystemSearcher(
+        searcher = _TestFailingFileSystemSearcher(
             file_system_builder.file_system, mount_point
         )
         path_spec = fake_path_spec.FakePathSpec(location="/etc/test.txt")
@@ -180,17 +218,14 @@ class FileSystemArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase):
         test_mediator = self._CreateMediator()
         plugin = _TestFileEntryPlugin()
 
-        with mock.patch.object(
-            searcher, "GetFileEntryByPathSpec", side_effect=OSError("io error")
-        ):
-            with self.assertRaises(errors.PreProcessFail) as context:
-                plugin._ParsePathSpecification(
-                    test_mediator,
-                    searcher,
-                    file_system_builder.file_system,
-                    path_spec,
-                    "\\",
-                )
+        with self.assertRaises(errors.PreProcessFail) as context:
+            plugin._ParsePathSpecification(
+                test_mediator,
+                searcher,
+                file_system_builder.file_system,
+                path_spec,
+                "\\",
+            )
         self.assertIn("\\etc\\test.txt", str(context.exception))
 
     def testFileArtifactPreprocessorPluginRejectsDirectory(self):
@@ -277,24 +312,21 @@ class WindowsRegistryArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase
 
         # Verify %%CURRENT_CONTROL_SET%% prefix rewriting.
         reg_source.keys = ["%%CURRENT_CONTROL_SET%%\\Control"]
-        seen_specs = []
-
-        def _FakeFind(find_specs=None):
-            seen_specs.extend(find_specs or [])
-            return iter(["HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control"])
-
-        with mock.patch.object(searcher, "Find", side_effect=_FakeFind):
-            with mock.patch.object(searcher, "GetKeyByPath", return_value=test_key):
-                plugin.Collect(test_mediator, artifact_definition, searcher)
-        self.assertEqual(len(seen_specs), 1)
+        recording_searcher = _TestWinRegistrySearcher(
+            find_paths=["HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control"],
+            registry_key=test_key,
+        )
+        plugin.Collect(test_mediator, artifact_definition, recording_searcher)
+        self.assertEqual(len(recording_searcher.seen_specs), 1)
         reg_source.keys = ["HKEY_LOCAL_MACHINE\\Software\\TestRoot\\TestKey"]
 
         # GetKeyByPath raising OSError becomes PreProcessFail.
-        with mock.patch.object(
-            searcher, "GetKeyByPath", side_effect=OSError("read error")
-        ):
-            with self.assertRaises(errors.PreProcessFail):
-                plugin.Collect(test_mediator, artifact_definition, searcher)
+        failing_searcher = _TestWinRegistrySearcher(
+            find_paths=["HKEY_LOCAL_MACHINE\\Software\\TestRoot\\TestKey"],
+            raise_error=OSError("read error"),
+        )
+        with self.assertRaises(errors.PreProcessFail):
+            plugin.Collect(test_mediator, artifact_definition, failing_searcher)
 
         # _ParseKey raising dfwinreg_errors.Error becomes PreProcessFail.
         failing_plugin = _TestRegistryKeyPlugin(
@@ -314,11 +346,9 @@ class WindowsRegistryArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase
         plugin._ParseKey(test_mediator, control_set_key, "TestValue")
         self.assertEqual(plugin.parsed_values, ["hello"])
 
-        with mock.patch.object(
-            control_set_key, "GetValueByName", side_effect=OSError("val error")
-        ):
-            with self.assertRaises(errors.PreProcessFail):
-                plugin._ParseKey(test_mediator, control_set_key, "TestValue")
+        failing_key = _TestFailingWinRegistryKey("TestKey")
+        with self.assertRaises(errors.PreProcessFail):
+            plugin._ParseKey(test_mediator, failing_key, "TestValue")
 
 
 if __name__ == "__main__":

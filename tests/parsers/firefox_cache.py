@@ -3,7 +3,6 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 
@@ -11,6 +10,26 @@ from plaso.lib import errors
 from plaso.parsers import firefox_cache
 
 from tests.parsers import test_lib
+
+
+class _FailingBodyFirefoxCacheParser(firefox_cache.FirefoxCacheParser):
+    """Firefox cache v1 parser that raises ParseError on byte stream reads."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromByteStream(
+        self, byte_stream, file_offset, data_type_map, context=None
+    ):
+        """Raises ParseError to simulate a corrupted cache entry body."""
+        raise errors.ParseError("bad body")
+
+
+class _FailingOffsetFirefoxCache2Parser(firefox_cache.FirefoxCache2Parser):
+    """Firefox cache v2 parser that raises ParseError on file object reads."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromFileObject(self, file_object, file_offset, data_type_map):
+        """Raises ParseError to simulate a corrupted metadata header offset."""
+        raise errors.ParseError("bad offset")
 
 
 class FirefoxCacheParserTest(test_lib.ParserTestCase):
@@ -354,15 +373,11 @@ class FirefoxCacheParserTest(test_lib.ParserTestCase):
         cache_file = self._CreateFileObject("_CACHE_001_", valid_data)
         config = parser._GetFirefoxConfig(cache_file, "_CACHE_001_")
         cache_file.seek(config.first_record_offset)
-        with mock.patch.object(
-            parser,
-            "_ReadStructureFromByteStream",
-            side_effect=errors.ParseError("bad body"),
-        ):
-            with self.assertRaises(errors.ParseError):
-                parser._ParseCacheEntry(
-                    parser_mediator, cache_file, "_CACHE_001_", config.block_size
-                )
+        failing_parser = _FailingBodyFirefoxCacheParser()
+        with self.assertRaises(errors.ParseError):
+            failing_parser._ParseCacheEntry(
+                parser_mediator, cache_file, "_CACHE_001_", config.block_size
+            )
 
 
 class FirefoxCache2ParserTest(test_lib.ParserTestCase):
@@ -703,13 +718,9 @@ class FirefoxCache2ParserTest(test_lib.ParserTestCase):
 
         # _GetCacheFileMetadataHeaderOffset ParseError raises WrongParser.
         # pylint: disable=protected-access
-        with mock.patch.object(
-            parser,
-            "_ReadStructureFromFileObject",
-            side_effect=errors.ParseError("bad offset"),
-        ):
-            with self.assertRaises(errors.WrongParser):
-                parser._GetCacheFileMetadataHeaderOffset(file_entry.GetFileObject())
+        failing_parser = _FailingOffsetFirefoxCache2Parser()
+        with self.assertRaises(errors.WrongParser):
+            failing_parser._GetCacheFileMetadataHeaderOffset(file_entry.GetFileObject())
 
 
 if __name__ == "__main__":

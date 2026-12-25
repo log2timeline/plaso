@@ -3,8 +3,8 @@
 
 import os
 import tempfile
+import types
 import unittest
-from unittest import mock
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
@@ -14,6 +14,7 @@ from plaso.containers import artifacts
 from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.engine import configurations
+from plaso.engine import process_info
 from plaso.parsers import mediator
 from plaso.storage.fake import writer as fake_writer
 
@@ -414,19 +415,16 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
         self.assertIsInstance(parser_mediator.GetCurrentYear(), int)
 
         # GetDisplayName fallback when path_spec has no relative path.
-        mock_file_entry = mock.MagicMock()
-        mock_file_entry.path_spec = None
-        mock_file_entry.name = "fallback_name"
+        fake_file_entry = types.SimpleNamespace(path_spec=None, name="fallback_name")
         self.assertEqual(
-            parser_mediator.GetDisplayName(file_entry=mock_file_entry), "fallback_name"
+            parser_mediator.GetDisplayName(file_entry=fake_file_entry), "fallback_name"
         )
 
         # GetFilename with data_stream attribute on path_spec.
-        mock_path_spec = mock.MagicMock()
-        mock_path_spec.data_stream = "Zone.Identifier"
-        mock_file_entry.path_spec = mock_path_spec
-        mock_file_entry.name = "download.exe"
-        parser_mediator.SetFileEntry(mock_file_entry)
+        fake_path_spec = types.SimpleNamespace(data_stream="Zone.Identifier")
+        fake_file_entry.path_spec = fake_path_spec
+        fake_file_entry.name = "download.exe"
+        parser_mediator.SetFileEntry(fake_file_entry)
         self.assertEqual(parser_mediator.GetFilename(), "download.exe:Zone.Identifier")
 
         # Produce methods raise RuntimeError when storage_writer is not set.
@@ -463,8 +461,8 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
             os_path_spec = path_spec_factory.Factory.NewPathSpec(
                 dfvfs_definitions.TYPE_INDICATOR_OS, location=test_path
             )
-            mock_file_entry.path_spec = os_path_spec
-            parser_mediator.SetFileEntry(mock_file_entry)
+            fake_file_entry.path_spec = os_path_spec
+            parser_mediator.SetFileEntry(fake_file_entry)
             self.assertEqual(parser_mediator.GetRelativePath(), test_path)
 
             parser_mediator.ProduceWarning("warning")
@@ -498,9 +496,8 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
         orphan_path_spec = path_spec_factory.Factory.NewPathSpec(
             dfvfs_definitions.TYPE_INDICATOR_OS, location="/orphan.dll"
         )
-        mock_file_entry = mock.MagicMock()
-        mock_file_entry.path_spec = orphan_path_spec
-        parser_mediator.SetFileEntry(mock_file_entry)
+        fake_file_entry = types.SimpleNamespace(path_spec=orphan_path_spec)
+        parser_mediator.SetFileEntry(fake_file_entry)
         self.assertIsNone(parser_mediator.GetWindowsEventLogMessageFile())
 
         provider = artifacts.WindowsEventLogProviderArtifact(
@@ -515,8 +512,8 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
             location="\\Windows\\System32\\en-US\\test.dll.mui",
             parent=parent_path_spec,
         )
-        mock_file_entry.path_spec = mui_path_spec
-        parser_mediator.SetFileEntry(mock_file_entry)
+        fake_file_entry.path_spec = mui_path_spec
+        parser_mediator.SetFileEntry(fake_file_entry)
 
         message_file = parser_mediator.GetWindowsEventLogMessageFile()
         self.assertIsNotNone(message_file)
@@ -532,8 +529,8 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
             location="\\Windows\\SystemResources\\test.dll.mun",
             parent=parent_path_spec,
         )
-        mock_file_entry.path_spec = mun_path_spec
-        parser_mediator.SetFileEntry(mock_file_entry)
+        fake_file_entry.path_spec = mun_path_spec
+        parser_mediator.SetFileEntry(fake_file_entry)
 
         message_file = parser_mediator.GetWindowsEventLogMessageFile()
         self.assertIsNotNone(message_file)
@@ -552,10 +549,11 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
             profiling_config.directory = temporary_directory
             profiling_config.profilers = {"format_checks", "parsers"}
 
-            mock_process_info = mock.MagicMock()
-            mock_process_info.GetUsedMemory.return_value = 1024
+            process_information = process_info.ProcessInfo(os.getpid())
 
-            parser_mediator.StartProfiling(profiling_config, "test", mock_process_info)
+            parser_mediator.StartProfiling(
+                profiling_config, "test", process_information
+            )
             self.assertIsNotNone(parser_mediator._format_checks_cpu_time_profiler)
             self.assertIsNotNone(parser_mediator._parsers_cpu_time_profiler)
             self.assertIsNotNone(parser_mediator._parsers_memory_profiler)

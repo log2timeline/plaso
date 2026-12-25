@@ -4,8 +4,8 @@
 import io
 import os
 import struct
+import types
 import unittest
-from unittest import mock
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
@@ -16,6 +16,46 @@ from plaso.lib import errors
 from plaso.parsers import pe
 
 from tests.parsers import test_lib
+
+
+class TestPEObject:
+    """PE file object for testing."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self):
+        """Initializes a PE file object for testing."""
+        super().__init__()
+        self.DIRECTORY_ENTRY_DELAY_IMPORT = None
+        self.DIRECTORY_ENTRY_EXPORT = None
+        self.DIRECTORY_ENTRY_IMPORT = None
+        self.DIRECTORY_ENTRY_LOAD_CONFIG = None
+        self.DIRECTORY_ENTRY_RESOURCE = None
+        self.sections = []
+
+    def is_dll(self):
+        """Determines if the PE file is a DLL.
+
+        Returns:
+          bool: True if the PE file is a DLL.
+        """
+        return False
+
+    def is_driver(self):
+        """Determines if the PE file is a driver.
+
+        Returns:
+          bool: True if the PE file is a driver.
+        """
+        return False
+
+    def is_exe(self):
+        """Determines if the PE file is an executable.
+
+        Returns:
+          bool: True if the PE file is an executable.
+        """
+        return False
 
 
 class PECOFFTest(test_lib.ParserTestCase):
@@ -196,16 +236,12 @@ class PECOFFTest(test_lib.ParserTestCase):
         """Tests _GetPEType unknown type and _GetSectionNames decode fallback."""
         parser = pe.PEParser()
 
-        mock_pe = mock.MagicMock()
-        mock_pe.is_dll.return_value = False
-        mock_pe.is_exe.return_value = False
-        mock_pe.is_driver.return_value = False
-        self.assertEqual(parser._GetPEType(mock_pe), "Unknown PE type")
+        test_pe = TestPEObject()
+        self.assertEqual(parser._GetPEType(test_pe), "Unknown PE type")
 
-        bad_section = mock.MagicMock()
-        bad_section.Name = b"\\x"
-        mock_pe.sections = [bad_section]
-        self.assertEqual(parser._GetSectionNames(mock_pe), [repr(b"\\x")])
+        bad_section = types.SimpleNamespace(Name=b"\\x")
+        test_pe.sections = [bad_section]
+        self.assertEqual(parser._GetSectionNames(test_pe), [repr(b"\\x")])
 
     def testParseTablesAndResourceSectionEdgeCases(self):
         """Tests load config, export, import, delay import, and resource parsing."""
@@ -215,53 +251,61 @@ class PECOFFTest(test_lib.ParserTestCase):
 
         # Load configuration table with timestamp.
         event_data = pe.PEFileEventData()
-        mock_pe = mock.MagicMock()
-        mock_pe.DIRECTORY_ENTRY_LOAD_CONFIG.struct.TimeDateStamp = 1429628036
-        parser._ParseLoadConfigurationTable(mock_pe, event_data)
+        test_pe = TestPEObject()
+        test_pe.DIRECTORY_ENTRY_LOAD_CONFIG = types.SimpleNamespace(
+            struct=types.SimpleNamespace(TimeDateStamp=1429628036)
+        )
+        parser._ParseLoadConfigurationTable(test_pe, event_data)
         self.assertIsNotNone(event_data.load_configuration_table_modification_time)
 
         # Export table with valid ASCII name and timestamp.
-        mock_pe.DIRECTORY_ENTRY_EXPORT.name = b"test.dll"
-        mock_pe.DIRECTORY_ENTRY_EXPORT.struct.TimeDateStamp = 1429628036
-        corrupted = parser._ParseExportTable(parser_mediator, mock_pe, event_data)
+        test_pe.DIRECTORY_ENTRY_EXPORT = types.SimpleNamespace(
+            name=b"test.dll",
+            struct=types.SimpleNamespace(TimeDateStamp=1429628036),
+        )
+        corrupted = parser._ParseExportTable(parser_mediator, test_pe, event_data)
         self.assertFalse(corrupted)
         self.assertEqual(event_data.export_dll_name, "test.dll")
         self.assertIsNotNone(event_data.export_table_modification_time)
 
         # Export table with non-ASCII name triggers warning and corrupted flag.
-        mock_pe.DIRECTORY_ENTRY_EXPORT.name = b"\xffbad.dll"
-        corrupted = parser._ParseExportTable(parser_mediator, mock_pe, event_data)
+        test_pe.DIRECTORY_ENTRY_EXPORT.name = b"\xffbad.dll"
+        corrupted = parser._ParseExportTable(parser_mediator, test_pe, event_data)
         self.assertTrue(corrupted)
         self.assertEqual(event_data.export_dll_name, "\\xffbad.dll")
 
         # Import table missing.
-        mock_pe_no_import = mock.MagicMock(spec=[])
-        parser._ParseImportTable(parser_mediator, mock_pe_no_import)
+        test_pe_no_import = types.SimpleNamespace()
+        parser._ParseImportTable(parser_mediator, test_pe_no_import)
 
         # Import table with non-ASCII DLL name.
-        bad_import = mock.MagicMock()
-        bad_import.struct.TimeDateStamp = 1429628036
-        bad_import.dll = b"\xffimp.dll"
-        mock_pe.DIRECTORY_ENTRY_IMPORT = [bad_import]
-        parser._ParseImportTable(parser_mediator, mock_pe)
+        bad_import = types.SimpleNamespace(
+            dll=b"\xffimp.dll",
+            struct=types.SimpleNamespace(TimeDateStamp=1429628036),
+        )
+        test_pe.DIRECTORY_ENTRY_IMPORT = [bad_import]
+        parser._ParseImportTable(parser_mediator, test_pe)
 
         # Delay import table with missing timestamp and non-ASCII DLL name.
-        zero_delay = mock.MagicMock()
-        zero_delay.struct.dwTimeStamp = 0
-        bad_delay = mock.MagicMock()
-        bad_delay.struct.dwTimeStamp = 1429628036
-        bad_delay.dll = b"\xffdelay.dll"
-        mock_pe.DIRECTORY_ENTRY_DELAY_IMPORT = [zero_delay, bad_delay]
-        parser._ParseDelayImportTable(parser_mediator, mock_pe)
+        zero_delay = types.SimpleNamespace(struct=types.SimpleNamespace(dwTimeStamp=0))
+        bad_delay = types.SimpleNamespace(
+            dll=b"\xffdelay.dll",
+            struct=types.SimpleNamespace(dwTimeStamp=1429628036),
+        )
+        test_pe.DIRECTORY_ENTRY_DELAY_IMPORT = [zero_delay, bad_delay]
+        parser._ParseDelayImportTable(parser_mediator, test_pe)
 
         # Resource section with timestamp produces PEResourceEventData.
-        resource_entry = mock.MagicMock()
-        resource_entry.id = 16
-        resource_entry.name = "VERSION"
-        resource_entry.directory.TimeDateStamp = 1429628036
-        mock_pe.DIRECTORY_ENTRY_RESOURCE.entries = [resource_entry]
+        resource_entry = types.SimpleNamespace(
+            id=16,
+            name="VERSION",
+            directory=types.SimpleNamespace(TimeDateStamp=1429628036),
+        )
+        test_pe.DIRECTORY_ENTRY_RESOURCE = types.SimpleNamespace(
+            entries=[resource_entry]
+        )
         parser_mediator._extract_winevt_resources = False
-        parser._ParseResourceSection(parser_mediator, mock_pe)
+        parser._ParseResourceSection(parser_mediator, test_pe)
 
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
         self.assertEqual(
@@ -320,13 +364,18 @@ class PECOFFTest(test_lib.ParserTestCase):
         parser._ParseMessageTableResource(parser_mediator, None, message_file, None)
 
         # Non-matching LCID is skipped.
-        lang_entry = mock.MagicMock()
-        lang_entry.id = 0x040C  # fr-FR (desired is en-us)
-        resource = mock.MagicMock()
-        resource.directory.entries = [mock.MagicMock()]
-        resource.directory.entries[0].directory.entries = [lang_entry]
+        lang_entry = types.SimpleNamespace(id=0x040C)  # fr-FR (desired is en-us)
+        resource = types.SimpleNamespace(
+            directory=types.SimpleNamespace(
+                entries=[
+                    types.SimpleNamespace(
+                        directory=types.SimpleNamespace(entries=[lang_entry])
+                    )
+                ]
+            )
+        )
         parser._ParseMessageTableResource(
-            parser_mediator, mock.MagicMock(), message_file, resource
+            parser_mediator, TestPEObject(), message_file, resource
         )
 
     def testParseWevtTemplateAndResourceEdgeCases(self):
@@ -372,13 +421,18 @@ class PECOFFTest(test_lib.ParserTestCase):
         parser._ParseWevtTemplateResource(parser_mediator, None, message_file, None)
 
         # Non-matching LCID is skipped.
-        lang_entry = mock.MagicMock()
-        lang_entry.id = 0x040C
-        resource = mock.MagicMock()
-        resource.directory.entries = [mock.MagicMock()]
-        resource.directory.entries[0].directory.entries = [lang_entry]
+        lang_entry = types.SimpleNamespace(id=0x040C)
+        resource = types.SimpleNamespace(
+            directory=types.SimpleNamespace(
+                entries=[
+                    types.SimpleNamespace(
+                        directory=types.SimpleNamespace(entries=[lang_entry])
+                    )
+                ]
+            )
+        )
         parser._ParseWevtTemplateResource(
-            parser_mediator, mock.MagicMock(), message_file, resource
+            parser_mediator, TestPEObject(), message_file, resource
         )
 
     def testParseFileObjectInvalidPE(self):

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the status view."""
 
+import io
 import os
 import sys
+import types
 import unittest
 
 from unittest import mock
@@ -18,6 +20,142 @@ from plaso.engine import processing_status
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class FakeKernel32:
+    """Fake Windows kernel32 DLL for testing."""
+
+    def GetStdHandle(self, unused_handle_id):
+        """Retrieves a fake standard handle.
+
+        Returns:
+          int: standard handle identifier.
+        """
+        return 7
+
+    def SetConsoleMode(self, unused_handle, unused_mode):
+        """Sets a fake console mode.
+
+        Returns:
+          int: non-zero indicating success.
+        """
+        return 1
+
+
+class FakeConsoleScreenBuffer:
+    """Fake win32console screen buffer for testing."""
+
+    def __init__(self):
+        """Initializes a fake console screen buffer."""
+        super().__init__()
+        self.fill_attribute_calls = []
+        self.fill_character_calls = []
+        self.set_cursor_position_calls = []
+
+    def FillConsoleOutputAttribute(self, attributes, length, coordinate):
+        """Records a FillConsoleOutputAttribute call.
+
+        Args:
+          attributes (int): character attributes.
+          length (int): number of character cells.
+          coordinate (tuple[int, int]): starting coordinate.
+        """
+        self.fill_attribute_calls.append((attributes, length, coordinate))
+
+    def FillConsoleOutputCharacter(self, character, length, coordinate):
+        """Records a FillConsoleOutputCharacter call.
+
+        Args:
+          character (str): fill character.
+          length (int): number of character cells.
+          coordinate (tuple[int, int]): starting coordinate.
+        """
+        self.fill_character_calls.append((character, length, coordinate))
+
+    def GetConsoleScreenBufferInfo(self):
+        """Retrieves fake console screen buffer information.
+
+        Returns:
+          dict[str, object]: screen buffer information.
+        """
+        return {
+            "Attributes": 7,
+            "Size": types.SimpleNamespace(X=80, Y=25),
+        }
+
+    def SetConsoleCursorPosition(self, coordinate):
+        """Records a SetConsoleCursorPosition call.
+
+        Args:
+          coordinate (tuple[int, int]): cursor coordinate.
+        """
+        self.set_cursor_position_calls.append(coordinate)
+
+
+class FakeWin32Console:
+    """Fake win32console module for testing."""
+
+    def __init__(self, screen_buffer):
+        """Initializes a fake win32console module.
+
+        Args:
+          screen_buffer (FakeConsoleScreenBuffer): fake console screen buffer.
+        """
+        super().__init__()
+        self._screen_buffer = screen_buffer
+
+    def GetStdHandle(self, unused_handle_id):
+        """Retrieves the fake console screen buffer.
+
+        Returns:
+          FakeConsoleScreenBuffer: fake console screen buffer.
+        """
+        return self._screen_buffer
+
+    def PyCOORDType(self, x_coordinate, y_coordinate):
+        """Creates a fake coordinate tuple.
+
+        Args:
+          x_coordinate (int): X coordinate.
+          y_coordinate (int): Y coordinate.
+
+        Returns:
+          tuple[int, int]: coordinate tuple.
+        """
+        return (x_coordinate, y_coordinate)
+
+
+class FakeStdout(io.StringIO):
+    """StringIO subclass that counts flush calls."""
+
+    def __init__(self):
+        """Initializes a fake stdout buffer."""
+        super().__init__()
+        self.flush_calls = 0
+
+    # pylint: disable=invalid-name
+    def flush(self):
+        """Flushes the buffer and increments the call counter."""
+        self.flush_calls += 1
+        super().flush()
+
+
+class TestStatusView(status_view.StatusView):
+    """StatusView for testing."""
+
+    def __init__(self, output_writer, tool_name):
+        """Initializes a status view.
+
+        Args:
+          output_writer (OutputWriter): output writer.
+          tool_name (str): name of the tool.
+        """
+        super().__init__(output_writer, tool_name)
+        self.clear_screen_calls = 0
+
+    def _ClearScreen(self):
+        """Records a _ClearScreen call."""
+        self.clear_screen_calls += 1
 
 
 class StatusViewTest(test_lib.CLIToolTestCase):
@@ -226,41 +364,43 @@ class StatusViewTest(test_lib.CLIToolTestCase):
             self.assertEqual(output, "")
 
         # Test Windows win32console initialization and _ClearScreen fallback.
-        mock_kernel32 = mock.MagicMock()
-        mock_kernel32.GetStdHandle.return_value = 7
-        mock_kernel32.SetConsoleMode.return_value = 1
-        mock_windll = mock.MagicMock(kernel32=mock_kernel32)
+        fake_screen_buffer = FakeConsoleScreenBuffer()
+        fake_win32console = FakeWin32Console(fake_screen_buffer)
+        fake_win32api = types.SimpleNamespace(STD_OUTPUT_HANDLE=-11)
+        fake_windll = types.SimpleNamespace(kernel32=FakeKernel32())
 
-        mock_size = mock.MagicMock(X=80, Y=25)
-        mock_screen_buffer = mock.MagicMock()
-        mock_screen_buffer.GetConsoleScreenBufferInfo.return_value = {
-            "Attributes": 7,
-            "Size": mock_size,
-        }
-        mock_win32console = mock.MagicMock()
-        mock_win32console.PyCOORDType.return_value = (0, 0)
-        mock_win32console.GetStdHandle.return_value = mock_screen_buffer
-        mock_win32api = mock.MagicMock(STD_OUTPUT_HANDLE=-11)
+        original_platform = status_view.sys.platform
+        original_win32console = status_view.win32console
+        has_win32api = hasattr(status_view, "win32api")
+        original_win32api = getattr(status_view, "win32api", None)
+        has_windll = hasattr(status_view.ctypes, "windll")
+        original_windll = getattr(status_view.ctypes, "windll", None)
 
-        with (
-            mock.patch("plaso.cli.status_view.sys.platform", "win32"),
-            mock.patch.object(status_view, "win32console", mock_win32console),
-            mock.patch.object(status_view, "win32api", mock_win32api, create=True),
-            mock.patch.object(status_view.ctypes, "windll", mock_windll, create=True),
-        ):
+        status_view.sys.platform = "win32"
+        status_view.win32console = fake_win32console
+        setattr(status_view, "win32api", fake_win32api)
+        setattr(status_view.ctypes, "windll", fake_windll)
+        try:
             win_view = status_view.StatusView(output_writer, "test_tool")
             self.assertTrue(win_view._have_ansi_support)
 
             win_view._have_ansi_support = False
             win_view._ClearScreen()
+        finally:
+            status_view.sys.platform = original_platform
+            status_view.win32console = original_win32console
+            if has_win32api:
+                setattr(status_view, "win32api", original_win32api)
+            else:
+                delattr(status_view, "win32api")
+            if has_windll:
+                setattr(status_view.ctypes, "windll", original_windll)
+            else:
+                delattr(status_view.ctypes, "windll")
 
-        mock_screen_buffer.FillConsoleOutputCharacter.assert_called_once_with(
-            " ", 2000, (0, 0)
-        )
-        mock_screen_buffer.FillConsoleOutputAttribute.assert_called_once_with(
-            7, 2000, (0, 0)
-        )
-        mock_screen_buffer.SetConsoleCursorPosition.assert_called_once_with((0, 0))
+        self.assertEqual(fake_screen_buffer.fill_character_calls, [(" ", 2000, (0, 0))])
+        self.assertEqual(fake_screen_buffer.fill_attribute_calls, [(7, 2000, (0, 0))])
+        self.assertEqual(fake_screen_buffer.set_cursor_position_calls, [(0, 0)])
 
     def testFormatSizeInUnitsOf1024(self):
         """Tests the _FormatSizeInUnitsOf1024 function."""
@@ -909,7 +1049,7 @@ class StatusViewTest(test_lib.CLIToolTestCase):
     def testWindowModeStdoutAndAborted(self):
         """Tests stdout clear/flush and aborted message in window mode."""
         output_writer = test_lib.TestOutputWriter()
-        test_view = status_view.StatusView(output_writer, "test_tool")
+        test_view = TestStatusView(output_writer, "test_tool")
         test_view.SetStorageFileInformation("/test/storage.plaso")
         test_view.SetSourceInformation(
             "/test/source/path", dfvfs_definitions.SOURCE_TYPE_DIRECTORY
@@ -919,15 +1059,17 @@ class StatusViewTest(test_lib.CLIToolTestCase):
         process_status = self._CreateProcessingStatus()
         process_status.aborted = True
 
-        with (
-            mock.patch.object(test_view, "_ClearScreen") as mock_clear,
-            mock.patch("sys.stdout.flush") as mock_flush,
-        ):
+        fake_stdout = FakeStdout()
+        original_stdout = sys.stdout
+        sys.stdout = fake_stdout
+        try:
             test_view._PrintAnalysisStatusUpdateWindow(process_status)
             test_view._PrintExtractionStatusUpdateWindow(process_status)
+        finally:
+            sys.stdout = original_stdout
 
-        self.assertEqual(mock_clear.call_count, 2)
-        self.assertEqual(mock_flush.call_count, 2)
+        self.assertEqual(test_view.clear_screen_calls, 2)
+        self.assertEqual(fake_stdout.flush_calls, 2)
         output = output_writer.ReadOutput()
         self.assertIn("Processing aborted - waiting for clean up.", output)
 

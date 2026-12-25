@@ -2,13 +2,206 @@
 """Tests for the Microsoft Internet Explorer (MSIE) Cache Files (CF) parser."""
 
 import unittest
-from unittest import mock
 
 import pymsiecf
 
 from plaso.parsers import msiecf
 
 from tests.parsers import test_lib
+
+
+class TestMSIECFLeak:
+    """MSIECF leak item for testing.
+
+    Attributes:
+      cache_directory_index (int): cache directory index.
+      cached_file_size (int): cached file size.
+      filename (str): cached filename.
+      offset (int): item offset.
+    """
+
+    def __init__(self, filename, cached_file_size, cache_directory_index, offset):
+        """Initializes an MSIECF leak item for testing.
+
+        Args:
+          filename (str): cached filename.
+          cached_file_size (int): cached file size.
+          cache_directory_index (int): cache directory index.
+          offset (int): item offset.
+        """
+        super().__init__()
+        self.cache_directory_index = cache_directory_index
+        self.cached_file_size = cached_file_size
+        self.filename = filename
+        self.offset = offset
+
+
+class TestMSIECFRedirected:
+    """MSIECF redirected item for testing.
+
+    Attributes:
+      location (str): location URL.
+      offset (int): item offset.
+    """
+
+    def __init__(self, location, offset):
+        """Initializes an MSIECF redirected item for testing.
+
+        Args:
+          location (str): location URL.
+          offset (int): item offset.
+        """
+        super().__init__()
+        self.location = location
+        self.offset = offset
+
+
+class TestMSIECFFile:
+    """MSIECF file for testing.
+
+    Attributes:
+      cache_directories (list[bytes]): cache directory names.
+      format_version (str): format version.
+      number_of_items (int): number of items.
+      number_of_recovered_items (int): number of recovered items.
+    """
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, format_version, cache_directories, items, recovered_items):
+        """Initializes an MSIECF file for testing.
+
+        Args:
+          format_version (str): format version.
+          cache_directories (list[bytes]): cache directory names.
+          items (list[object]): regular items or exceptions to raise.
+          recovered_items (list[object]): recovered items or exceptions to raise.
+        """
+        super().__init__()
+        self._items = items
+        self._recovered_items = recovered_items
+        self.cache_directories = cache_directories
+        self.format_version = format_version
+        self.number_of_items = len(items)
+        self.number_of_recovered_items = len(recovered_items)
+
+    def get_item(self, item_index):
+        """Retrieves a specific item.
+
+        Args:
+          item_index (int): index of the item.
+
+        Returns:
+          object: MSIECF item.
+
+        Raises:
+          Exception: if the configured item is an exception.
+        """
+        item = self._items[item_index]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def get_recovered_item(self, item_index):
+        """Retrieves a specific recovered item.
+
+        Args:
+          item_index (int): index of the recovered item.
+
+        Returns:
+          object: MSIECF item.
+
+        Raises:
+          Exception: if the configured item is an exception.
+        """
+        item = self._recovered_items[item_index]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+class TestMSIECFURL:
+    """MSIECF URL item for testing.
+
+    Attributes:
+      cache_directory_index (int): cache directory index.
+      cached_file_size (int): cached file size.
+      data (bytes): item data.
+      filename (str): cached filename.
+      location (str): location URL.
+      number_of_hits (int): number of hits.
+      offset (int): item offset.
+      type (str): item type.
+    """
+
+    # pylint: disable=invalid-name
+
+    def __init__(
+        self,
+        item_type,
+        location,
+        offset,
+        primary_time=130000000000000000,
+        secondary_time=130000000000000000,
+        expiration_time=0,
+        last_checked_time=0,
+    ):
+        """Initializes an MSIECF URL item for testing.
+
+        Args:
+          item_type (str): item type.
+          location (str): location URL.
+          offset (int): item offset.
+          primary_time (Optional[int]): primary FILETIME value.
+          secondary_time (Optional[int]): secondary FILETIME value.
+          expiration_time (Optional[int]): expiration timestamp value.
+          last_checked_time (Optional[int]): last checked timestamp value.
+        """
+        super().__init__()
+        self._expiration_time = expiration_time
+        self._last_checked_time = last_checked_time
+        self._primary_time = primary_time
+        self._secondary_time = secondary_time
+        self.cache_directory_index = -1
+        self.cached_file_size = 0
+        self.data = None
+        self.filename = ""
+        self.location = location
+        self.number_of_hits = 0
+        self.offset = offset
+        self.type = item_type
+
+    def get_expiration_time_as_integer(self):
+        """Retrieves the expiration time as an integer.
+
+        Returns:
+          int: expiration timestamp value.
+        """
+        return self._expiration_time
+
+    def get_last_checked_time_as_integer(self):
+        """Retrieves the last checked time as an integer.
+
+        Returns:
+          int: last checked timestamp value.
+        """
+        return self._last_checked_time
+
+    def get_primary_time_as_integer(self):
+        """Retrieves the primary time as an integer.
+
+        Returns:
+          int: primary timestamp value.
+        """
+        return self._primary_time
+
+    def get_secondary_time_as_integer(self):
+        """Retrieves the secondary time as an integer.
+
+        Returns:
+          int: secondary timestamp value.
+        """
+        return self._secondary_time
 
 
 class MSIECFParserTest(test_lib.ParserTestCase):
@@ -143,79 +336,55 @@ class MSIECFParserTest(test_lib.ParserTestCase):
         )
 
         # Fake recovered leak and redirected items.
-        fake_leak = mock.MagicMock(spec=pymsiecf.leak)
-        fake_leak.filename = "leak.txt"
-        fake_leak.cached_file_size = 10
-        fake_leak.cache_directory_index = 0
-        fake_leak.offset = 100
+        fake_leak = TestMSIECFLeak("leak.txt", 10, 0, 100)
+        fake_redirected = TestMSIECFRedirected("http://redirect.example.com", 200)
 
-        fake_redirected = mock.MagicMock(spec=pymsiecf.redirected)
-        fake_redirected.offset = 200
-        fake_redirected.location = "http://redirect.example.com"
-
-        fake_file = mock.MagicMock()
-        fake_file.format_version = "5.2"
-        fake_file.cache_directories = [b"DIR\xff"]
-        fake_file.number_of_items = 1
-        fake_file.get_item.side_effect = OSError("bad item")
-        fake_file.number_of_recovered_items = 3
-        fake_file.get_recovered_item.side_effect = [
-            fake_leak,
-            fake_redirected,
-            OSError("bad recovered item"),
-        ]
+        fake_file = TestMSIECFFile(
+            "5.2",
+            [b"DIR\xff"],
+            [OSError("bad item")],
+            [fake_leak, fake_redirected, OSError("bad recovered item")],
+        )
 
         # pylint: disable=protected-access
-        parser._ParseItems(parser_mediator, fake_file)
+        original_leak = pymsiecf.leak
+        original_redirected = pymsiecf.redirected
+        pymsiecf.leak = TestMSIECFLeak
+        pymsiecf.redirected = TestMSIECFRedirected
+        try:
+            parser._ParseItems(parser_mediator, fake_file)
+        finally:
+            pymsiecf.leak = original_leak
+            pymsiecf.redirected = original_redirected
 
         # _ParseUrl with cache + non-ASCII HTTP headers, version 4.7 never-expiring.
-        url_cache = mock.MagicMock()
-        url_cache.type = "cache"
+        url_cache = TestMSIECFURL(
+            "cache",
+            "http://example.com",
+            300,
+            expiration_time=0x7FFFFFFFFFFFFFFF,
+        )
         url_cache.data = b"HTTP/1.1 200 OK\xff\x00"
         url_cache.filename = "a.htm"
         url_cache.cached_file_size = 5
         url_cache.cache_directory_index = 0
         url_cache.number_of_hits = 1
-        url_cache.offset = 300
-        url_cache.location = "http://example.com"
-        url_cache.get_primary_time_as_integer.return_value = 130000000000000000
-        url_cache.get_secondary_time_as_integer.return_value = 130000000000000000
-        url_cache.get_expiration_time_as_integer.return_value = 0x7FFFFFFFFFFFFFFF
-        url_cache.get_last_checked_time_as_integer.return_value = 0
 
         parser._ParseUrl(parser_mediator, "4.7", ["DIR"], url_cache)
 
         # _ParseUrl with history-weekly + version 4.7 finite FILETIME expiration.
-        url_weekly = mock.MagicMock()
-        url_weekly.type = "history-weekly"
-        url_weekly.data = None
-        url_weekly.filename = ""
-        url_weekly.cached_file_size = 0
-        url_weekly.cache_directory_index = -1
+        url_weekly = TestMSIECFURL(
+            "history-weekly",
+            "http://weekly.example.com",
+            400,
+            expiration_time=130000000000000000,
+        )
         url_weekly.number_of_hits = 1
-        url_weekly.offset = 400
-        url_weekly.location = "http://weekly.example.com"
-        url_weekly.get_primary_time_as_integer.return_value = 130000000000000000
-        url_weekly.get_secondary_time_as_integer.return_value = 130000000000000000
-        url_weekly.get_expiration_time_as_integer.return_value = 130000000000000000
-        url_weekly.get_last_checked_time_as_integer.return_value = 0
 
         parser._ParseUrl(parser_mediator, "4.7", [], url_weekly)
 
         # _ParseUrl with unknown type (else branch).
-        url_unknown = mock.MagicMock()
-        url_unknown.type = "other"
-        url_unknown.data = None
-        url_unknown.filename = ""
-        url_unknown.cached_file_size = 0
-        url_unknown.cache_directory_index = -1
-        url_unknown.number_of_hits = 0
-        url_unknown.offset = 500
-        url_unknown.location = "http://other.example.com"
-        url_unknown.get_primary_time_as_integer.return_value = 130000000000000000
-        url_unknown.get_secondary_time_as_integer.return_value = 130000000000000000
-        url_unknown.get_expiration_time_as_integer.return_value = 0
-        url_unknown.get_last_checked_time_as_integer.return_value = 0
+        url_unknown = TestMSIECFURL("other", "http://other.example.com", 500)
 
         parser._ParseUrl(parser_mediator, "5.2", [], url_unknown)
 

@@ -3,8 +3,8 @@
 
 import collections
 import os
+import pdb
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -22,6 +22,136 @@ from plaso.single_process import extraction_engine
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
+
+
+class _AttributePatch:
+    """Context manager that temporarily replaces an attribute."""
+
+    def __init__(self, target, attribute_name, value):
+        """Initializes an attribute patch.
+
+        Args:
+          target (object): object or module whose attribute is replaced.
+          attribute_name (str): name of the attribute to replace.
+          value (object): temporary replacement value.
+        """
+        super().__init__()
+        self._attribute_name = attribute_name
+        self._had_attribute = False
+        self._original_value = None
+        self._target = target
+        self._value = value
+
+    def __enter__(self):
+        """Replaces the attribute."""
+        target_dict = getattr(self._target, "__dict__", None)
+        if target_dict is not None:
+            self._had_attribute = self._attribute_name in target_dict
+            if self._had_attribute:
+                self._original_value = target_dict[self._attribute_name]
+        else:
+            self._had_attribute = True
+            self._original_value = getattr(self._target, self._attribute_name)
+        setattr(self._target, self._attribute_name, self._value)
+
+    def __exit__(self, unused_exception_type, unused_value, unused_traceback):
+        """Restores the original attribute."""
+        if self._had_attribute:
+            setattr(self._target, self._attribute_name, self._original_value)
+        else:
+            delattr(self._target, self._attribute_name)
+
+
+class TestEventDataTimeliner:
+    """Event data timeliner stand-in for testing.
+
+    Attributes:
+      number_of_produced_events (int): number of produced events.
+    """
+
+    def __init__(self, on_process_event_data=None):
+        """Initializes an event data timeliner stand-in.
+
+        Args:
+          on_process_event_data (Optional[function]): callback invoked by
+              ProcessEventData.
+        """
+        super().__init__()
+        self._on_process_event_data = on_process_event_data
+        self.number_of_produced_events = 1
+
+    # pylint: disable=unused-argument
+    def ProcessEventData(self, storage_writer, event_data, event_data_stream):
+        """Processes event data.
+
+        Args:
+          storage_writer (StorageWriter): storage writer.
+          event_data (EventData): event data.
+          event_data_stream (Optional[EventDataStream]): event data stream.
+        """
+        if self._on_process_event_data:
+            self._on_process_event_data()
+
+
+class TestExtractionWorker:
+    """Event extraction worker stand-in for testing.
+
+    Attributes:
+      processed_file_entries (list[dfvfs.FileEntry]): file entries passed to
+          ProcessFileEntry.
+      processing_status (str): processing status indicator.
+    """
+
+    def __init__(self, processing_status=definitions.STATUS_INDICATOR_IDLE):
+        """Initializes an extraction worker stand-in.
+
+        Args:
+          processing_status (Optional[str]): initial processing status.
+        """
+        super().__init__()
+        self.processed_file_entries = []
+        self.processing_status = processing_status
+
+    # pylint: disable=unused-argument
+    def ProcessFileEntry(self, parser_mediator, file_entry):
+        """Records a processed file entry.
+
+        Args:
+          parser_mediator (ParserMediator): parser mediator.
+          file_entry (dfvfs.FileEntry): file entry.
+        """
+        self.processed_file_entries.append(file_entry)
+
+
+class TestProcessingProfiler:
+    """Processing profiler for testing.
+
+    Attributes:
+      started_timings (list[str]): profile names passed to StartTiming.
+      stopped_timings (list[str]): profile names passed to StopTiming.
+    """
+
+    def __init__(self):
+        """Initializes a processing profiler for testing."""
+        super().__init__()
+        self.started_timings = []
+        self.stopped_timings = []
+
+    def StartTiming(self, profile_name):
+        """Records the start of a timing measurement.
+
+        Args:
+          profile_name (str): name of the profile to sample.
+        """
+        self.started_timings.append(profile_name)
+
+    def StopTiming(self, profile_name):
+        """Records the end of a timing measurement.
+
+        Args:
+          profile_name (str): name of the profile to sample.
+        """
+        self.stopped_timings.append(profile_name)
 
 
 class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
@@ -169,15 +299,14 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine = extraction_engine.SingleProcessEngine()
             test_engine._resolver_context = resolver_context
 
-            def _AbortingGenerator(*args, **kwargs):
-                del args, kwargs
+            def _AbortingGenerator(*unused_args, **unused_kwargs):
                 test_engine._abort = True
                 yield path_spec
 
-            with mock.patch.object(
+            with _AttributePatch(
                 test_engine._path_spec_extractor,
                 "ExtractPathSpecs",
-                side_effect=_AbortingGenerator,
+                _AbortingGenerator,
             ):
                 test_engine._CollectInitialEventSources(parser_mediator, [path_spec])
             self.assertEqual(parser_mediator.number_of_produced_event_sources, 0)
@@ -185,10 +314,14 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             # 3. Excluded path spec is skipped.
             test_engine = extraction_engine.SingleProcessEngine()
             test_engine._resolver_context = resolver_context
-            with mock.patch.object(
-                test_engine, "_CheckExcludedPathSpec", return_value=True
-            ):
-                test_engine._CollectInitialEventSources(parser_mediator, [path_spec])
+            test_engine._excluded_file_system_find_specs = [
+                file_system_searcher.FindSpec(
+                    case_sensitive=False,
+                    location=test_file_path,
+                    location_separator=os.path.sep,
+                )
+            ]
+            test_engine._CollectInitialEventSources(parser_mediator, [path_spec])
             self.assertEqual(parser_mediator.number_of_produced_event_sources, 0)
 
             # 4. KeyboardInterrupt aborts and invokes callback.
@@ -197,10 +330,15 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
                 status_update_callback=statuses.append
             )
             test_engine._resolver_context = resolver_context
-            with mock.patch.object(
+
+            def _RaiseKeyboardInterrupt(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+                raise KeyboardInterrupt()
+
+            with _AttributePatch(
                 path_spec_resolver.Resolver,
                 "OpenFileSystem",
-                side_effect=KeyboardInterrupt,
+                _RaiseKeyboardInterrupt,
             ):
                 test_engine._CollectInitialEventSources(parser_mediator, [path_spec])
             self.assertTrue(test_engine._abort)
@@ -210,10 +348,15 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             # 5. Generic Exception produces warning.
             test_engine = extraction_engine.SingleProcessEngine()
             test_engine._resolver_context = resolver_context
-            with mock.patch.object(
+
+            def _RaiseRuntimeError(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+                raise RuntimeError("boom")
+
+            with _AttributePatch(
                 path_spec_resolver.Resolver,
                 "OpenFileSystem",
-                side_effect=RuntimeError("boom"),
+                _RaiseRuntimeError,
             ):
                 test_engine._CollectInitialEventSources(parser_mediator, [path_spec])
             self.assertEqual(
@@ -240,28 +383,22 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
 
             test_engine = extraction_engine.SingleProcessEngine()
             test_engine._storage_writer = storage_writer
-            test_engine._processing_profiler = mock.MagicMock()
+            processing_profiler = TestProcessingProfiler()
+            test_engine._processing_profiler = processing_profiler
 
-            fake_timeliner = mock.MagicMock()
-            fake_timeliner.number_of_produced_events = 1
-
-            def _AbortAfterFirst(*args, **kwargs):
-                del args, kwargs
+            def _AbortAfterFirst():
                 test_engine._abort = True
 
-            fake_timeliner.ProcessEventData.side_effect = _AbortAfterFirst
-            test_engine._event_data_timeliner = fake_timeliner
+            test_engine._event_data_timeliner = TestEventDataTimeliner(
+                on_process_event_data=_AbortAfterFirst
+            )
 
             test_engine._ProcessEventData()
 
             self.assertEqual(test_engine._number_of_consumed_event_data, 1)
             self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_ABORTED)
-            self.assertGreater(
-                test_engine._processing_profiler.StartTiming.call_count, 0
-            )
-            self.assertGreater(
-                test_engine._processing_profiler.StopTiming.call_count, 0
-            )
+            self.assertGreater(len(processing_profiler.started_timings), 0)
+            self.assertGreater(len(processing_profiler.stopped_timings), 0)
         finally:
             storage_writer.Close()
 
@@ -275,21 +412,18 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             storage_writer.AddAttributeContainer(event_sources.EventSource())
 
             test_engine = extraction_engine.SingleProcessEngine()
-            test_engine._processing_profiler = mock.MagicMock()
+            processing_profiler = TestProcessingProfiler()
+            test_engine._processing_profiler = processing_profiler
+            parser_mediator = parsers_mediator.ParserMediator()
 
-            def _AbortAfterFirst(*args, **kwargs):
-                del args, kwargs
+            def _AbortAfterFirst(unused_parser_mediator, unused_path_spec):
                 test_engine._abort = True
 
-            with mock.patch.object(
-                test_engine, "_ProcessPathSpec", side_effect=_AbortAfterFirst
-            ):
-                test_engine._ProcessEventSources(storage_writer, mock.MagicMock())
+            with _AttributePatch(test_engine, "_ProcessPathSpec", _AbortAfterFirst):
+                test_engine._ProcessEventSources(storage_writer, parser_mediator)
 
             self.assertEqual(test_engine._number_of_consumed_sources, 1)
-            self.assertGreater(
-                test_engine._processing_profiler.StartTiming.call_count, 0
-            )
+            self.assertGreater(len(processing_profiler.started_timings), 0)
         finally:
             storage_writer.Close()
 
@@ -311,31 +445,47 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             )
             parser_mediator.SetStorageWriter(storage_writer)
 
+            def _OpenNoneFileEntry(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+
+            def _RaiseKeyboardInterrupt(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+                raise KeyboardInterrupt()
+
+            def _RaiseRuntimeError(unused_path_spec, resolver_context=None):
+                _ = resolver_context
+                raise RuntimeError("boom")
+
             # 1. OpenFileEntry returns None.
             test_engine = extraction_engine.SingleProcessEngine()
-            with mock.patch.object(
-                path_spec_resolver.Resolver, "OpenFileEntry", return_value=None
+            with _AttributePatch(
+                path_spec_resolver.Resolver, "OpenFileEntry", _OpenNoneFileEntry
             ):
                 test_engine._ProcessPathSpec(parser_mediator, path_spec)
 
             # 2. Excluded path spec returns early without calling worker.
             test_engine = extraction_engine.SingleProcessEngine()
-            test_engine._extraction_worker = mock.MagicMock()
-            with mock.patch.object(
-                test_engine, "_CheckExcludedPathSpec", return_value=True
-            ):
-                test_engine._ProcessPathSpec(parser_mediator, path_spec)
-            test_engine._extraction_worker.ProcessFileEntry.assert_not_called()
+            extraction_worker = TestExtractionWorker()
+            test_engine._extraction_worker = extraction_worker
+            test_engine._excluded_file_system_find_specs = [
+                file_system_searcher.FindSpec(
+                    case_sensitive=False,
+                    location=test_file_path,
+                    location_separator=os.path.sep,
+                )
+            ]
+            test_engine._ProcessPathSpec(parser_mediator, path_spec)
+            self.assertEqual(extraction_worker.processed_file_entries, [])
 
             # 3. KeyboardInterrupt sets abort and calls callback.
             statuses = []
             test_engine = extraction_engine.SingleProcessEngine(
                 status_update_callback=statuses.append
             )
-            with mock.patch.object(
+            with _AttributePatch(
                 path_spec_resolver.Resolver,
                 "OpenFileEntry",
-                side_effect=KeyboardInterrupt,
+                _RaiseKeyboardInterrupt,
             ):
                 test_engine._ProcessPathSpec(parser_mediator, path_spec)
             self.assertTrue(test_engine._abort)
@@ -348,44 +498,55 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
                 configurations.ProcessingConfiguration()
             )
             test_engine._processing_configuration.debug_output = True
+
+            post_mortem_calls = []
+            stop_thread_calls = []
+            start_thread_calls = []
+
+            def _RecordPostMortem():
+                post_mortem_calls.append(True)
+
+            def _RecordStopThread():
+                stop_thread_calls.append(True)
+
+            def _RecordStartThread():
+                start_thread_calls.append(True)
+
             with (
-                mock.patch.object(
+                _AttributePatch(
                     path_spec_resolver.Resolver,
                     "OpenFileEntry",
-                    side_effect=RuntimeError("boom"),
+                    _RaiseRuntimeError,
                 ),
-                mock.patch("pdb.post_mortem") as mock_post_mortem,
-                mock.patch.object(
-                    test_engine, "_StopStatusUpdateThread"
-                ) as mock_stop_thread,
-                mock.patch.object(
-                    test_engine, "_StartStatusUpdateThread"
-                ) as mock_start_thread,
+                _AttributePatch(pdb, "post_mortem", _RecordPostMortem),
+                _AttributePatch(
+                    test_engine, "_StopStatusUpdateThread", _RecordStopThread
+                ),
+                _AttributePatch(
+                    test_engine, "_StartStatusUpdateThread", _RecordStartThread
+                ),
             ):
                 test_engine._ProcessPathSpec(parser_mediator, path_spec)
 
-            mock_stop_thread.assert_called_once()
-            mock_post_mortem.assert_called_once()
-            mock_start_thread.assert_called_once()
+            self.assertEqual(len(stop_thread_calls), 1)
+            self.assertEqual(len(post_mortem_calls), 1)
+            self.assertEqual(len(start_thread_calls), 1)
         finally:
             storage_writer.Close()
 
     def testInternalProcessSourceWithProfilerAndAbort(self):
         """Tests _ProcessSource with profiler and abort set."""
         test_engine = extraction_engine.SingleProcessEngine()
-        test_engine._processing_profiler = mock.MagicMock()
+        processing_profiler = TestProcessingProfiler()
+        test_engine._processing_profiler = processing_profiler
         test_engine._abort = True
+        parser_mediator = parsers_mediator.ParserMediator()
 
-        with mock.patch.object(test_engine, "_CollectInitialEventSources"):
-            test_engine._ProcessSource(mock.MagicMock(), [])
+        test_engine._ProcessSource(parser_mediator, [])
 
         self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_ABORTED)
-        test_engine._processing_profiler.StartTiming.assert_called_once_with(
-            "process_source"
-        )
-        test_engine._processing_profiler.StopTiming.assert_called_once_with(
-            "process_source"
-        )
+        self.assertEqual(processing_profiler.started_timings, ["process_source"])
+        self.assertEqual(processing_profiler.stopped_timings, ["process_source"])
 
     def testUpdateStatusWithCallbackAndIdleFallback(self):
         """Tests _UpdateStatus with callback and IDLE -> RUNNING fallback."""
@@ -393,14 +554,11 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
         test_engine = extraction_engine.SingleProcessEngine(
             status_update_callback=statuses.append
         )
-        test_engine._extraction_worker = mock.MagicMock()
-        test_engine._extraction_worker.processing_status = (
-            definitions.STATUS_INDICATOR_IDLE
+        test_engine._extraction_worker = TestExtractionWorker(
+            processing_status=definitions.STATUS_INDICATOR_IDLE
         )
         test_engine._status = definitions.STATUS_INDICATOR_IDLE
-        test_engine._parser_mediator = mock.MagicMock()
-        test_engine._parser_mediator.number_of_produced_event_sources = 0
-        test_engine._parser_mediator.number_of_produced_event_data = 0
+        test_engine._parser_mediator = parsers_mediator.ParserMediator()
 
         test_engine._UpdateStatus()
         self.assertEqual(len(statuses), 1)
@@ -415,10 +573,12 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
         storage_writer.Open()
         try:
             configuration = configurations.ProcessingConfiguration()
-            with mock.patch.object(
-                test_engine,
-                "BuildCollectionFilters",
-                side_effect=errors.InvalidFilter("bad filter"),
+
+            def _RaiseInvalidFilter(*unused_args, **unused_kwargs):
+                raise errors.InvalidFilter("bad filter")
+
+            with _AttributePatch(
+                test_engine, "BuildCollectionFilters", _RaiseInvalidFilter
             ):
                 with self.assertRaises(errors.BadConfigOption):
                     test_engine._CreateParserMediator(

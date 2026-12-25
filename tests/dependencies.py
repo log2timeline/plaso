@@ -1,15 +1,36 @@
 #!/usr/bin/env python3
 """Tests for the dependencies checker."""
 
+import contextlib
 import io
 import re
 import types
 import unittest
-from unittest import mock
+import urllib.parse
 
 from plaso import dependencies
 
 from tests import test_lib as shared_test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, replacement):
+    """Temporarily replaces an attribute on a target object or module.
+
+    Args:
+      target (object): object or module to modify.
+      attribute_name (str): name of the attribute to replace.
+      replacement (object): temporary replacement value.
+
+    Yields:
+      None: control back to the context block.
+    """
+    original_value = getattr(target, attribute_name)
+    setattr(target, attribute_name, replacement)
+    try:
+        yield
+    finally:
+        setattr(target, attribute_name, original_value)
 
 
 class DependenciesTest(shared_test_lib.BaseTestCase):
@@ -19,15 +40,19 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
 
     def testCheckPythonModuleMissing(self):
         """Tests the _CheckPythonModule function when a module is missing."""
-        with mock.patch.object(dependencies, "_ImportPythonModule", return_value=None):
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+        with _PatchAttribute(
+            dependencies, "_ImportPythonModule", lambda unused_name: None
+        ):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "__version__", "1.0", is_required=True
                 )
             self.assertFalse(result)
             self.assertIn("[FAILURE]\tmissing: test_module.", stdout.getvalue())
 
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "__version__", "1.0", is_required=False
                 )
@@ -38,17 +63,19 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
         """Tests _CheckPythonModule when no version check is configured."""
         fake_module = types.SimpleNamespace()
 
-        with mock.patch.object(
-            dependencies, "_ImportPythonModule", return_value=fake_module
+        with _PatchAttribute(
+            dependencies, "_ImportPythonModule", lambda unused_name: fake_module
         ):
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "", "", verbose_output=True
                 )
             self.assertTrue(result)
             self.assertIn("[OK]\t\ttest_module", stdout.getvalue())
 
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "__version__", "", verbose_output=False
                 )
@@ -59,10 +86,11 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
         """Tests _CheckPythonModule when module version cannot be determined."""
         fake_module = types.SimpleNamespace()
 
-        with mock.patch.object(
-            dependencies, "_ImportPythonModule", return_value=fake_module
+        with _PatchAttribute(
+            dependencies, "_ImportPythonModule", lambda unused_name: fake_module
         ):
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "__version__", "1.0", is_required=True
                 )
@@ -73,7 +101,8 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
                 stdout.getvalue(),
             )
 
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "get_version()", "1.0", is_required=False
                 )
@@ -88,10 +117,11 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
         """Tests _CheckPythonModule with a version method and suffix."""
         fake_module = types.SimpleNamespace(get_version=lambda: "2.1.0-rc1")
 
-        with mock.patch.object(
-            dependencies, "_ImportPythonModule", return_value=fake_module
+        with _PatchAttribute(
+            dependencies, "_ImportPythonModule", lambda unused_name: fake_module
         ):
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module",
                     "get_version()",
@@ -102,7 +132,8 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
             self.assertTrue(result)
             self.assertIn("[OK]\t\ttest_module version: 2.1.0-rc1", stdout.getvalue())
 
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module",
                     "get_version()",
@@ -116,10 +147,11 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
         """Tests _CheckPythonModule when module version is below minimum."""
         fake_module = types.SimpleNamespace(__version__="1.0.0")
 
-        with mock.patch.object(
-            dependencies, "_ImportPythonModule", return_value=fake_module
+        with _PatchAttribute(
+            dependencies, "_ImportPythonModule", lambda unused_name: fake_module
         ):
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "__version__", "2.0.0", is_required=True
                 )
@@ -129,7 +161,8 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
                 stdout.getvalue(),
             )
 
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module", "__version__", "2.0.0", is_required=False
                 )
@@ -143,10 +176,11 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
         """Tests _CheckPythonModule when module version exceeds maximum."""
         fake_module = types.SimpleNamespace(__version__="3.0.0")
 
-        with mock.patch.object(
-            dependencies, "_ImportPythonModule", return_value=fake_module
+        with _PatchAttribute(
+            dependencies, "_ImportPythonModule", lambda unused_name: fake_module
         ):
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module",
                     "__version__",
@@ -160,7 +194,8 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
                 stdout.getvalue(),
             )
 
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
                 result = dependencies._CheckPythonModule(
                     "test_module",
                     "__version__",
@@ -179,8 +214,8 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
         module_object = dependencies._ImportPythonModule("re")
         self.assertIs(module_object, re)
 
-        submodule_object = dependencies._ImportPythonModule("unittest.mock")
-        self.assertIs(submodule_object, mock)
+        submodule_object = dependencies._ImportPythonModule("urllib.parse")
+        self.assertIs(submodule_object, urllib.parse)
 
         missing_module = dependencies._ImportPythonModule(
             "nonexistent_plaso_test_module"
@@ -194,30 +229,44 @@ class DependenciesTest(shared_test_lib.BaseTestCase):
             "dep_b": ("get_version()", "2.0", "3.0", False),
         }
 
-        with mock.patch.dict(
-            dependencies.PYTHON_DEPENDENCIES, test_dependencies, clear=True
-        ):
-            with mock.patch.object(
-                dependencies, "_CheckPythonModule", return_value=True
-            ) as mock_check:
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+        check_calls = []
+
+        def _CheckAllTrue(*args, **kwargs):
+            check_calls.append((args, kwargs))
+            return True
+
+        mixed_results = iter([False, True])
+
+        def _CheckMixed(*unused_args, **unused_kwargs):
+            return next(mixed_results)
+
+        original_dependencies = dict(dependencies.PYTHON_DEPENDENCIES)
+        dependencies.PYTHON_DEPENDENCIES.clear()
+        dependencies.PYTHON_DEPENDENCIES.update(test_dependencies)
+        try:
+            with _PatchAttribute(dependencies, "_CheckPythonModule", _CheckAllTrue):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
                     result = dependencies.CheckDependencies(verbose_output=True)
                 self.assertTrue(result)
-                self.assertEqual(mock_check.call_count, 2)
+                self.assertEqual(len(check_calls), 2)
                 self.assertNotIn("[OK]", stdout.getvalue())
 
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
                     result = dependencies.CheckDependencies(verbose_output=False)
                 self.assertTrue(result)
                 self.assertIn("[OK]", stdout.getvalue())
 
-            with mock.patch.object(
-                dependencies, "_CheckPythonModule", side_effect=[False, True]
-            ):
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            with _PatchAttribute(dependencies, "_CheckPythonModule", _CheckMixed):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
                     result = dependencies.CheckDependencies(verbose_output=False)
                 self.assertFalse(result)
                 self.assertNotIn("[OK]", stdout.getvalue())
+        finally:
+            dependencies.PYTHON_DEPENDENCIES.clear()
+            dependencies.PYTHON_DEPENDENCIES.update(original_dependencies)
 
 
 if __name__ == "__main__":

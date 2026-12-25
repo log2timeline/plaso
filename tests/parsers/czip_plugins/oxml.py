@@ -2,7 +2,6 @@
 """Tests for the OXML plugin."""
 
 import unittest
-from unittest import mock
 import zipfile
 
 from plaso.parsers.czip_plugins import oxml
@@ -259,21 +258,24 @@ class OXMLTest(test_lib.CompoundZIPPluginTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
-        with mock.patch.object(
-            oxml.ElementTree,
-            "fromstring",
-            return_value=_FakeXMLElement("{ns}Application", b"Word"),
-        ):
-            properties, corrupted = plugin._ParsePropertiesXMLFile(parser_mediator, b"")
-        self.assertFalse(corrupted)
-        self.assertEqual(properties["application"], "Word")
+        def _ReturnValidBytesElement(unused_xml_data):
+            return _FakeXMLElement("{ns}Application", b"Word")
 
-        with mock.patch.object(
-            oxml.ElementTree,
-            "fromstring",
-            return_value=_FakeXMLElement("{ns}Application", b"Word\xff"),
-        ):
+        def _ReturnInvalidBytesElement(unused_xml_data):
+            return _FakeXMLElement("{ns}Application", b"Word\xff")
+
+        original_fromstring = oxml.ElementTree.fromstring
+        try:
+            oxml.ElementTree.fromstring = _ReturnValidBytesElement
             properties, corrupted = plugin._ParsePropertiesXMLFile(parser_mediator, b"")
+            self.assertFalse(corrupted)
+            self.assertEqual(properties["application"], "Word")
+
+            oxml.ElementTree.fromstring = _ReturnInvalidBytesElement
+            properties, corrupted = plugin._ParsePropertiesXMLFile(parser_mediator, b"")
+        finally:
+            oxml.ElementTree.fromstring = original_fromstring
+
         self.assertTrue(corrupted)
         self.assertEqual(properties["application"], "Word\\xff")
         self.assertEqual(

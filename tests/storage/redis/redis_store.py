@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the Redis storage."""
 
+import contextlib
 import json
 import unittest
-from unittest import mock
 
 try:
     # pylint: disable=ungrouped-imports
@@ -23,6 +23,49 @@ from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.storage import test_lib
 from tests.storage.redis import test_lib as redis_test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, replacement):
+    """Temporarily replaces an attribute on a target object or module.
+
+    Args:
+      target (object): object or module to modify.
+      attribute_name (str): name of the attribute to replace.
+      replacement (object): temporary replacement value.
+
+    Yields:
+      None: control back to the context block.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is not None:
+        has_own_attribute = attribute_name in target_dict
+        original_value = target_dict[attribute_name] if has_own_attribute else None
+    else:
+        has_own_attribute = True
+        original_value = getattr(target, attribute_name)
+
+    setattr(target, attribute_name, replacement)
+    try:
+        yield
+    finally:
+        if has_own_attribute:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FailingRedisClient:
+    """Fake Redis client whose client_setname raises redis.ResponseError."""
+
+    # pylint: disable=invalid-name
+    def client_setname(self, unused_name):
+        """Raises redis.ResponseError.
+
+        Raises:
+          redis.ResponseError: always raised.
+        """
+        raise redis.ResponseError("unsupported")
 
 
 @unittest.skipIf(redis is None, "missing redis support")
@@ -163,8 +206,7 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
         self.assertEqual(result, client_name)
 
         # Test that redis.ResponseError is caught and logged.
-        failing_client = mock.MagicMock()
-        failing_client.client_setname.side_effect = redis.ResponseError("unsupported")
+        failing_client = _FailingRedisClient()
         redis_store.RedisAttributeContainerStore._SetClientName(
             failing_client, client_name
         )
@@ -205,13 +247,16 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
             )
             self.assertEqual(number_of_containers, 1)
 
-            with mock.patch.object(
-                json, "dumps", side_effect=TypeError("not serializable")
-            ):
+            def _RaiseTypeError(*unused_args, **unused_kwargs):
+                raise TypeError("not serializable")
+
+            with _PatchAttribute(json, "dumps", _RaiseTypeError):
                 with self.assertRaises(OSError):
                     test_store._WriteExistingAttributeContainer(event_data_stream)
 
-            with mock.patch.object(json, "dumps", return_value=""):
+            with _PatchAttribute(
+                json, "dumps", lambda *unused_args, **unused_kwargs: ""
+            ):
                 with self.assertRaises(OSError):
                     test_store._WriteExistingAttributeContainer(event_data_stream)
 
@@ -249,13 +294,16 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
             )
             self.assertEqual(number_of_containers, 1)
 
-            with mock.patch.object(
-                json, "dumps", side_effect=TypeError("not serializable")
-            ):
+            def _RaiseTypeError(*unused_args, **unused_kwargs):
+                raise TypeError("not serializable")
+
+            with _PatchAttribute(json, "dumps", _RaiseTypeError):
                 with self.assertRaises(OSError):
                     test_store._WriteNewAttributeContainer(events.EventDataStream())
 
-            with mock.patch.object(json, "dumps", return_value=""):
+            with _PatchAttribute(
+                json, "dumps", lambda *unused_args, **unused_kwargs: ""
+            ):
                 with self.assertRaises(OSError):
                     test_store._WriteNewAttributeContainer(events.EventDataStream())
 
@@ -613,13 +661,20 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
         with self.assertRaises(OSError):
             test_store.Close()
 
-        with mock.patch.object(redis, "from_url", return_value=redis_client) as mocked:
+        from_url_calls = []
+
+        def _FakeFromURL(*args, **kwargs):
+            from_url_calls.append((args, kwargs))
+            return redis_client
+
+        with _PatchAttribute(redis, "from_url", _FakeFromURL):
             test_store.Open(
                 session_identifier=session.identifier,
                 task_identifier=task.identifier,
             )
-            mocked.assert_called_once_with(
-                url=test_store.DEFAULT_REDIS_URL, socket_timeout=60
+            self.assertEqual(
+                from_url_calls,
+                [((), {"url": test_store.DEFAULT_REDIS_URL, "socket_timeout": 60})],
             )
 
         try:
@@ -681,8 +736,10 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
                         event_data.CONTAINER_TYPE, b"{bogus"
                     )
 
-                with mock.patch.object(
-                    test_store._serializer, "WriteSerialized", return_value=""
+                with _PatchAttribute(
+                    test_store._serializer,
+                    "WriteSerialized",
+                    lambda unused_container: "",
                 ):
                     with self.assertRaises(OSError):
                         test_store._SerializeAttributeContainer(event_data)
@@ -705,8 +762,8 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
             event_data_stream = events.EventDataStream()
             test_store.AddAttributeContainer(event_data_stream)
 
-            with mock.patch.object(
-                test_store, "_GetAttributeContainerSchema", return_value=None
+            with _PatchAttribute(
+                test_store, "_GetAttributeContainerSchema", lambda unused_type: None
             ):
                 self.assertIsNone(
                     test_store.GetAttributeContainerByIndex(

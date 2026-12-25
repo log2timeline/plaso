@@ -3,12 +3,17 @@
 
 import struct
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import java_idx
 
 from tests.parsers import test_lib
+
+
+class _TestJavaIDXParser(java_idx.JavaIDXParser):
+    """Test Java IDX parser that allows an unsupported format version."""
+
+    _SUPPORTED_FORMAT_VERSIONS = (602, 603, 604, 605, 999)
 
 
 class IDXTest(test_lib.ParserTestCase):
@@ -175,14 +180,12 @@ class IDXTest(test_lib.ParserTestCase):
         )
 
         # Defensive else branches for unexpected format version.
-        with mock.patch.object(
-            parser, "_SUPPORTED_FORMAT_VERSIONS", (602, 603, 604, 605, 999)
-        ):
-            file_object = self._CreateFileObject(
-                "defensive.idx", struct.pack(">BBI", 0, 0, 999)
-            )
-            with self.assertRaises((errors.WrongParser, AttributeError)):
-                parser.ParseFileObject(parser_mediator, file_object)
+        test_parser = _TestJavaIDXParser()
+        file_object = self._CreateFileObject(
+            "defensive.idx", struct.pack(">BBI", 0, 0, 999)
+        )
+        with self.assertRaises((errors.WrongParser, AttributeError)):
+            test_parser.ParseFileObject(parser_mediator, file_object)
 
 
 if __name__ == "__main__":

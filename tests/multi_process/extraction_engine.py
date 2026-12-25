@@ -2,11 +2,13 @@
 """Tests the multi-process processing engine."""
 
 import collections
+import contextlib
 import multiprocessing
 import os
 import time
+import traceback
+import types
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -32,6 +34,170 @@ from plaso.storage.fake import writer as fake_writer
 from plaso.storage.sqlite import writer as sqlite_writer
 
 from tests import test_lib as shared_test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is None:
+        has_original = True
+        original_value = getattr(target, attribute_name)
+    elif attribute_name in target_dict:
+        has_original = True
+        original_value = target_dict[attribute_name]
+    else:
+        has_original = False
+        original_value = None
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_original:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeExtractionMergeHelper:
+    """Fake extraction task merge helper for testing."""
+
+    def __init__(self, fully_merged=False):
+        """Initializes a fake extraction task merge helper.
+
+        Args:
+          fully_merged (Optional[bool]): True if the helper is fully merged.
+        """
+        super().__init__()
+        self._identifiers = {}
+        self.closed = False
+        self.fully_merged = fully_merged
+
+    def Close(self):
+        """Marks the merge helper as closed."""
+        self.closed = True
+
+    def GetAttributeContainerIdentifier(self, lookup_key):
+        """Retrieves an attribute container identifier.
+
+        Args:
+          lookup_key (str): lookup key for the attribute container.
+
+        Returns:
+          AttributeContainerIdentifier: mapped identifier or None.
+        """
+        return self._identifiers.get(lookup_key)
+
+    def SetAttributeContainerIdentifier(self, lookup_key, identifier):
+        """Stores an attribute container identifier mapping.
+
+        Args:
+          lookup_key (str): lookup key for the attribute container.
+          identifier (AttributeContainerIdentifier): mapped identifier.
+        """
+        self._identifiers[lookup_key] = identifier
+
+
+class _FakeProcessingProfiler:
+    """Fake processing profiler that records timing calls."""
+
+    def __init__(self):
+        """Initializes a fake processing profiler."""
+        super().__init__()
+        self.started = []
+        self.stopped = []
+
+    def StartTiming(self, name):
+        """Records a StartTiming call.
+
+        Args:
+          name (str): name of the timed operation.
+        """
+        self.started.append(name)
+
+    def StopTiming(self, name):
+        """Records a StopTiming call.
+
+        Args:
+          name (str): name of the timed operation.
+        """
+        self.stopped.append(name)
+
+
+class _FakeSampleProfiler:
+    """Fake profiler that records Sample calls."""
+
+    def __init__(self):
+        """Initializes a fake sample profiler."""
+        super().__init__()
+        self.samples = []
+
+    def Sample(self, *args):
+        """Records a Sample call."""
+        self.samples.append(args)
+
+
+class _FakeTaskQueue:
+    """Fake task queue for testing."""
+
+    def __init__(self):
+        """Initializes a fake task queue."""
+        super().__init__()
+        self.close_calls = []
+        self.emptied = False
+        self.push_error = None
+        self.pushed_items = []
+
+    def Close(self, abort=False):
+        """Closes the queue.
+
+        Args:
+          abort (Optional[bool]): True if closing due to abort.
+        """
+        self.close_calls.append(abort)
+
+    def Empty(self):
+        """Empties the queue."""
+        self.emptied = True
+
+    def PushItem(self, item, block=True):
+        """Pushes an item onto the queue.
+
+        Args:
+          item (object): item to push.
+          block (Optional[bool]): True if the call should block.
+        """
+        if self.push_error is not None:
+            raise self.push_error
+        self.pushed_items.append((item, block))
+
+
+class _FakeWorkerProcess:
+    """Fake worker process for testing."""
+
+    # Method name matches multiprocessing.Process.start.
+    # pylint: disable=invalid-name
+
+    def __init__(self, pid=99999):
+        """Initializes a fake worker process.
+
+        Args:
+          pid (Optional[int]): process identifier.
+        """
+        super().__init__()
+        self.pid = pid
+        self.started = False
+
+    def start(self):
+        """Marks the fake worker process as started."""
+        self.started = True
 
 
 class TestExtractionMultiProcessEngineWithPathSpecsLimit(
@@ -789,7 +955,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
     def testInitWorkerCountEdgeCases(self):
         """Tests __init__ worker count calculation edge cases."""
         # pylint: disable=protected-access
-        with mock.patch("multiprocessing.cpu_count", return_value=2):
+        with _PatchAttribute(multiprocessing, "cpu_count", lambda: 2):
             test_engine = extraction_engine.ExtractionMultiProcessEngine(
                 number_of_worker_processes=0
             )
@@ -798,7 +964,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 test_engine._WORKER_PROCESSES_MINIMUM,
             )
 
-        with mock.patch("multiprocessing.cpu_count", return_value=200):
+        with _PatchAttribute(multiprocessing, "cpu_count", lambda: 200):
             test_engine = extraction_engine.ExtractionMultiProcessEngine(
                 number_of_worker_processes=0
             )
@@ -807,7 +973,10 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 test_engine._WORKER_PROCESSES_MAXIMUM,
             )
 
-        with mock.patch("multiprocessing.cpu_count", side_effect=NotImplementedError):
+        def _RaiseNotImplementedError():
+            raise NotImplementedError
+
+        with _PatchAttribute(multiprocessing, "cpu_count", _RaiseNotImplementedError):
             test_engine = extraction_engine.ExtractionMultiProcessEngine(
                 number_of_worker_processes=0
             )
@@ -855,23 +1024,22 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             # 2. Inner abort.
             test_engine = extraction_engine.ExtractionMultiProcessEngine()
 
-            def _AbortGen(*args, **kwargs):
-                del args, kwargs
+            def _AbortGen(*unused_args, **unused_kwargs):
                 test_engine._abort = True
                 yield path_spec
 
-            with mock.patch.object(
-                test_engine._path_spec_extractor,
-                "ExtractPathSpecs",
-                side_effect=_AbortGen,
+            with _PatchAttribute(
+                test_engine._path_spec_extractor, "ExtractPathSpecs", _AbortGen
             ):
                 test_engine._CollectInitialEventSources(storage_writer, [path_spec])
             self.assertEqual(test_engine._number_of_produced_sources, 0)
 
             # 3. Excluded path spec.
             test_engine = extraction_engine.ExtractionMultiProcessEngine()
-            with mock.patch.object(
-                test_engine, "_CheckExcludedPathSpec", return_value=True
+            with _PatchAttribute(
+                test_engine,
+                "_CheckExcludedPathSpec",
+                lambda unused_fs, unused_ps: True,
             ):
                 test_engine._CollectInitialEventSources(storage_writer, [path_spec])
             self.assertEqual(test_engine._number_of_produced_sources, 0)
@@ -890,10 +1058,14 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine = extraction_engine.ExtractionMultiProcessEngine(
                 status_update_callback=statuses.append
             )
-            with mock.patch.object(
+
+            def _RaiseKeyboardInterrupt(*unused_args, **unused_kwargs):
+                raise KeyboardInterrupt
+
+            with _PatchAttribute(
                 path_spec_resolver.Resolver,
                 "OpenFileSystem",
-                side_effect=KeyboardInterrupt,
+                staticmethod(_RaiseKeyboardInterrupt),
             ):
                 test_engine._CollectInitialEventSources(storage_writer, [path_spec])
             self.assertTrue(test_engine._abort)
@@ -902,10 +1074,14 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
             # 6. Generic Exception produces extraction warning.
             test_engine = extraction_engine.ExtractionMultiProcessEngine()
-            with mock.patch.object(
+
+            def _RaiseRuntimeError(*unused_args, **unused_kwargs):
+                raise RuntimeError("boom")
+
+            with _PatchAttribute(
                 path_spec_resolver.Resolver,
                 "OpenFileSystem",
-                side_effect=RuntimeError("boom"),
+                staticmethod(_RaiseRuntimeError),
             ):
                 test_engine._CollectInitialEventSources(storage_writer, [path_spec])
             self.assertEqual(
@@ -918,7 +1094,8 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         """Tests _FillEventSourceHeap with profiler and full heap."""
         # pylint: disable=protected-access
         test_engine = extraction_engine.ExtractionMultiProcessEngine()
-        test_engine._processing_profiler = mock.MagicMock()
+        processing_profiler = _FakeProcessingProfiler()
+        test_engine._processing_profiler = processing_profiler
 
         event_source_heap = extraction_engine._EventSourceHeap(
             maximum_number_of_items=1
@@ -934,9 +1111,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
             self.assertTrue(result)
             self.assertTrue(event_source_heap.IsFull())
-            self.assertGreater(
-                test_engine._processing_profiler.StartTiming.call_count, 0
-            )
+            self.assertGreater(len(processing_profiler.started), 0)
         finally:
             storage_writer.Close()
 
@@ -944,174 +1119,274 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         """Tests _MergeAttributeContainer missing stream and Windows EventLog types."""
         # pylint: disable=protected-access
         test_engine = extraction_engine.ExtractionMultiProcessEngine()
-        mock_writer = mock.MagicMock()
-        mock_helper = mock.MagicMock()
+        merge_helper = _FakeExtractionMergeHelper()
+        empty_merge_helper = _FakeExtractionMergeHelper()
 
-        # 1. EventData with missing event_data_stream lookup key -> skipped.
-        event_data = events.EventData()
-        stream = events.EventDataStream()
-        event_data.SetEventDataStreamIdentifier(stream.GetIdentifier())
-        mock_helper.GetAttributeContainerIdentifier.return_value = None
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, event_data)
-        mock_writer.AddAttributeContainer.assert_not_called()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            # 1. EventData with missing event_data_stream lookup key -> skipped.
+            event_data = events.EventData()
+            stream = events.EventDataStream()
+            event_data.SetEventDataStreamIdentifier(stream.GetIdentifier())
+            test_engine._MergeAttributeContainer(
+                storage_writer, empty_merge_helper, event_data
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 0
+            )
 
-        # 2. windows_eventlog_message_file stored and mapped in merge_helper.
-        msg_file = mock.MagicMock()
-        msg_file.CONTAINER_TYPE = "windows_eventlog_message_file"
-        msg_file.GetIdentifier.return_value.CopyToString.return_value = "mf.1"
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, msg_file)
-        mock_writer.AddAttributeContainer.assert_called_once_with(msg_file)
-        mock_helper.SetAttributeContainerIdentifier.assert_called_once()
+            # 2. windows_eventlog_message_file stored and mapped in merge_helper.
+            message_file = artifacts.WindowsEventLogMessageFileArtifact(
+                path="\\Windows\\System32\\test.dll"
+            )
+            original_file_identifier = message_file.GetIdentifier()
+            original_file_key = original_file_identifier.CopyToString()
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_file
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_eventlog_message_file"
+                ),
+                1,
+            )
+            self.assertEqual(
+                merge_helper.GetAttributeContainerIdentifier(original_file_key),
+                message_file.GetIdentifier(),
+            )
 
-        # 3. windows_eventlog_message_table with found message file identifier.
-        mock_writer.reset_mock()
-        mock_helper.reset_mock()
-        msg_table = mock.MagicMock()
-        msg_table.CONTAINER_TYPE = "windows_eventlog_message_table"
-        msg_table.GetIdentifier.return_value.CopyToString.return_value = "mt.1"
-        msg_table.GetMessageFileIdentifier.return_value.CopyToString.return_value = (
-            "mf.1"
-        )
-        new_ident = mock.MagicMock()
-        mock_helper.GetAttributeContainerIdentifier.return_value = new_ident
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, msg_table)
-        msg_table.SetMessageFileIdentifier.assert_called_once_with(new_ident)
-        mock_writer.AddAttributeContainer.assert_called_once_with(msg_table)
-        mock_helper.SetAttributeContainerIdentifier.assert_called_once()
+            # 3. windows_eventlog_message_table with found message file identifier.
+            message_table = artifacts.WindowsEventLogMessageTableArtifact(
+                language_identifier=0x00000409
+            )
+            message_table.SetMessageFileIdentifier(original_file_identifier)
+            original_table_identifier = message_table.GetIdentifier()
+            original_table_key = original_table_identifier.CopyToString()
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_table
+            )
+            self.assertEqual(
+                message_table.GetMessageFileIdentifier(),
+                message_file.GetIdentifier(),
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_eventlog_message_table"
+                ),
+                1,
+            )
+            self.assertEqual(
+                merge_helper.GetAttributeContainerIdentifier(original_table_key),
+                message_table.GetIdentifier(),
+            )
 
-        # 4. windows_eventlog_message_table with missing message file identifier.
-        mock_writer.reset_mock()
-        mock_helper.GetAttributeContainerIdentifier.return_value = None
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, msg_table)
-        mock_writer.AddAttributeContainer.assert_not_called()
+            # 4. windows_eventlog_message_table with missing message file identifier.
+            missing_table = artifacts.WindowsEventLogMessageTableArtifact(
+                language_identifier=0x00000409
+            )
+            missing_table.SetMessageFileIdentifier(original_file_identifier)
+            test_engine._MergeAttributeContainer(
+                storage_writer, empty_merge_helper, missing_table
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_eventlog_message_table"
+                ),
+                1,
+            )
 
-        # 5. windows_eventlog_message_string with found message table identifier.
-        mock_writer.reset_mock()
-        msg_str = mock.MagicMock()
-        msg_str.CONTAINER_TYPE = "windows_eventlog_message_string"
-        msg_str.GetIdentifier.return_value.CopyToString.return_value = "ms.1"
-        msg_str.GetMessageTableIdentifier.return_value.CopyToString.return_value = (
-            "mt.1"
-        )
-        mock_helper.GetAttributeContainerIdentifier.return_value = new_ident
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, msg_str)
-        msg_str.SetMessageTableIdentifier.assert_called_once_with(new_ident)
-        mock_writer.AddAttributeContainer.assert_called_once_with(msg_str)
+            # 5. windows_eventlog_message_string with found message table identifier.
+            message_string = artifacts.WindowsEventLogMessageStringArtifact(
+                message_identifier=0xB0010001, string="A test value"
+            )
+            message_string.SetMessageTableIdentifier(original_table_identifier)
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_string
+            )
+            self.assertEqual(
+                message_string.GetMessageTableIdentifier(),
+                message_table.GetIdentifier(),
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_eventlog_message_string"
+                ),
+                1,
+            )
 
-        # 6. windows_eventlog_message_string with missing message table identifier.
-        mock_writer.reset_mock()
-        mock_helper.GetAttributeContainerIdentifier.return_value = None
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, msg_str)
-        mock_writer.AddAttributeContainer.assert_not_called()
+            # 6. windows_eventlog_message_string with missing message table identifier.
+            missing_string = artifacts.WindowsEventLogMessageStringArtifact(
+                message_identifier=0xB0010002, string="Missing table"
+            )
+            missing_string.SetMessageTableIdentifier(original_table_identifier)
+            test_engine._MergeAttributeContainer(
+                storage_writer, empty_merge_helper, missing_string
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_eventlog_message_string"
+                ),
+                1,
+            )
 
-        # 7. windows_wevt_template_event with missing message file identifier.
-        wevt_tpl = mock.MagicMock()
-        wevt_tpl.CONTAINER_TYPE = "windows_wevt_template_event"
-        wevt_tpl.GetIdentifier.return_value.CopyToString.return_value = "wt.1"
-        wevt_tpl.GetMessageFileIdentifier.return_value.CopyToString.return_value = (
-            "mf.2"
-        )
-        test_engine._MergeAttributeContainer(mock_writer, mock_helper, wevt_tpl)
-        mock_writer.AddAttributeContainer.assert_not_called()
+            # 7. windows_wevt_template_event with missing message file identifier.
+            wevt_template = artifacts.WindowsWevtTemplateEvent(identifier=1, version=1)
+            wevt_template.SetMessageFileIdentifier(original_file_identifier)
+            test_engine._MergeAttributeContainer(
+                storage_writer, empty_merge_helper, wevt_template
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_wevt_template_event"
+                ),
+                0,
+            )
+        finally:
+            storage_writer.Close()
 
     def testInternalMergeTaskStorageEdgeCases(self):
         """Tests _MergeTaskStorage profiler, discard, hold/resume, and errors."""
         # pylint: disable=protected-access
         session = sessions.Session()
         test_engine = extraction_engine.ExtractionMultiProcessEngine()
-        test_engine._processing_profiler = mock.MagicMock()
+        test_engine._processing_profiler = _FakeProcessingProfiler()
         test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
 
         task1 = tasks.Task(session_identifier=session.identifier)
         task2 = tasks.Task(session_identifier=session.identifier)
         task3 = tasks.Task(session_identifier=session.identifier)
-        mock_writer = mock.MagicMock()
 
-        # 1. KeyError on GetProcessedTaskByIdentifier and CheckTaskToMerge=False.
-        with (
-            mock.patch.object(
-                test_engine,
-                "_GetProcessedTaskIdentifiers",
-                return_value=["unknown", task1.identifier],
-            ),
-            mock.patch.object(
-                test_engine._task_manager,
-                "GetProcessedTaskByIdentifier",
-                side_effect=[KeyError("missing"), task1],
-            ),
-            mock.patch.object(
-                test_engine._task_manager, "CheckTaskToMerge", return_value=False
-            ),
-            mock.patch.object(
-                test_engine, "_RemoveProcessedTaskStorage"
-            ) as mock_remove_proc,
-            mock.patch.object(
-                test_engine._task_manager, "RemoveTask"
-            ) as mock_remove_task,
-            mock.patch.object(
-                test_engine._task_manager, "GetTaskPendingMerge", return_value=None
-            ),
-        ):
-            has_merged = test_engine._MergeTaskStorage(mock_writer, session.identifier)
-        self.assertTrue(has_merged)
-        mock_remove_proc.assert_called_once()
-        mock_remove_task.assert_called_once_with(task1)
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            # 1. KeyError on GetProcessedTaskByIdentifier and CheckTaskToMerge=False.
+            removed_processed = []
+            removed_tasks = []
 
-        # 2. Existing merge helper put on hold, new task finishes, hold resumed,
-        # and CompleteTask raises KeyError.
-        existing_helper = mock.MagicMock()
-        test_engine._merge_task = task1
-        test_engine._task_merge_helper = existing_helper
+            def _GetProcessedTask(task_identifier):
+                if task_identifier == "unknown":
+                    raise KeyError("missing")
+                return task1
 
-        new_helper = mock.MagicMock()
-        new_helper.fully_merged = True
+            with (
+                _PatchAttribute(
+                    test_engine,
+                    "_GetProcessedTaskIdentifiers",
+                    lambda unused_fmt, unused_session: ["unknown", task1.identifier],
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "GetProcessedTaskByIdentifier",
+                    _GetProcessedTask,
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "CheckTaskToMerge",
+                    lambda unused_task: False,
+                ),
+                _PatchAttribute(
+                    test_engine,
+                    "_RemoveProcessedTaskStorage",
+                    lambda fmt, task: removed_processed.append((fmt, task)),
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager, "RemoveTask", removed_tasks.append
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "GetTaskPendingMerge",
+                    lambda unused_task: None,
+                ),
+            ):
+                has_merged = test_engine._MergeTaskStorage(
+                    storage_writer, session.identifier
+                )
+            self.assertTrue(has_merged)
+            self.assertEqual(len(removed_processed), 1)
+            self.assertEqual(removed_tasks, [task1])
 
-        with (
-            mock.patch.object(
-                test_engine, "_GetProcessedTaskIdentifiers", return_value=[]
-            ),
-            mock.patch.object(
-                test_engine._task_manager, "GetTaskPendingMerge", return_value=task2
-            ),
-            mock.patch.object(
-                test_engine, "_GetMergeTaskStorage", return_value=mock.MagicMock()
-            ),
-            mock.patch(
-                "plaso.multi_process.merge_helpers.ExtractionTaskMergeHelper",
-                return_value=new_helper,
-            ),
-            mock.patch.object(test_engine, "_MergeAttributeContainers", return_value=0),
-            mock.patch.object(test_engine, "_RemoveMergeTaskStorage"),
-            mock.patch.object(
-                test_engine._task_manager,
-                "CompleteTask",
-                side_effect=KeyError("not found"),
-            ),
-        ):
-            has_merged = test_engine._MergeTaskStorage(mock_writer, session.identifier)
+            # 2. Existing merge helper put on hold, new task finishes, hold resumed,
+            # and CompleteTask raises KeyError.
+            existing_helper = _FakeExtractionMergeHelper()
+            test_engine._merge_task = task1
+            test_engine._task_merge_helper = existing_helper
 
-        self.assertTrue(has_merged)
-        self.assertIs(test_engine._merge_task, task1)
-        self.assertIs(test_engine._task_merge_helper, existing_helper)
-        self.assertIsNone(test_engine._merge_task_on_hold)
-        self.assertIsNone(test_engine._task_merge_helper_on_hold)
+            new_helper = _FakeExtractionMergeHelper(fully_merged=True)
 
-        # 3. _GetMergeTaskStorage raises OSError -> logs error, sets helper None.
-        test_engine._merge_task = None
-        test_engine._task_merge_helper = None
-        with (
-            mock.patch.object(
-                test_engine, "_GetProcessedTaskIdentifiers", return_value=[]
-            ),
-            mock.patch.object(
-                test_engine._task_manager, "GetTaskPendingMerge", return_value=task3
-            ),
-            mock.patch.object(
-                test_engine, "_GetMergeTaskStorage", side_effect=OSError("bad file")
-            ),
-        ):
-            with self.assertRaises(AttributeError):
-                test_engine._MergeTaskStorage(mock_writer, session.identifier)
+            def _RaiseCompleteError(unused_task):
+                raise KeyError("not found")
+
+            with (
+                _PatchAttribute(
+                    test_engine,
+                    "_GetProcessedTaskIdentifiers",
+                    lambda unused_fmt, unused_session: [],
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "GetTaskPendingMerge",
+                    lambda unused_task: task2,
+                ),
+                _PatchAttribute(
+                    test_engine,
+                    "_GetMergeTaskStorage",
+                    lambda unused_fmt, unused_task: object(),
+                ),
+                _PatchAttribute(
+                    merge_helpers,
+                    "ExtractionTaskMergeHelper",
+                    lambda unused_reader, unused_id: new_helper,
+                ),
+                _PatchAttribute(
+                    test_engine,
+                    "_MergeAttributeContainers",
+                    lambda *unused_args, **unused_kwargs: 0,
+                ),
+                _PatchAttribute(
+                    test_engine,
+                    "_RemoveMergeTaskStorage",
+                    lambda unused_fmt, unused_task: None,
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager, "CompleteTask", _RaiseCompleteError
+                ),
+            ):
+                has_merged = test_engine._MergeTaskStorage(
+                    storage_writer, session.identifier
+                )
+
+            self.assertTrue(has_merged)
+            self.assertIs(test_engine._merge_task, task1)
+            self.assertIs(test_engine._task_merge_helper, existing_helper)
+            self.assertIsNone(test_engine._merge_task_on_hold)
+            self.assertIsNone(test_engine._task_merge_helper_on_hold)
+            self.assertTrue(new_helper.closed)
+
+            # 3. _GetMergeTaskStorage raises OSError -> logs error, sets helper None.
+            test_engine._merge_task = None
+            test_engine._task_merge_helper = None
+
+            def _RaiseBadFile(unused_fmt, unused_task):
+                raise OSError("bad file")
+
+            with (
+                _PatchAttribute(
+                    test_engine,
+                    "_GetProcessedTaskIdentifiers",
+                    lambda unused_fmt, unused_session: [],
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "GetTaskPendingMerge",
+                    lambda unused_task: task3,
+                ),
+                _PatchAttribute(test_engine, "_GetMergeTaskStorage", _RaiseBadFile),
+            ):
+                with self.assertRaises(AttributeError):
+                    test_engine._MergeTaskStorage(storage_writer, session.identifier)
+        finally:
+            storage_writer.Close()
 
     def testInternalProcessEventSourcesEdgeCases(self):
         """Tests _ProcessEventSources abort, schedule failure, full heap, errors."""
@@ -1134,48 +1409,77 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine._debug_output = True
             task = tasks.Task(session_identifier=session.identifier)
 
+            schedule_calls = 0
+
+            def _FakeScheduleTask(unused_task):
+                nonlocal schedule_calls
+                schedule_calls += 1
+                if schedule_calls == 1:
+                    return False
+                raise KeyboardInterrupt
+
+            print_exc_calls = []
+
             # First iteration: CreateRetryTask -> task, _ScheduleTask -> False,
             # heap.IsFull -> True; second iteration: _ScheduleTask -> KeyboardInterrupt.
             with (
-                mock.patch.object(
+                _PatchAttribute(
                     test_engine._task_manager,
                     "CreateRetryTask",
-                    return_value=task,
+                    lambda: task,
                 ),
-                mock.patch.object(
+                _PatchAttribute(test_engine, "_ScheduleTask", _FakeScheduleTask),
+                _PatchAttribute(
                     test_engine,
-                    "_ScheduleTask",
-                    side_effect=[False, KeyboardInterrupt],
+                    "_MergeTaskStorage",
+                    lambda unused_writer, unused_session: False,
                 ),
-                mock.patch.object(test_engine, "_MergeTaskStorage", return_value=False),
-                mock.patch.object(
-                    extraction_engine._EventSourceHeap, "IsFull", return_value=True
+                _PatchAttribute(
+                    extraction_engine._EventSourceHeap,
+                    "IsFull",
+                    lambda unused_self: True,
                 ),
-                mock.patch.object(
-                    test_engine._task_manager, "HasPendingTasks", return_value=True
+                _PatchAttribute(
+                    test_engine._task_manager, "HasPendingTasks", lambda: True
                 ),
-                mock.patch("time.sleep"),
-                mock.patch("traceback.print_exc") as mock_print_exc,
+                _PatchAttribute(time, "sleep", lambda unused_seconds: None),
+                _PatchAttribute(
+                    traceback,
+                    "print_exc",
+                    lambda *unused_args, **unused_kwargs: print_exc_calls.append(True),
+                ),
             ):
                 test_engine._ProcessEventSources(storage_writer, session.identifier)
 
             self.assertTrue(test_engine._abort)
             self.assertTrue(test_engine._processing_status.aborted)
             self.assertEqual(len(statuses), 1)
-            mock_print_exc.assert_called_once()
+            self.assertEqual(len(print_exc_calls), 1)
 
             # 3. Generic Exception produces extraction warning.
             test_engine = extraction_engine.ExtractionMultiProcessEngine()
+            retry_calls = 0
+
+            def _CreateRetryTaskOnce():
+                nonlocal retry_calls
+                retry_calls += 1
+                if retry_calls == 1:
+                    raise RuntimeError("scheduler error")
+
             with (
-                mock.patch.object(
+                _PatchAttribute(
                     test_engine._task_manager,
                     "CreateRetryTask",
-                    side_effect=[RuntimeError("scheduler error"), None],
+                    _CreateRetryTaskOnce,
                 ),
-                mock.patch.object(
-                    test_engine._task_manager, "HasPendingTasks", return_value=False
+                _PatchAttribute(
+                    test_engine._task_manager, "HasPendingTasks", lambda: False
                 ),
-                mock.patch.object(test_engine, "_MergeTaskStorage", return_value=False),
+                _PatchAttribute(
+                    test_engine,
+                    "_MergeTaskStorage",
+                    lambda unused_writer, unused_session: False,
+                ),
             ):
                 test_engine._ProcessEventSources(storage_writer, session.identifier)
 
@@ -1193,46 +1497,51 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         test_engine = extraction_engine.ExtractionMultiProcessEngine(
             status_update_callback=statuses.append
         )
-        test_engine._processing_profiler = mock.MagicMock()
-        test_engine._task_queue_profiler = mock.MagicMock()
-        test_engine._event_data_timeliner = mock.MagicMock()
-        test_engine._event_data_timeliner.data_types_counter = collections.Counter()
-        test_engine._event_data_timeliner.parsers_counter = collections.Counter()
-        test_engine._event_data_timeliner.event_labels_counter = collections.Counter()
+        processing_profiler = _FakeProcessingProfiler()
+        task_queue_profiler = _FakeSampleProfiler()
+        test_engine._processing_profiler = processing_profiler
+        test_engine._task_queue_profiler = task_queue_profiler
+        test_engine._event_data_timeliner = types.SimpleNamespace(
+            data_types_counter=collections.Counter(),
+            parsers_counter=collections.Counter(),
+            event_labels_counter=collections.Counter(),
+        )
         test_engine._abort = True
 
         storage_writer = fake_writer.FakeStorageWriter()
         storage_writer.Open()
         try:
-            with mock.patch.object(test_engine, "_CollectInitialEventSources"):
+            with _PatchAttribute(
+                test_engine,
+                "_CollectInitialEventSources",
+                lambda unused_writer, unused_specs: None,
+            ):
                 test_engine._ProcessSource(storage_writer, session.identifier, [])
         finally:
             storage_writer.Close()
 
         self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_ABORTED)
-        test_engine._processing_profiler.StartTiming.assert_called_once_with(
-            "process_source"
-        )
-        test_engine._processing_profiler.StopTiming.assert_called_once_with(
-            "process_source"
-        )
-        test_engine._task_queue_profiler.Sample.assert_called_once()
+        self.assertEqual(processing_profiler.started, ["process_source"])
+        self.assertEqual(processing_profiler.stopped, ["process_source"])
+        self.assertEqual(len(task_queue_profiler.samples), 1)
         self.assertEqual(len(statuses), 1)
 
     def testInternalScheduleTaskProfilerAndQueueFull(self):
         """Tests _ScheduleTask with profiler and QueueFull."""
         # pylint: disable=protected-access
         test_engine = extraction_engine.ExtractionMultiProcessEngine()
-        test_engine._processing_profiler = mock.MagicMock()
-        test_engine._task_queue = mock.MagicMock()
+        processing_profiler = _FakeProcessingProfiler()
+        task_queue = _FakeTaskQueue()
+        test_engine._processing_profiler = processing_profiler
+        test_engine._task_queue = task_queue
 
         task = tasks.Task()
         self.assertTrue(test_engine._ScheduleTask(task))
 
-        test_engine._task_queue.PushItem.side_effect = errors.QueueFull
+        task_queue.push_error = errors.QueueFull()
         self.assertFalse(test_engine._ScheduleTask(task))
-        self.assertEqual(test_engine._processing_profiler.StartTiming.call_count, 2)
-        self.assertEqual(test_engine._processing_profiler.StopTiming.call_count, 2)
+        self.assertEqual(len(processing_profiler.started), 2)
+        self.assertEqual(len(processing_profiler.stopped), 2)
 
     def testInternalStartAndStopWorkerProcessEdgeCases(self):
         """Tests _StartWorkerProcess monitor error and _StopExtractionProcesses."""
@@ -1241,39 +1550,59 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         test_engine._processing_configuration = configurations.ProcessingConfiguration()
         test_engine._task_queue_port = 55555
 
-        mock_proc = mock.MagicMock()
-        mock_proc.pid = 99999
+        fake_process = _FakeWorkerProcess(pid=99999)
+        terminated_processes = []
+
+        def _RaiseMonitorError(unused_process):
+            raise OSError("monitor error")
+
         with (
-            mock.patch.object(
-                extraction_process, "ExtractionWorkerProcess", return_value=mock_proc
+            _PatchAttribute(
+                extraction_process,
+                "ExtractionWorkerProcess",
+                lambda *unused_args, **unused_kwargs: fake_process,
             ),
-            mock.patch.object(loggers, "ConfigureLogging"),
-            mock.patch.object(
-                test_engine,
-                "_StartMonitoringProcess",
-                side_effect=OSError("monitor error"),
+            _PatchAttribute(
+                loggers,
+                "ConfigureLogging",
+                lambda *unused_args, **unused_kwargs: None,
             ),
-            mock.patch.object(test_engine, "_TerminateProcess") as mock_term,
+            _PatchAttribute(test_engine, "_StartMonitoringProcess", _RaiseMonitorError),
+            _PatchAttribute(
+                test_engine, "_TerminateProcess", terminated_processes.append
+            ),
         ):
             result = test_engine._StartWorkerProcess("Worker_00")
 
         self.assertIsNone(result)
-        mock_term.assert_called_once_with(mock_proc)
+        self.assertEqual(terminated_processes, [fake_process])
 
         # _StopExtractionProcesses with abort=True and QueueFull on PushItem.
-        test_engine._processes_per_pid = {1: mock_proc}
-        test_engine._task_queue = mock.MagicMock()
-        test_engine._task_queue.PushItem.side_effect = errors.QueueFull
+        test_engine._processes_per_pid = {1: fake_process}
+        task_queue = _FakeTaskQueue()
+        task_queue.push_error = errors.QueueFull()
+        test_engine._task_queue = task_queue
+        abort_terminate_calls = []
+        abort_kill_calls = []
+
         with (
-            mock.patch.object(test_engine, "_StopMonitoringProcesses"),
-            mock.patch.object(test_engine, "_AbortTerminate") as mock_abort_term,
-            mock.patch.object(test_engine, "_AbortJoin"),
-            mock.patch.object(test_engine, "_AbortKill") as mock_abort_kill,
+            _PatchAttribute(test_engine, "_StopMonitoringProcesses", lambda: None),
+            _PatchAttribute(
+                test_engine,
+                "_AbortTerminate",
+                lambda: abort_terminate_calls.append(True),
+            ),
+            _PatchAttribute(
+                test_engine, "_AbortJoin", lambda *unused_args, **unused_kwargs: None
+            ),
+            _PatchAttribute(
+                test_engine, "_AbortKill", lambda: abort_kill_calls.append(True)
+            ),
         ):
             test_engine._StopExtractionProcesses(abort=True)
 
-        mock_abort_term.assert_called_once()
-        mock_abort_kill.assert_called_once()
+        self.assertEqual(len(abort_terminate_calls), 1)
+        self.assertEqual(len(abort_kill_calls), 1)
 
     def testInternalStatusMethodsEdgeCases(self):
         """Tests _UpdateForemanProcessStatus, _UpdateProcessingStatus, _UpdateStatus."""
@@ -1282,12 +1611,14 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         test_engine = extraction_engine.ExtractionMultiProcessEngine(
             status_update_callback=statuses.append
         )
-        test_engine._memory_profiler = mock.MagicMock()
-        test_engine._task_queue_profiler = mock.MagicMock()
+        memory_profiler = _FakeSampleProfiler()
+        task_queue_profiler = _FakeSampleProfiler()
+        test_engine._memory_profiler = memory_profiler
+        test_engine._task_queue_profiler = task_queue_profiler
 
         test_engine._UpdateStatus()
-        test_engine._memory_profiler.Sample.assert_called_once()
-        test_engine._task_queue_profiler.Sample.assert_called_once()
+        self.assertEqual(len(memory_profiler.samples), 1)
+        self.assertEqual(len(task_queue_profiler.samples), 1)
         self.assertEqual(len(statuses), 1)
 
         process = multiprocessing.Process(name="Worker_00")
@@ -1325,10 +1656,12 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             configuration = configurations.ProcessingConfiguration()
             configuration.artifact_definitions_path = test_artifacts_path
             configuration.data_location = shared_test_lib.DATA_PATH
-            with mock.patch.object(
-                test_engine,
-                "BuildCollectionFilters",
-                side_effect=errors.InvalidFilter("bad"),
+
+            def _RaiseInvalidFilter(*unused_args, **unused_kwargs):
+                raise errors.InvalidFilter("bad")
+
+            with _PatchAttribute(
+                test_engine, "BuildCollectionFilters", _RaiseInvalidFilter
             ):
                 with self.assertRaises(errors.BadConfigOption):
                     test_engine.ProcessSourceMulti(
@@ -1360,26 +1693,40 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 test_engine._abort = True
                 test_engine._processing_status.error_path_specs.append("err_spec")
 
+                abort_kill_calls = []
+                killed_pids = []
+
+                def _NoOp(*unused_args, **unused_kwargs):
+                    return
+
+                def _RaiseKeyboardInterrupt(*unused_args, **unused_kwargs):
+                    raise KeyboardInterrupt
+
+                def _RaiseStopFail(*unused_args, **unused_kwargs):
+                    raise OSError("stop fail")
+
                 with (
-                    mock.patch.object(test_engine, "_StartTaskStorage"),
-                    mock.patch.object(
-                        test_engine, "_StartWorkerProcess", return_value=None
+                    _PatchAttribute(test_engine, "_StartTaskStorage", _NoOp),
+                    _PatchAttribute(
+                        test_engine,
+                        "_StartWorkerProcess",
+                        lambda unused_name: None,
                     ),
-                    mock.patch.object(test_engine, "_StartStatusUpdateThread"),
-                    mock.patch.object(test_engine, "_StopStatusUpdateThread"),
-                    mock.patch.object(test_engine, "_ProcessSource"),
-                    mock.patch.object(
+                    _PatchAttribute(test_engine, "_StartStatusUpdateThread", _NoOp),
+                    _PatchAttribute(test_engine, "_StopStatusUpdateThread", _NoOp),
+                    _PatchAttribute(test_engine, "_ProcessSource", _NoOp),
+                    _PatchAttribute(
                         test_engine,
                         "_StopExtractionProcesses",
-                        side_effect=KeyboardInterrupt,
+                        _RaiseKeyboardInterrupt,
                     ),
-                    mock.patch.object(test_engine, "_AbortKill") as mock_abort_kill,
-                    mock.patch.object(test_engine, "_KillProcess") as mock_kill_proc,
-                    mock.patch.object(
+                    _PatchAttribute(
                         test_engine,
-                        "_StopTaskStorage",
-                        side_effect=OSError("stop fail"),
+                        "_AbortKill",
+                        lambda: abort_kill_calls.append(True),
                     ),
+                    _PatchAttribute(test_engine, "_KillProcess", killed_pids.append),
+                    _PatchAttribute(test_engine, "_StopTaskStorage", _RaiseStopFail),
                 ):
                     status = test_engine.ProcessSourceMulti(
                         storage_writer,
@@ -1391,8 +1738,8 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     )
 
                 self.assertTrue(status.aborted)
-                mock_abort_kill.assert_called_once()
-                mock_kill_proc.assert_called_once_with(os.getpid())
+                self.assertEqual(len(abort_kill_calls), 1)
+                self.assertEqual(killed_pids, [os.getpid()])
         finally:
             storage_writer.Close()
 

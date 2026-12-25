@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the output and formatting multi-processing engine."""
 
+import contextlib
 import io
 import os
 import unittest
-from unittest import mock
 
 from plaso.cli import time_slices
 from plaso.containers import events
@@ -21,6 +21,66 @@ from plaso.storage import factory as storage_factory
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.multi_process import test_lib
+
+
+@contextlib.contextmanager
+def _PatchAttribute(target, attribute_name, value):
+    """Temporarily replaces an attribute on a target object.
+
+    Args:
+      target (object): object whose attribute should be replaced.
+      attribute_name (str): name of the attribute to replace.
+      value (object): replacement value.
+    """
+    target_dict = getattr(target, "__dict__", None)
+    if target_dict is None:
+        has_original = True
+        original_value = getattr(target, attribute_name)
+    elif attribute_name in target_dict:
+        has_original = True
+        original_value = target_dict[attribute_name]
+    else:
+        has_original = False
+        original_value = None
+
+    setattr(target, attribute_name, value)
+    try:
+        yield
+    finally:
+        if has_original:
+            setattr(target, attribute_name, original_value)
+        else:
+            delattr(target, attribute_name)
+
+
+class _FakeOutputMediator:
+    """Fake output mediator for testing message formatter loading."""
+
+    def __init__(self):
+        """Initializes a fake output mediator."""
+        super().__init__()
+        self.directory_error = None
+        self.file_calls = []
+        self.file_errors = []
+
+    def ReadMessageFormattersFromDirectory(self, unused_path):
+        """Reads message formatters from a directory."""
+        if self.directory_error is not None:
+            raise self.directory_error
+
+    def ReadMessageFormattersFromFile(self, path, override_existing=False):
+        """Reads message formatters from a file.
+
+        Args:
+          path (str): path of the formatters file.
+          override_existing (Optional[bool]): True if existing formatters
+              should be overridden.
+        """
+        self.file_calls.append((path, override_existing))
+        if self.file_errors:
+            error = self.file_errors.pop(0)
+            if error is not None:
+                raise error
 
 
 class TestOutputModule(output_interface.OutputModule):
@@ -700,6 +760,9 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
 
         test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
 
+        def _RaiseKeyError(unused_self, unused_language_tag):
+            raise KeyError("bad")
+
         with shared_test_lib.TempDirectory() as temp_directory:
             temp_file = os.path.join(temp_directory, "storage.plaso")
             self._CreateTestStorageFile(temp_file)
@@ -708,10 +771,10 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
                 temp_file
             )
             try:
-                with mock.patch.object(
+                with _PatchAttribute(
                     output_mediator.OutputMediator,
                     "SetPreferredLanguageIdentifier",
-                    side_effect=KeyError("bad"),
+                    _RaiseKeyError,
                 ):
                     mediator = test_engine._CreateOutputMediator(
                         storage_reader, configuration
@@ -726,9 +789,9 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
 
         with shared_test_lib.TempDirectory() as temp_directory:
             # Missing both formatters directory and file.
-            mock_mediator = mock.MagicMock()
+            fake_mediator = _FakeOutputMediator()
             with self.assertRaises(errors.BadConfigOption):
-                test_engine._ReadMessageFormatters(mock_mediator, temp_directory, None)
+                test_engine._ReadMessageFormatters(fake_mediator, temp_directory, None)
 
             # Formatters file exists: success and KeyError.
             formatters_file = os.path.join(temp_directory, "formatters.yaml")
@@ -740,38 +803,31 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
                 file_object.write("")
 
             test_engine._ReadMessageFormatters(
-                mock_mediator, temp_directory, custom_file
+                fake_mediator, temp_directory, custom_file
             )
-            mock_mediator.ReadMessageFormattersFromFile.assert_any_call(formatters_file)
-            mock_mediator.ReadMessageFormattersFromFile.assert_any_call(
-                custom_file, override_existing=True
+            self.assertEqual(
+                fake_mediator.file_calls,
+                [(formatters_file, False), (custom_file, True)],
             )
 
             # Custom formatters file raising KeyError.
-            mock_mediator.ReadMessageFormattersFromFile.side_effect = [
-                None,
-                KeyError("bad custom"),
-            ]
+            fake_mediator.file_errors = [None, KeyError("bad custom")]
             with self.assertRaises(errors.BadConfigOption):
                 test_engine._ReadMessageFormatters(
-                    mock_mediator, temp_directory, custom_file
+                    fake_mediator, temp_directory, custom_file
                 )
 
             # Formatters file raising KeyError.
-            mock_mediator.ReadMessageFormattersFromFile.side_effect = KeyError(
-                "bad file"
-            )
+            fake_mediator.file_errors = [KeyError("bad file")]
             with self.assertRaises(errors.BadConfigOption):
-                test_engine._ReadMessageFormatters(mock_mediator, temp_directory, None)
+                test_engine._ReadMessageFormatters(fake_mediator, temp_directory, None)
 
             # Formatters directory exists and raises KeyError.
             formatters_dir = os.path.join(temp_directory, "formatters")
             os.mkdir(formatters_dir)
-            mock_mediator.ReadMessageFormattersFromDirectory.side_effect = KeyError(
-                "bad dir"
-            )
+            fake_mediator.directory_error = KeyError("bad dir")
             with self.assertRaises(errors.BadConfigOption):
-                test_engine._ReadMessageFormatters(mock_mediator, temp_directory, None)
+                test_engine._ReadMessageFormatters(fake_mediator, temp_directory, None)
 
     def testInternalExportEventsWithFilterLimitTimeSliceAndNoStream(self):
         """Tests _ExportEvents with filter, limit, time_slice, and no stream."""

@@ -2,7 +2,6 @@
 """Tests for the syslog text parser plugin."""
 
 import unittest
-from unittest import mock
 
 from dfvfs.helpers import fake_file_system_builder
 import pyparsing
@@ -12,6 +11,23 @@ from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import syslog
 
 from tests.parsers.text_plugins import test_lib
+
+
+class _FakeGrammar:
+    """Fake pyparsing grammar for testing error and edge paths."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, result=None, exception=None):
+        """Initializes a fake pyparsing grammar."""
+        self._exception = exception
+        self._result = result
+
+    def parse_string(self, unused_string):
+        """Returns the configured result or raises the configured exception."""
+        if self._exception is not None:
+            raise self._exception
+        return self._result
 
 
 class SyslogTextPluginTest(test_lib.TextPluginTestCase):
@@ -709,34 +725,33 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
 
         # _ParseCronMessageBody ParseException, missing key, and unknown key.
         self.assertIsNone(plugin._ParseCronMessageBody("not a cron message"))
-        with mock.patch.object(
-            plugin._CRON_MESSAGE,
-            "parse_string",
-            return_value=pyparsing.ParseResults([]),
-        ):
-            self.assertIsNone(plugin._ParseCronMessageBody("anything"))
+
+        test_plugin = syslog.SyslogTextPlugin()
+        setattr(
+            test_plugin,
+            "_CRON_MESSAGE",
+            _FakeGrammar(result=pyparsing.ParseResults([])),
+        )
+        self.assertIsNone(test_plugin._ParseCronMessageBody("anything"))
 
         unknown_result = pyparsing.ParseResults([{}])
         unknown_result["unknown"] = {}
-        with mock.patch.object(
-            plugin._CRON_MESSAGE, "parse_string", return_value=unknown_result
-        ):
-            self.assertIsNone(plugin._ParseCronMessageBody("anything"))
+        setattr(test_plugin, "_CRON_MESSAGE", _FakeGrammar(result=unknown_result))
+        self.assertIsNone(test_plugin._ParseCronMessageBody("anything"))
 
         # _ParseRunPartsMessageBody ParseException.
         self.assertIsNone(plugin._ParseRunPartsMessageBody("not a run-parts message"))
 
         # _ParseSshdMessageBody missing key and unknown key.
-        with mock.patch.object(
-            plugin._SSHD_MESSAGE,
-            "parse_string",
-            return_value=pyparsing.ParseResults([]),
-        ):
-            self.assertIsNone(plugin._ParseSshdMessageBody("anything"))
-        with mock.patch.object(
-            plugin._SSHD_MESSAGE, "parse_string", return_value=unknown_result
-        ):
-            self.assertIsNone(plugin._ParseSshdMessageBody("anything"))
+        setattr(
+            test_plugin,
+            "_SSHD_MESSAGE",
+            _FakeGrammar(result=pyparsing.ParseResults([])),
+        )
+        self.assertIsNone(test_plugin._ParseSshdMessageBody("anything"))
+
+        setattr(test_plugin, "_SSHD_MESSAGE", _FakeGrammar(result=unknown_result))
+        self.assertIsNone(test_plugin._ParseSshdMessageBody("anything"))
 
         # _ParseSudoContinuedCommand username mismatch returns False.
         event_data = syslog.SyslogSudoCommandEventData()
@@ -1731,12 +1746,14 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         file_object = file_entry.GetFileObject()
         text_reader = text_parser.EncodedTextReader(file_object)
         text_reader.ReadLines()
-        with mock.patch.object(
-            plugin._DATE_TIME,  # pylint: disable=protected-access
-            "parse_string",
-            side_effect=pyparsing.ParseException("bad", 0, "bad date"),
-        ):
-            self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
+        test_plugin = syslog.TraditionalSyslogTextPlugin()
+        setattr(
+            test_plugin,
+            "_DATE_TIME",
+            _FakeGrammar(exception=pyparsing.ParseException("bad", 0, "bad date")),
+        )
+        self.assertFalse(test_plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
 
 if __name__ == "__main__":
