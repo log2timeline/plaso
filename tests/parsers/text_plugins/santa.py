@@ -168,7 +168,7 @@ class SantaTextPluginTest(test_lib.TextPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 3)
+        self.assertEqual(number_of_event_data, 6)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -202,6 +202,36 @@ class SantaTextPluginTest(test_lib.TextPluginTestCase):
             "process_path": "/usr/local/bin/example",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # Event logs with an empty last field followed by another line.
+        expected_event_values = {
+            "action": "EXEC",
+            "data_type": "santa:execution",
+            "last_run_time": "2023-04-02T10:15:22.300+00:00",
+            "pid": "4244",
+            "process_arguments": None,
+            "process_path": "/usr/local/bin/example",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "action": "DISKDISAPPEAR",
+            "bsd_name": None,
+            "data_type": "santa:diskmount",
+            "mount": "/net",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "action": "WRITE",
+            "data_type": "santa:file_system_event",
+            "file_path": "/private/tmp/example",
+            "group": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
         self.CheckEventData(event_data, expected_event_values)
 
     def testProcessWithCurrentFormat(self):
