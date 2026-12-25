@@ -224,6 +224,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * MacOS Wi-Fi log (wifi.log) file
 * Microsoft HTTP Server API (HTTP.sys) error log file
 * Microsoft IIS log file
+* Nginx error log (error.log) file
 * OneDrive (or SkyDrive) version 1 log file
 * OneDrive (or SkyDrive) version 2 log file
 * Popularity Contest log file

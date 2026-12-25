@@ -226,6 +226,7 @@ mac_appfirewall_log | Parser for MacOS Application firewall log (appfirewall.log
 mac_securityd | Parser for MacOS security daemon (securityd) log files.
 mac_wifi | Parser for MacOS Wi-Fi log (wifi.log) files.
 macos_launchd_log | Parser for Mac OS launchd log files.
+nginx_error | Parser for Nginx error log (error.log) files.
 popularity_contest | Parser for Popularity Contest log files.
 postgresql | Parser for PostgreSQL application log files.
 powershell_transcript | Parser for PowerShell transcript event.

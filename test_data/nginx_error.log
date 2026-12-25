@@ -1,0 +1,8 @@
+2025/10/06 09:15:02 [notice] 1021#1021: using the "epoll" event method
+2025/10/06 09:15:02 [notice] 1021#1021: nginx/1.26.3
+2025/10/06 09:15:02 [notice] 1021#1021: start worker process 1022
+2025/10/06 09:15:03 [error] 1022#1022: *1 open() "/usr/share/nginx/html/favicon.ico" failed (2: No such file or directory), client: 192.0.2.10, server: localhost, request: "GET /favicon.ico HTTP/1.1", host: "www.example.com", referrer: "http://www.example.com/"
+2025/10/06 09:17:44 [warn] 1022#1022: *7 an upstream response is buffered to a temporary file /var/cache/nginx/proxy_temp/1/00/0000000001 while reading upstream, client: 198.51.100.23, server: localhost, request: "POST /admin/login HTTP/1.1", upstream: "http://127.0.0.1:8080/admin/login", host: "www.example.com"
+2025/10/06 09:18:10 [crit] 1022#1022: *9 connect() to unix:/run/php/php8.2-fpm.sock failed (2: No such file or directory) while connecting to upstream, client: 198.51.100.23, server: localhost, request: "GET /index.php HTTP/1.1", upstream: "fastcgi://unix:/run/php/php8.2-fpm.sock:", host: "www.example.com"
+2025/10/06 09:20:31 [emerg] 1101#1101: unknown directive "servr" in /etc/nginx/conf.d/default.conf:2
+2025/10/06 09:25:58 [notice] 1021#1021: signal 15 (SIGTERM) received from 1, exiting

@@ -26,6 +26,7 @@ from plaso.parsers.text_plugins import macos_appfirewall
 from plaso.parsers.text_plugins import macos_launchd
 from plaso.parsers.text_plugins import macos_securityd
 from plaso.parsers.text_plugins import macos_wifi
+from plaso.parsers.text_plugins import nginx_error
 from plaso.parsers.text_plugins import popcontest
 from plaso.parsers.text_plugins import postgresql
 from plaso.parsers.text_plugins import powershell_transcript
