@@ -59,6 +59,8 @@ class GrammarRegex:
         re.DOTALL,
     )
 
+    _LOOK_BEHIND = re.compile(r"\\[AbB]|\(\?<[=!]|(?<![\[\\])\^")
+
     # Patterns of elements that have no tokens.
     _PATTERNS = {
         pyparsing.Empty: "",
@@ -118,6 +120,7 @@ class GrammarRegex:
         super().__init__()
         self._get_tokens = None
         self._is_exact = False
+        self._is_predicate = False
         self._match_expression = None
         # The first group of the match expression marks the start of the match.
         self._number_of_groups = 1
@@ -285,9 +288,15 @@ class GrammarRegex:
         Raises:
           UnsupportedGrammar: if the element is not supported.
         """
-        if not self._is_exact or not any(
-            isinstance(sub_element, self._CHOICE_TYPES) and self._HasChoice(sub_element)
-            for sub_element in element.visit_all()
+        # Note that pyparsing does not call parse actions if it only tries an element.
+        if (
+            not self._is_exact
+            or self._is_predicate
+            or not any(
+                isinstance(sub_element, self._CHOICE_TYPES)
+                and self._HasChoice(sub_element)
+                for sub_element in element.visit_all()
+            )
         ):
             return ""
 
@@ -353,6 +362,26 @@ class GrammarRegex:
         """
         return any(
             isinstance(sub_element, pyparsing.Or) for sub_element in element.visit_all()
+        )
+
+    def _HasLookBehind(self, element):
+        """Determines if a match of an element can depend on the text before it.
+
+        Args:
+          element (pyparsing.ParserElement): element.
+
+        Returns:
+          bool: True if the element contains the start of a line, a keyword or
+              a regular expression with a boundary or look-behind assertion.
+        """
+        return any(
+            isinstance(sub_element, (pyparsing.Keyword, pyparsing.LineStart))
+            or (
+                isinstance(sub_element, pyparsing.Regex)
+                and self._LOOK_BEHIND.search(sub_element.re.pattern)
+            )
+            or (isinstance(sub_element, pyparsing.Word) and sub_element.asKeyword)
+            for sub_element in element.visit_all()
         )
 
     def _IsConversion(self, element, parse_action):
@@ -494,18 +523,30 @@ class GrammarRegex:
         """
         # Within alternatives with a longest match the tokens can be different if
         # a parse action rejects one of the alternatives.
-        if self._HasLongestMatch(element) or not all(
-            sub_element.modalResults for sub_element in element.visit_all()
+        if (
+            self._HasLongestMatch(element)
+            or self._HasLookBehind(element)
+            or not all(sub_element.modalResults for sub_element in element.visit_all())
         ):
             raise UnsupportedGrammar(f"Unsupported element: {element!s}")
 
         pattern, _ = self._TranslateElement(element, False, skip_whitespace=False)
         pattern, group = self._AddGroup(pattern)
 
+        # Add a token with the end offset, to check that pyparsing matches the same
+        # text.
+        end_offset = pyparsing.Empty().leave_whitespace()
+        end_offset.add_parse_action(lambda unused_string, offset, unused_tokens: offset)
+        grammar = (element.copy() + end_offset).parse_with_tabs()
+        # The whitespace before the element is already skipped, if needed.
+        grammar.leave_whitespace(recursive=False)
+
         def GetTokens(match, tokens, names):
-            # pylint: disable=protected-access
-            end, results = element._parse(match.string, match.start(group), True, False)
-            if end != match.end(group):
+            start, end = match.span(group)
+
+            # Include the text after the match since the element can look ahead.
+            results = grammar.parse_string(match.string[start:])
+            if results.pop() != end - start:
                 raise pyparsing.ParseException(match.string, end)
 
             tokens.extend(results)
@@ -687,9 +728,9 @@ class GrammarRegex:
 
     def _TranslateGroup(self, element, create_tokens):
         """Translates an element of which the tokens are grouped."""
-        # pylint: disable=protected-access
-        if create_tokens and element._asPythonList:
-            return self._TranslateParsedElement(element)
+        # A group that creates a Python list instead of parse results.
+        if isinstance(element.postParse("", 0, []), pyparsing.ParseResults.List):
+            raise UnsupportedGrammar(f"Unsupported element: {element!s}")
 
         pattern, get_tokens = self._TranslateElement(
             element.expr, create_tokens, skip_whitespace=False
@@ -752,6 +793,10 @@ class GrammarRegex:
 
     def _TranslateNotAny(self, element, unused_create_tokens):
         """Translates an element that should not match."""
+        # Contrary to other predicates, pyparsing calls the parse actions here.
+        if self._HasChoice(element.expr):
+            raise UnsupportedGrammar(f"Unsupported element: {element!s}")
+
         pattern = self._TranslatePredicate(element.expr)
         return f"(?!{pattern:s})", None
 
@@ -796,8 +841,9 @@ class GrammarRegex:
         Args:
           element (pyparsing.ParserElement): element.
           is_exact (Optional[bool]): True if the pattern should not match if pyparsing
-              does not, given that it does not call parse actions when it tries
-              an element.
+              does not. This requires that pyparsing does not call the parse actions
+              when it tries the element, which it does for NotAny, or that the parse
+              actions cannot reject a match.
           skip_whitespace (Optional[bool]): True if whitespace preceding the element
               should be skipped.
 
@@ -810,14 +856,15 @@ class GrammarRegex:
         if is_exact and self._HasLongestMatch(element):
             raise UnsupportedGrammar(f"Unsupported element: {element!s}")
 
-        previous_is_exact = self._is_exact
+        previous_state = (self._is_exact, self._is_predicate)
         self._is_exact = is_exact
+        self._is_predicate = True
         try:
             pattern, _ = self._TranslateElement(
                 element, False, skip_whitespace=skip_whitespace
             )
         finally:
-            self._is_exact = previous_is_exact
+            self._is_exact, self._is_predicate = previous_state
 
         return pattern
 
@@ -1063,7 +1110,8 @@ class GrammarRegex:
 
         try:
             results = self._CreateParseResults(match, self._get_tokens)
-        except (IndexError, pyparsing.ParseBaseException):
+        except Exception:  # pylint: disable=broad-except
+            # Pyparsing determines how an error in a parse action is handled.
             return None
 
         return results, match.start(1), match.end()

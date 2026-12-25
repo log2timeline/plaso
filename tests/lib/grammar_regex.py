@@ -187,6 +187,73 @@ class GrammarRegexTest(unittest.TestCase):
         grammar = pyparsing.Group((first ^ second) + "-") | pyparsing.Group(first)
         self._CheckMatch(grammar, "12a-\n", has_match=False)
 
+    def testMatchWithNotAny(self):
+        """Tests the Match function with an element that should not match."""
+        end_of_line = pyparsing.LineEnd()
+        word = pyparsing.Word(pyparsing.alphanums)
+
+        self._CheckMatch(~self._INTEGER + word + end_of_line, "a1\n\n")
+
+        # Pyparsing calls the parse actions of the element that should not match, hence
+        # it matches 101 because the condition rejects it.
+        small = self._INTEGER.copy().add_condition(lambda tokens: tokens[0] < 100)
+        grammar = ~small + word + end_of_line
+        self.assertEqual(grammar.parse_string("101\n").as_list(), ["101", "\n"])
+
+        with self.assertRaises(grammar_regex.UnsupportedGrammar):
+            grammar_regex.GrammarRegex(grammar)
+
+    def testMatchWithParseActionThatFails(self):
+        """Tests the Match function with a parse action that raises."""
+        for exception_class in (AttributeError, IndexError, TypeError):
+            # pylint: disable=cell-var-from-loop
+            def RaiseException(unused_tokens):
+                raise exception_class("test")
+
+            grammar = pyparsing.Word("a").add_parse_action(RaiseException)
+            regex = grammar_regex.GrammarRegex(grammar)
+            self.assertIsNone(regex.Match("a\n"))
+
+    def testMatchWithParsedElement(self):
+        """Tests the Match function with an element parsed by pyparsing."""
+        element = (self._INTEGER + self._INTEGER).add_condition(
+            lambda tokens: tokens[0] < tokens[1]
+        )
+        grammar = pyparsing.Word(pyparsing.alphas) + element.set_results_name("range")
+
+        self._CheckMatch(grammar, "ab 1 2 c\n")
+        self._CheckMatch(grammar, "ab 2 1 c\n", has_match=False)
+        self._CheckMatch(grammar, "ab 1\t2 c\n")
+
+        # The element looks ahead past the end of the line.
+        word = pyparsing.Word(pyparsing.alphas)
+        last_word = word.copy().add_parse_action(lambda tokens: tokens[0].upper())
+        element = (~(word + word) + last_word) | word
+        element.add_condition(lambda tokens: len(tokens) == 1)
+        grammar = pyparsing.Literal("1") + element
+
+        self._CheckMatch(grammar, "1 a\n2 b\n")
+        self._CheckMatch(grammar, "1 a\nb\n")
+
+        # The text before the element is not available to pyparsing.
+        grammar = pyparsing.Word("a") + pyparsing.OneOrMore(pyparsing.Regex(r"\bb"))
+        regex = grammar_regex.GrammarRegex(grammar)
+        self.assertIsNone(regex._match_expression)
+
+    def testMatchWithLongestMatchOfTriedAlternative(self):
+        """Tests the Match function with a longest match with a parse action."""
+        # Pyparsing uses "ab" for the first element, after which the word does not
+        # match, hence the longest match is that of the text.
+        word = pyparsing.Word("ab")
+        condition_word = word.copy().add_condition(lambda tokens: True)
+        first_element = (
+            pyparsing.Regex("(?:a)?b") | pyparsing.Regex("a*|b") | condition_word
+        )
+        text = pyparsing.CharsNotIn("-\n")
+        grammar = word ^ ((first_element + word) | text)
+
+        self._CheckMatch(grammar, 'ab"-\n', has_match=False)
+
     def testMatchWithParseActionThatRejects(self):
         """Tests the Match function with a parse action that rejects the tokens."""
         small_integer = self._INTEGER.copy().add_condition(

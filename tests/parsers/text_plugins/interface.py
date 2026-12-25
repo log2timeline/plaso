@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the text plugins interface."""
 
+import re
 import sys
-import time
 import unittest
 
 import pyparsing
 
 from plaso.lib import errors
+from plaso.lib import grammar_regex
 from plaso.parsers.text_plugins import android_logcat
 from plaso.parsers.text_plugins import apache_access
 from plaso.parsers.text_plugins import dpkg
@@ -110,6 +111,36 @@ class TextPluginTest(test_lib.ParserTestCase):
         self.assertEqual(match, expected_match)
         return match
 
+    def _HasRepeatThatBacktracks(self, pattern):
+        """Determines if a regular expression pattern has a repeat that backtracks.
+
+        Args:
+          pattern (str): regular expression pattern.
+
+        Returns:
+          bool: True if the pattern has a repeat that is not possessive and not in
+              an atomic group.
+        """
+        # Remove escaped characters, character sets and possessive repeats.
+        pattern = re.sub(
+            r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", "x", pattern, flags=re.DOTALL
+        )
+        pattern = re.sub(r"(?:[*+?]|\{\d+,\d*\})\+|\{\d+\}", "", pattern)
+
+        # Replace the groups from the inside out, where "*" represents a repeat that
+        # backtracks.
+        number_of_replacements = 1
+        while number_of_replacements:
+            pattern, number_of_replacements = re.subn(
+                r"\((\?(?:>|:|=|!|<=|<!|[aims]+:))?([^()]*)\)",
+                lambda match: (
+                    "*" if match[1] != "?>" and re.search(r"[*+?{]", match[2]) else "x"
+                ),
+                pattern,
+            )
+
+        return bool(re.search(r"[*+?{]", pattern))
+
     def testGetValueFromStructure(self):
         """Tests the _GetValueFromStructure function."""
         plugin = dpkg.DpkgTextPlugin()
@@ -134,6 +165,30 @@ class TextPluginTest(test_lib.ParserTestCase):
 
         value = plugin._GetValueFromStructure(structure, "number", default_value="")
         self.assertIsNone(value)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "requires atomic groups")
+    def testCreateGrammarRegexWithoutBacktracking(self):
+        """Tests that the regular expressions of the plugins do not backtrack."""
+        self.assertTrue(self._HasRepeatThatBacktracks(r"\[(?:1 )+x"))
+        self.assertTrue(self._HasRepeatThatBacktracks(r"(?:(?>a*)b{1,})"))
+        self.assertFalse(self._HasRepeatThatBacktracks(r"\[(?:1 )++(?>a*b)[*+]\+"))
+
+        number_of_expressions = 0
+        for plugin_class in text_parser.TextLogParser._plugin_classes.values():
+            plugin = plugin_class()
+            try:
+                regex = grammar_regex.GrammarRegex(plugin._pyparsing_grammar)
+            except grammar_regex.UnsupportedGrammar:
+                continue
+
+            for expression in (regex._match_expression, regex._search_expression):
+                if expression:
+                    number_of_expressions += 1
+                    self.assertFalse(
+                        self._HasRepeatThatBacktracks(expression.pattern), plugin.NAME
+                    )
+
+        self.assertGreater(number_of_expressions, 0)
 
     def testParseLines(self):
         """Tests the _ParseLines function."""
@@ -323,8 +378,6 @@ class TextPluginTest(test_lib.ParserTestCase):
     @unittest.skipIf(sys.version_info < (3, 11), "requires atomic groups")
     def testScanForMatchWithLongLine(self):
         """Tests the _ScanForMatch function with long lines that do not match."""
-        # A repeat that backtracks, or trying a match at every offset of a sequence of
-        # the same characters, takes minutes for these lines instead of milliseconds.
         size = 100000
         process_identifier = "1 " * size
         for plugin_class, line in (
@@ -338,11 +391,9 @@ class TextPluginTest(test_lib.ParserTestCase):
             plugin = plugin_class()
             plugin._number_of_strings_until_regex = 1
 
-            start_time = time.process_time()
             self.assertIsNone(plugin._ScanForMatch(line, first_line_only=True))
             self.assertIsNotNone(plugin._grammar_regex)
             self.assertIsNone(plugin._ScanForMatch(line))
-            self.assertLess(time.process_time() - start_time, 5.0)
 
     def testSetLineStructures(self):
         """Tests the _SetLineStructures function."""

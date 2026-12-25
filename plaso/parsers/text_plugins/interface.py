@@ -300,9 +300,10 @@ class TextPlugin(plugins.BasePlugin):
             if offset is None:
                 return None
 
-            match = self._grammar_regex.Match(string, offset=offset)
-            if match:
-                return match
+            if offset > 0:
+                match = self._grammar_regex.Match(string, offset=offset)
+                if match:
+                    return match
 
         if first_line_only:
             match = self._ScanFirstLineMatch(string)
