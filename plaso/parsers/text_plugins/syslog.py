@@ -1041,7 +1041,10 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         + pyparsing.Optional(pyparsing.Suppress(":") + _TWO_DIGITS)
     )
 
-    _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums, max=5).set_parse_action(
+    # A process identifier can have more than 5 digits, for example Linux allows
+    # values up to 4194304 (PID_MAX_LIMIT). The number of digits is not bounded
+    # since pyparsing.Word with max matches the first digits of a longer number.
+    _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
 
@@ -1377,7 +1380,10 @@ class TraditionalSyslogTextPlugin(
         + pyparsing.Optional(pyparsing.Suppress(".") + pyparsing.Word(pyparsing.nums))
     )
 
-    _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums, max=5).set_parse_action(
+    # A process identifier can have more than 5 digits, for example Linux allows
+    # values up to 4194304 (PID_MAX_LIMIT). The number of digits is not bounded
+    # since pyparsing.Word with max matches the first digits of a longer number.
+    _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
 

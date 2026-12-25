@@ -6,4 +6,4 @@ datetime,timestamp_desc,source,source_long,message,parser,tag
 2020-03-11T21:55:30+00:00,Content Modification Time,LOG,Log File,[AptDaemon] INFO: CommitPackages() was called: dbus.Array([dbus.String('')] signature=dbus.Signature('s'))  dbus.Array([dbus.String('')]  signature=dbus.Signature('s'))  dbus.Ar,text/syslog_traditional,-
 2020-03-11T21:58:58+00:00,Content Modification Time,LOG,Log File,[com.canonical.Unity.Scope.Music  pid: 1378] (unity-music-daemon:27902): unity-music-daemon-WARNING **: rhythmbox-collection.vala:574: Error while parsing rhythmbox DB: Error opening file: No such file or directory,text/syslog_traditional,-
 2020-03-11T22:07:04+00:00,Content Modification Time,LOG,Log File,[org.debian.apt  pid: 557] 23:07:04 AptDaemon [INFO]: Quitting was requested,text/syslog_traditional,-
-2020-11-18T00:15:20+00:00,Content Modification Time,LOG,Log File,[aprocess] [101001]: This is a multi-line message that screws up	many syslog parsers.,text/syslog_traditional,-
+2020-11-18T00:15:20+00:00,Content Modification Time,LOG,Log File,[aprocess  pid: 101001] This is a multi-line message that screws up	many syslog parsers.,text/syslog_traditional,-
