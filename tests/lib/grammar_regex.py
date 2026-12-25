@@ -15,12 +15,6 @@ class GrammarRegexTest(unittest.TestCase):
 
     # pylint: disable=protected-access
 
-    _INTEGER = pyparsing.Word(pyparsing.nums).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
-    _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
-
     def setUp(self):
         """Makes preparations before running an individual test."""
         # The text parser plugins change the default whitespace characters.
@@ -29,6 +23,12 @@ class GrammarRegexTest(unittest.TestCase):
             pyparsing.ParserElement.set_default_whitespace_chars, whitespace
         )
         pyparsing.ParserElement.set_default_whitespace_chars(" \n\t\r")
+
+        # Elements use the default whitespace characters at the time they are created.
+        self._end_of_line = pyparsing.Suppress(pyparsing.LineEnd())
+        self._integer = pyparsing.Word(pyparsing.nums).set_parse_action(
+            lambda tokens: int(tokens[0], 10)
+        )
 
     def _CheckMatch(self, grammar, string, has_match=True):
         """Checks that the result of a match is the same as that of pyparsing.
@@ -98,7 +98,7 @@ class GrammarRegexTest(unittest.TestCase):
 
     def testFindOffset(self):
         """Tests the FindOffset function."""
-        regex = grammar_regex.GrammarRegex(self._INTEGER + self._END_OF_LINE)
+        regex = grammar_regex.GrammarRegex(self._integer + self._end_of_line)
 
         self.assertEqual(regex.FindOffset("12\n"), 0)
         # The offset includes the whitespace before the match.
@@ -113,11 +113,11 @@ class GrammarRegexTest(unittest.TestCase):
         """Tests the FindOffset function with repeats."""
         # A repeat of an element that pyparsing can match differently is not
         # supported, since it needs to backtrack.
-        element = self._INTEGER.copy().add_condition(lambda tokens: tokens[0] < 100)
+        element = self._integer.copy().add_condition(lambda tokens: tokens[0] < 100)
         with self.assertRaises(grammar_regex.UnsupportedGrammar):
             grammar_regex.GrammarRegex(pyparsing.OneOrMore(element))
 
-        regex = grammar_regex.GrammarRegex(pyparsing.OneOrMore(self._INTEGER))
+        regex = grammar_regex.GrammarRegex(pyparsing.OneOrMore(self._integer))
         self.assertIsNotNone(regex._match_expression)
 
     def testMatch(self):
@@ -125,16 +125,16 @@ class GrammarRegexTest(unittest.TestCase):
         grammar = (
             pyparsing.Suppress("[")
             + (
-                self._INTEGER + pyparsing.Suppress(":") + self._INTEGER
+                self._integer + pyparsing.Suppress(":") + self._integer
             ).set_results_name("time")
             + pyparsing.Suppress("]")
             + pyparsing.Optional(pyparsing.Word(pyparsing.alphas)).set_results_name(
                 "name"
             )
-            + (pyparsing.Literal("-") | self._INTEGER).set_results_name("size")
+            + (pyparsing.Literal("-") | self._integer).set_results_name("size")
             + pyparsing.Regex(r"(?P<key>\w+)=(?P<value>\w+)?").set_results_name("pair")
             + pyparsing.restOfLine().set_results_name("body")
-            + self._END_OF_LINE
+            + self._end_of_line
         )
         for string in (
             "[12:34] test 56 a=b message\n\n",
@@ -151,7 +151,7 @@ class GrammarRegexTest(unittest.TestCase):
 
     def testMatchElements(self):
         """Tests the Match function with elements that have a specific behavior."""
-        integer = self._INTEGER
+        integer = self._integer
         alphas = pyparsing.Word(pyparsing.alphas)
 
         for grammar, string in (
@@ -173,7 +173,7 @@ class GrammarRegexTest(unittest.TestCase):
 
     def testMatchLongest(self):
         """Tests the Match function with alternatives with a longest match."""
-        integer = self._INTEGER
+        integer = self._integer
         short = integer.set_results_name("a") + integer.set_results_name("b")
         long = integer.set_results_name("c") + short
 
@@ -201,11 +201,11 @@ class GrammarRegexTest(unittest.TestCase):
         end_of_line = pyparsing.LineEnd()
         word = pyparsing.Word(pyparsing.alphanums)
 
-        self._CheckMatch(~self._INTEGER + word + end_of_line, "a1\n\n")
+        self._CheckMatch(~self._integer + word + end_of_line, "a1\n\n")
 
         # Pyparsing calls the parse actions of the element that should not match, hence
         # it matches 101 because the condition rejects it.
-        small = self._INTEGER.copy().add_condition(lambda tokens: tokens[0] < 100)
+        small = self._integer.copy().add_condition(lambda tokens: tokens[0] < 100)
         grammar = ~small + word + end_of_line
         self.assertEqual(grammar.parse_string("101\n").as_list(), ["101", "\n"])
 
@@ -225,7 +225,7 @@ class GrammarRegexTest(unittest.TestCase):
 
     def testMatchWithParsedElement(self):
         """Tests the Match function with an element parsed by pyparsing."""
-        element = (self._INTEGER + self._INTEGER).add_condition(
+        element = (self._integer + self._integer).add_condition(
             lambda tokens: tokens[0] < tokens[1]
         )
         grammar = pyparsing.Word(pyparsing.alphas) + element.set_results_name("range")
@@ -247,8 +247,8 @@ class GrammarRegexTest(unittest.TestCase):
         # The element keeps its own whitespace characters when the default changes, as
         # is done by the text parser plugins after the grammar is defined.
         element = ~(word + word) + last_word
-        grammar = pyparsing.Literal("1") + (element | self._INTEGER)
-        range_element = (self._INTEGER + self._INTEGER).add_condition(
+        grammar = pyparsing.Literal("1") + (element | self._integer)
+        range_element = (self._integer + self._integer).add_condition(
             lambda tokens: tokens[0] < tokens[1]
         )
         range_grammar = pyparsing.Word(pyparsing.alphas) + range_element
@@ -279,17 +279,17 @@ class GrammarRegexTest(unittest.TestCase):
 
     def testMatchWithParseActionThatRejects(self):
         """Tests the Match function with a parse action that rejects the tokens."""
-        small_integer = self._INTEGER.copy().add_condition(
+        small_integer = self._integer.copy().add_condition(
             lambda tokens: tokens[0] < 100
         )
-        number = small_integer.set_results_name("small") | self._INTEGER
+        number = small_integer.set_results_name("small") | self._integer
 
         self._CheckMatch(number, "99\n")
         self._CheckMatch(number, "101\n", has_match=False)
 
         grammar = (
             pyparsing.Group((small_integer | pyparsing.Word("0123456789a")) + "-")
-            | self._INTEGER
+            | self._integer
         )
         self._CheckMatch(grammar, "99-\n")
         self._CheckMatch(grammar, "101a-\n", has_match=False)
