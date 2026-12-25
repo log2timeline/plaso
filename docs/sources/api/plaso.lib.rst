@@ -60,6 +60,14 @@ plaso.lib.errors module
    :show-inheritance:
    :undoc-members:
 
+plaso.lib.grammar\_regex module
+-------------------------------
+
+.. automodule:: plaso.lib.grammar_regex
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.lib.line\_reader\_file module
 -----------------------------------
 

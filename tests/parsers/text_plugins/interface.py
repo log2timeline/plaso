@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Tests for the text plugins interface."""
 
+import sys
+import time
 import unittest
 
 import pyparsing
 
 from plaso.lib import errors
 from plaso.parsers.text_plugins import android_logcat
+from plaso.parsers.text_plugins import apache_access
 from plaso.parsers.text_plugins import dpkg
 from plaso.parsers import text_parser
+from plaso.parsers.text_plugins import popcontest
 from plaso.parsers.text_plugins import postgresql
 
 from tests.parsers import test_lib
@@ -265,6 +269,80 @@ class TextPluginTest(test_lib.ParserTestCase):
 
         with self.assertRaises(errors.ParseError):
             plugin._ParseString("bogus\nbogus\n")
+
+    def testScanForMatch(self):
+        """Tests the _ScanForMatch function."""
+        for plugin, line in (
+            (dpkg.DpkgTextPlugin(), self._DPKG_LINE),
+            (postgresql.PostgreSQLTextPlugin(), self._POSTGRESQL_LINE),
+            (android_logcat.AndroidLogcatTextPlugin(), self._ANDROID_LOGCAT_LINE),
+        ):
+            for string in (
+                line + line,
+                f"  {line:s}{line:s}",
+                f"bogus {line:s}{line:s}",
+                line.rstrip("\n"),
+            ):
+                expected_match = self._GetScanStringMatch(plugin, string)
+
+                # The grammar is translated into regular expressions when the function
+                # is called.
+                plugin._grammar_regex = None
+                for number_of_strings in (0, 1):
+                    plugin._number_of_strings_until_regex = number_of_strings
+                    match = plugin._ScanForMatch(string)
+                    if match:
+                        tokens, start, end = match
+                        if start > 0 and "\n" in string[: start + 1]:
+                            match = None
+                        else:
+                            match = tokens.as_list(), tokens.as_dict(), start, end
+
+                    self.assertEqual(match, expected_match)
+
+            string = f"bogus\n{line:s}"
+            self.assertIsNotNone(plugin._ScanForMatch(string))
+            self.assertIsNone(plugin._ScanForMatch("bogus\n"))
+            self.assertIsNone(plugin._ScanForMatch(string, first_line_only=True))
+
+        plugin = dpkg.DpkgTextPlugin()
+
+        for _ in range(plugin._MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX - 1):
+            self.assertIsNotNone(plugin._ScanForMatch(self._DPKG_LINE))
+
+        self.assertEqual(plugin._number_of_strings_until_regex, 1)
+        self.assertIsNotNone(plugin._ScanForMatch(self._DPKG_LINE))
+        self.assertEqual(plugin._number_of_strings_until_regex, 0)
+
+        # A string without a match should not wait for the minimum.
+        plugin = dpkg.DpkgTextPlugin()
+
+        self.assertIsNone(plugin._ScanForMatch("bogus\n"))
+        self.assertEqual(plugin._number_of_strings_until_regex, 1)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "requires atomic groups")
+    def testScanForMatchWithLongLine(self):
+        """Tests the _ScanForMatch function with long lines that do not match."""
+        # A repeat that backtracks, or trying a match at every offset of a sequence of
+        # the same characters, takes minutes for these lines instead of milliseconds.
+        size = 100000
+        process_identifier = "1 " * size
+        for plugin_class, line in (
+            (
+                postgresql.PostgreSQLTextPlugin,
+                f"2022-04-12 00:16:05.527 UTC [{process_identifier:s}x\n",
+            ),
+            (apache_access.ApacheAccessLogTextPlugin, "\t" * size + "\n"),
+            (popcontest.PopularityContestTextPlugin, "1" * size + "\n"),
+        ):
+            plugin = plugin_class()
+            plugin._number_of_strings_until_regex = 1
+
+            start_time = time.process_time()
+            self.assertIsNone(plugin._ScanForMatch(line, first_line_only=True))
+            self.assertIsNotNone(plugin._grammar_regex)
+            self.assertIsNone(plugin._ScanForMatch(line))
+            self.assertLess(time.process_time() - start_time, 5.0)
 
     def testSetLineStructures(self):
         """Tests the _SetLineStructures function."""

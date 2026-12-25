@@ -7,6 +7,7 @@ import os
 import pyparsing
 
 from plaso.lib import errors
+from plaso.lib import grammar_regex
 from plaso.parsers import logger
 from plaso.parsers import plugins
 from plaso.parsers import text_parser
@@ -33,6 +34,10 @@ class TextPlugin(plugins.BasePlugin):
     # aborting parsing.
     _MAXIMUM_CONSECUTIVE_LINE_FAILURES = 20
 
+    # The number of strings to parse with pyparsing before the grammar is translated
+    # into regular expressions, which takes more time than parsing a small file.
+    _MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX = 50
+
     # Message of the exception that stops the scan for a match that starts on
     # the first line.
     _END_OF_FIRST_LINE = "End of first line"
@@ -41,6 +46,8 @@ class TextPlugin(plugins.BasePlugin):
         """Initializes a parser."""
         super().__init__()
         self._current_offset = 0
+        self._grammar_regex = None
+        self._number_of_strings_until_regex = 0
         self._parser_mediator = None
         self._pyparsing_grammar = None
         self._pyparsing_first_line_grammar = None
@@ -260,6 +267,56 @@ class TextPlugin(plugins.BasePlugin):
         """
         return location == 0 or string.find("\n", 0, location + 1) == -1
 
+    def _ScanForMatch(self, string, first_line_only=False):
+        """Scans for the first grammar match.
+
+        Args:
+          string (str): string.
+          first_line_only (Optional[bool]): True if the match should start on
+              the first line of the string.
+
+        Returns:
+          tuple[pyparsing.ParseResults, int, int] or None: parsed tokens, start
+              and end offset, or None if there is no match.
+        """
+        if self._number_of_strings_until_regex > 0:
+            self._number_of_strings_until_regex -= 1
+            if self._number_of_strings_until_regex == 0:
+                try:
+                    self._grammar_regex = grammar_regex.GrammarRegex(
+                        self._pyparsing_grammar
+                    )
+                except grammar_regex.UnsupportedGrammar as exception:
+                    logger.debug(f"{self.NAME:s}: {exception!s}")
+
+        if self._grammar_regex:
+            match = self._grammar_regex.Match(string)
+            if match:
+                return match
+
+            offset = self._grammar_regex.FindOffset(
+                string, first_line_only=first_line_only
+            )
+            if offset is None:
+                return None
+
+            match = self._grammar_regex.Match(string, offset=offset)
+            if match:
+                return match
+
+        if first_line_only:
+            match = self._ScanFirstLineMatch(string)
+        else:
+            match = next(
+                self._pyparsing_grammar.scan_string(string, max_matches=1), None
+            )
+
+        if not match and self._number_of_strings_until_regex > 1:
+            # Scanning a string without a match is slow, hence do not wait.
+            self._number_of_strings_until_regex = 1
+
+        return match
+
     def _ScanFirstLineMatch(self, string):
         """Scans for the first grammar match that starts on the first line.
 
@@ -306,34 +363,20 @@ class TextPlugin(plugins.BasePlugin):
         Raises:
           ParseError: when the string cannot be parsed by the grammar.
         """
-        first_newline_offset = string.find("\n")
+        # If the forward read buffer contains no newline or the grammar has ignore
+        # expressions, fall back to an unbounded scan to preserve the original
+        # behavior.
+        first_line_only = "\n" in string and not self._pyparsing_grammar.ignoreExprs
 
-        structure = None
-        start = 0
-        end = 0
         try:
-            if first_newline_offset == -1 or self._pyparsing_grammar.ignoreExprs:
-                # The forward read buffer contains no newline or the grammar has
-                # ignore expressions, so fall back to an unbounded scan to preserve
-                # the original behavior.
-                structure_generator = self._pyparsing_grammar.scan_string(
-                    string, max_matches=1
-                )
-                structure, start, end = next(structure_generator)
-
-            else:
-                match = self._ScanFirstLineMatch(string)
-                if match is not None:
-                    structure, start, end = match
-
-        except StopIteration:
-            structure = None
-
+            match = self._ScanForMatch(string, first_line_only=first_line_only)
         except pyparsing.ParseException as exception:
             raise errors.ParseError(exception)
 
-        if not structure:
+        if not match or not match[0]:
             raise errors.ParseError("No match found.")
+
+        structure, start, end = match
 
         if start > 0 and "\n" in string[: start + 1]:
             raise errors.ParseError("Found a line preceding match.")
@@ -387,6 +430,9 @@ class TextPlugin(plugins.BasePlugin):
             first_line_condition + self._pyparsing_grammar
         )
         self._pyparsing_first_line_grammar.parse_with_tabs()
+
+        self._grammar_regex = None
+        self._number_of_strings_until_regex = self._MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX
 
     def _VerifyString(self, string):
         """Checks a string for known grammar.
@@ -505,19 +551,14 @@ class TextPluginWithLineContinuation(TextPlugin):
             return last_string_match
 
         try:
-            structure_generator = self._pyparsing_grammar.scan_string(
-                string, max_matches=1
-            )
-            structure, start, end = next(structure_generator)
-
-        except StopIteration:
-            structure = None
-
+            match = self._ScanForMatch(string)
         except pyparsing.ParseException as exception:
             raise errors.ParseError(exception)
 
-        if not structure:
+        if not match or not match[0]:
             return "_line_continuation", string, 0, len(string)
+
+        structure, start, end = match
 
         # Unwrap the line structure and retrieve its name (key).
         keys = list(structure.keys())
