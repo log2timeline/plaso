@@ -60,6 +60,14 @@ plaso.engine.logger module
    :show-inheritance:
    :undoc-members:
 
+plaso.engine.memory\_file\_io module
+------------------------------------
+
+.. automodule:: plaso.engine.memory_file_io
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.engine.path\_filters module
 ---------------------------------
 
