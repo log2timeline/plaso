@@ -4,6 +4,7 @@
 import multiprocessing
 import os
 import sys
+import time
 import unittest
 
 from plaso.engine import process_info
@@ -487,6 +488,15 @@ class MultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
         # The status is updated at least once more on stop.
         self.assertGreaterEqual(test_engine.number_of_status_updates, 2)
+
+        # Test that stop does not wait for the status update interval.
+        test_engine._status_update_interval = 60.0
+        test_engine._StartStatusUpdateThread()
+
+        start_time = time.monotonic()
+        test_engine._StopStatusUpdateThread()
+
+        self.assertLess(time.monotonic() - start_time, 30.0)
 
     def testTerminateProcess(self):
         """Tests the _TerminateProcess function."""

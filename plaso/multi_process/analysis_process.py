@@ -232,7 +232,12 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
 
         logger.debug("Wait for foreman status wait event")
         self._foreman_status_wait_event.clear()
-        self._foreman_status_wait_event.wait(self._FOREMAN_STATUS_WAIT)
+        if (
+            self._foreman_status_wait_event.wait(self._FOREMAN_STATUS_WAIT)
+            and not self._abort
+        ):
+            # The foreman no longer queries the status of a completed process.
+            self._foreman_is_monitoring = False
 
         logger.debug(f"Analysis plugin: {self._name:s} (PID: {self._pid:d}) stopped.")
 

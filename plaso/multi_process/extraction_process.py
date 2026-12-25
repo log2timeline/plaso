@@ -246,6 +246,9 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
                 if isinstance(task, plaso_queue.QueueAbort):
                     logger.debug("ConsumeItems exiting, dequeued QueueAbort object.")
+                    # The foreman stops monitoring the worker processes before it
+                    # pushes the QueueAbort objects.
+                    self._foreman_is_monitoring = False
                     break
 
                 self._ProcessTask(task)

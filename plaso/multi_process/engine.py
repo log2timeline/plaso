@@ -52,6 +52,7 @@ class MultiProcessEngine(engine.BaseEngine):
         self._rpc_clients_per_pid = {}
         self._rpc_errors_per_pid = {}
         self._status_update_active = False
+        self._status_update_stop_event = threading.Event()
         self._status_update_thread = None
         self._storage_writer = None
         self._worker_memory_limit = definitions.DEFAULT_WORKER_MEMORY_LIMIT
@@ -339,6 +340,7 @@ class MultiProcessEngine(engine.BaseEngine):
     def _StartStatusUpdateThread(self):
         """Starts the status update thread."""
         self._status_update_active = True
+        self._status_update_stop_event.clear()
         self._status_update_thread = threading.Thread(
             name="Status update", target=self._StatusUpdateThreadMain
         )
@@ -348,7 +350,7 @@ class MultiProcessEngine(engine.BaseEngine):
         """Main function of the status update thread."""
         while self._status_update_active:
             self._UpdateStatus()
-            time.sleep(self._status_update_interval)
+            self._status_update_stop_event.wait(self._status_update_interval)
 
     def _StopMonitoringProcess(self, process):
         """Stops monitoring a process.
@@ -393,6 +395,7 @@ class MultiProcessEngine(engine.BaseEngine):
         """Stops the status update thread."""
         if self._status_update_thread:
             self._status_update_active = False
+            self._status_update_stop_event.set()
             if self._status_update_thread.is_alive():
                 self._status_update_thread.join()
             self._status_update_thread = None

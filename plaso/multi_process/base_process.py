@@ -43,6 +43,7 @@ class MultiProcessBaseProcess(multiprocessing.Process):
         self._analyzers_profiler = None
         self._debug_output = False
         self._enable_sigsegv_handler = enable_sigsegv_handler
+        self._foreman_is_monitoring = True
         self._log_filename = None
         self._memory_profiler = None
         self._original_sigsegv_handler = None
@@ -225,7 +226,8 @@ class MultiProcessBaseProcess(multiprocessing.Process):
 
         # Make sure the engine gets one more status update so it knows
         # the worker has completed.
-        self._WaitForStatusNotRunning()
+        if self._foreman_is_monitoring:
+            self._WaitForStatusNotRunning()
 
         self._rpc_server.Stop()
         self._rpc_server = None

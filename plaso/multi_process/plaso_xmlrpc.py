@@ -76,6 +76,9 @@ class ThreadedXMLRPCServer(rpc.RPCServer):
     _RPC_FUNCTION_NAME = ""
     _THREAD_NAME = ""
 
+    # Number of seconds between checks if the server should shut down.
+    _SHUTDOWN_POLL_INTERVAL = 0.05
+
     def __init__(self, callback):
         """Initialize a threaded RPC server.
 
@@ -134,7 +137,9 @@ class ThreadedXMLRPCServer(rpc.RPCServer):
             return False
 
         self._rpc_thread = threading.Thread(
-            name=self._THREAD_NAME, target=self._xmlrpc_server.serve_forever
+            name=self._THREAD_NAME,
+            target=self._xmlrpc_server.serve_forever,
+            kwargs={"poll_interval": self._SHUTDOWN_POLL_INTERVAL},
         )
         self._rpc_thread.start()
         return True

@@ -18,6 +18,8 @@ class TestProcess(base_process.MultiProcessBaseProcess):
     Attributes:
       abort_signaled (bool): True if abort was signaled.
       critical_error_handled (bool): True if a critical error was handled.
+      number_of_status_waits (int): number of times the process waited for the
+          foreman to query its status.
     """
 
     def __init__(self, processing_configuration, **kwargs):
@@ -32,6 +34,7 @@ class TestProcess(base_process.MultiProcessBaseProcess):
         super().__init__(processing_configuration, **kwargs)
         self.abort_signaled = False
         self.critical_error_handled = False
+        self.number_of_status_waits = 0
 
     def _GetStatus(self):
         """Returns status information.
@@ -55,6 +58,10 @@ class TestProcess(base_process.MultiProcessBaseProcess):
         """The process on critical error handler."""
         self.critical_error_handled = True
         super()._OnCriticalError()
+
+    def _WaitForStatusNotRunning(self):
+        """Waits for the status is running to change to false."""
+        self.number_of_status_waits += 1
 
     def SignalAbort(self):
         """Signals the process to abort."""
@@ -148,7 +155,33 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(process_status, {})
 
-    # TODO: add test for _StopProcessStatusRPCServer.
+    def testStopProcessStatusRPCServer(self):
+        """Tests the _StopProcessStatusRPCServer function."""
+        configuration = configurations.ProcessingConfiguration()
+
+        test_process = TestProcess(configuration, name="TestBase")
+        test_process._pid = os.getpid()
+
+        # Test without a RPC server.
+        test_process._StopProcessStatusRPCServer()
+        self.assertEqual(test_process.number_of_status_waits, 0)
+
+        # Test that the process waits for the foreman to query its status.
+        test_process._StartProcessStatusRPCServer()
+        test_process._StopProcessStatusRPCServer()
+
+        self.assertEqual(test_process.number_of_status_waits, 1)
+        self.assertIsNone(test_process._rpc_server)
+        self.assertEqual(test_process.rpc_port.value, 0)
+
+        # Test that the process does not wait if it is no longer monitored.
+        test_process._foreman_is_monitoring = False
+        test_process._StartProcessStatusRPCServer()
+        test_process._StopProcessStatusRPCServer()
+
+        self.assertEqual(test_process.number_of_status_waits, 1)
+        self.assertIsNone(test_process._rpc_server)
+
     # TODO: add test for _WaitForStatusNotRunning.
     # TODO: add test for run.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the multi-processing worker process."""
 
+import os
 import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -135,6 +136,41 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             test_process.start()
 
             output_task_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+            output_task_queue.Close(abort=True)
+
+    def testMainWithQueueAbort(self):
+        """Tests the _Main function with a QueueAbort object."""
+        output_task_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            delay_open=True,
+            linger_seconds=0,
+            maximum_items=1,
+            name="test output task queue",
+            timeout_seconds=self._QUEUE_TIMEOUT,
+        )
+        output_task_queue.Open()
+
+        try:
+            input_task_queue = zeromq_queue.ZeroMQRequestConnectQueue(
+                delay_open=True,
+                linger_seconds=0,
+                name="test input task queue",
+                port=output_task_queue.port,
+                timeout_seconds=self._QUEUE_TIMEOUT,
+            )
+            configuration = configurations.ProcessingConfiguration()
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                input_task_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+            self.assertTrue(test_process._foreman_is_monitoring)
+
+            output_task_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+            test_process._Main()
+
+            self.assertFalse(test_process._foreman_is_monitoring)
+
+        finally:
             output_task_queue.Close(abort=True)
 
     def testProcessPathSpec(self):

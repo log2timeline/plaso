@@ -3,7 +3,6 @@
 import os
 import pdb
 import threading
-import time
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -55,6 +54,7 @@ class SingleProcessEngine(engine.BaseEngine):
         self._resolver_context = None
         self._status = definitions.STATUS_INDICATOR_IDLE
         self._status_update_active = False
+        self._status_update_stop_event = threading.Event()
         self._status_update_callback = status_update_callback
         self._status_update_thread = None
         self._storage_writer = None
@@ -343,6 +343,7 @@ class SingleProcessEngine(engine.BaseEngine):
     def _StartStatusUpdateThread(self):
         """Starts the status update thread."""
         self._status_update_active = True
+        self._status_update_stop_event.clear()
         self._status_update_thread = threading.Thread(
             name="Status update", target=self._StatusUpdateThreadMain
         )
@@ -353,12 +354,13 @@ class SingleProcessEngine(engine.BaseEngine):
         while self._status_update_active:
             self._UpdateStatus()
 
-            time.sleep(self._status_update_interval)
+            self._status_update_stop_event.wait(self._status_update_interval)
 
     def _StopStatusUpdateThread(self):
         """Stops the status update thread."""
         if self._status_update_thread:
             self._status_update_active = False
+            self._status_update_stop_event.set()
             if self._status_update_thread.is_alive():
                 self._status_update_thread.join()
             self._status_update_thread = None

@@ -138,6 +138,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
     _TASK_QUEUE_TIMEOUT_SECONDS = 2
 
+    # Number of seconds the task queue waits for a task before it checks if it was
+    # closed.
+    _TASK_QUEUE_BUFFER_TIMEOUT_SECONDS = 0.1
+
     _WORKER_PROCESSES_MINIMUM = 2
     _WORKER_PROCESSES_MAXIMUM = 99
 
@@ -1384,6 +1388,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         )
         # Set up the task queue.
         task_outbound_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            buffer_timeout_seconds=self._TASK_QUEUE_BUFFER_TIMEOUT_SECONDS,
             delay_open=True,
             linger_seconds=0,
             maximum_items=1,
