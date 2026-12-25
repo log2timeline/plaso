@@ -6,6 +6,11 @@ import os
 import platform
 import unittest
 
+try:
+    import yara
+except ModuleNotFoundError:
+    yara = None
+
 from plaso.containers import events
 from plaso.cli import log2timeline_tool
 from plaso.lib import definitions
@@ -170,7 +175,10 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
         test_tool.ParseOptions(options)
 
-        self.assertIsNotNone(test_tool._yara_rules_string)
+        if yara:
+            self.assertIsNotNone(test_tool._yara_rules_string)
+        else:
+            self.assertIsNone(test_tool._yara_rules_string)
 
         options = test_lib.TestOptions()
         options.artifact_definitions_path = test_artifacts_path
