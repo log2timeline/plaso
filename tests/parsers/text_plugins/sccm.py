@@ -91,7 +91,7 @@ class SCCMTextPluginTest(test_lib.TextPluginTestCase):
                 "4c06-a5a7-68eadf501337, Revision - 10, ContentPath - "
                 "C:\\Windows\\ccmcache\\u, Execution Context - System"
             ),
-            "written_time": "2014-11-28T19:33:19.766-06:30",
+            "written_time": "2014-11-28T19:33:19.766-05:30",
         }
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
