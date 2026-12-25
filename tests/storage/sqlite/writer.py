@@ -148,6 +148,52 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
             finally:
                 storage_writer.Close()
 
+    def testAddOrUpdateEventTagWithExistingLabels(self):
+        """Tests the AddOrUpdateEventTag function with existing labels."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_path)
+
+            try:
+                test_events = self._AddTestEvents(storage_writer)
+                event_identifier = test_events[1].GetIdentifier()
+
+                event_tag = events.EventTag()
+                event_tag.SetEventIdentifier(event_identifier)
+                event_tag.AddLabel("Label1")
+
+                storage_writer.AddOrUpdateEventTag(event_tag)
+
+                # Test with all of the existing labels and an additional label.
+                event_tag = events.EventTag()
+                event_tag.SetEventIdentifier(event_identifier)
+                event_tag.AddLabels(["Label1", "Label2"])
+
+                storage_writer.AddOrUpdateEventTag(event_tag)
+
+                event_tags = list(
+                    storage_writer.GetAttributeContainers(event_tag.CONTAINER_TYPE)
+                )
+                self.assertEqual(len(event_tags), 1)
+                self.assertEqual(event_tags[0].labels, ["Label1", "Label2"])
+
+                # Test with some of the existing labels.
+                event_tag = events.EventTag()
+                event_tag.SetEventIdentifier(event_identifier)
+                event_tag.AddLabel("Label2")
+
+                storage_writer.AddOrUpdateEventTag(event_tag)
+
+                event_tags = list(
+                    storage_writer.GetAttributeContainers(event_tag.CONTAINER_TYPE)
+                )
+                self.assertEqual(len(event_tags), 1)
+                self.assertEqual(event_tags[0].labels, ["Label1", "Label2"])
+
+            finally:
+                storage_writer.Close()
+
     def testGetFirstWrittenEventSource(self):
         """Tests the GetFirstWrittenEventSource function."""
         storage_writer = sqlite_writer.SQLiteStorageWriter()

@@ -138,7 +138,7 @@ class StorageWriter(reader.StorageReader):
             self._CacheEventTagByEventIdentifier(event_tag, event_identifier)
 
         else:
-            if not set(existing_event_tag.labels).issubset(event_tag.labels):
+            if not set(event_tag.labels).issubset(existing_event_tag.labels):
                 # No need to update the storage if all the labels are already set.
                 existing_event_tag.AddLabels(event_tag.labels)
                 self._store.UpdateAttributeContainer(existing_event_tag)
