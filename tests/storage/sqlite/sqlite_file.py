@@ -82,6 +82,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 "format_version": f"{test_store._FORMAT_VERSION:d}",
                 "serialization_format": definitions.SERIALIZER_FORMAT_JSON,
             }
+            sqlite_file.SQLiteStorageFile._CheckStorageMetadata(dict(metadata_values))
             test_store._CheckStorageMetadata(metadata_values)
 
             metadata_values["format_version"] = "bogus"
@@ -169,6 +170,38 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                     test_store._CreateAttributeContainerFromRow(
                         event_data.CONTAINER_TYPE, ["_data"], [compressed_data], 0
                     )
+
+                # Schema-backed container with and without explicit column_types.
+                event_data_stream = events.EventDataStream()
+                event_data_stream.md5_hash = "8f0bf95a7959baad9666b21a7feed79d"
+                test_store.AddAttributeContainer(event_data_stream)
+                test_store._CommitWriteCache(event_data_stream.CONTAINER_TYPE)
+
+                column_names, column_types = test_store._GetCachedSchemaColumns(
+                    event_data_stream.CONTAINER_TYPE
+                )
+                columns_string = ", ".join(column_names)
+                test_store._cursor.execute(
+                    f"SELECT {columns_string:s} "
+                    f"FROM {event_data_stream.CONTAINER_TYPE:s} WHERE rowid = 1"
+                )
+                row = test_store._cursor.fetchone()
+
+                container = test_store._CreateAttributeContainerFromRow(
+                    event_data_stream.CONTAINER_TYPE, column_names, row, 0
+                )
+                self.assertIsNotNone(container)
+                self.assertEqual(container.md5_hash, "8f0bf95a7959baad9666b21a7feed79d")
+
+                container = test_store._CreateAttributeContainerFromRow(
+                    event_data_stream.CONTAINER_TYPE,
+                    column_names,
+                    row,
+                    0,
+                    column_types=column_types,
+                )
+                self.assertIsNotNone(container)
+                self.assertEqual(container.md5_hash, "8f0bf95a7959baad9666b21a7feed79d")
 
             finally:
                 test_store.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
@@ -293,6 +326,29 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 event_data_stream.CONTAINER_TYPE, 1
             )
             self.assertIsNotNone(attribute_container)
+
+    def testGetCachedSchemaColumns(self):
+        """Tests the _GetCachedSchemaColumns function."""
+        test_store = sqlite_file.SQLiteStorageFile()
+
+        column_names, column_types = test_store._GetCachedSchemaColumns(
+            events.EventData.CONTAINER_TYPE
+        )
+        self.assertEqual(column_names, ["_data"])
+        self.assertEqual(column_types, [("_data", "bytes")])
+
+        column_names, column_types = test_store._GetCachedSchemaColumns("bogus")
+        self.assertEqual(column_names, ["_data"])
+        self.assertEqual(column_types, [("_data", "bytes")])
+
+        schema = test_store._GetAttributeContainerSchema(
+            events.EventDataStream.CONTAINER_TYPE
+        )
+        column_names, column_types = test_store._GetCachedSchemaColumns(
+            events.EventDataStream.CONTAINER_TYPE
+        )
+        self.assertEqual(column_names, sorted(schema.keys()))
+        self.assertEqual(column_types, sorted(schema.items()))
 
     def testHasTable(self):
         """Tests the _HasTable function."""
@@ -614,7 +670,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 rows = list(csv.reader(file_object, delimiter="\t"))
 
         write_rows = [row for row in rows if row[1] == "write_new"]
-        self.assertEqual(len(write_rows), 1)
+        self.assertEqual(len(write_rows), 2)
 
         data_size = int(write_rows[0][5])
         compressed_data_size = int(write_rows[0][6])
@@ -725,6 +781,51 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
                 containers = list(test_store.GetAttributeContainers("bogus"))
                 self.assertEqual(len(containers), 0)
+
+                event_data = events.EventData(data_type="test:event_data")
+                test_store.AddAttributeContainer(event_data)
+
+                containers = list(
+                    test_store.GetAttributeContainers(event_data.CONTAINER_TYPE)
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE, filter_expression="_identifier == 1"
+                    )
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE, filter_expression="_identifier != 1"
+                    )
+                )
+                self.assertEqual(len(containers), 0)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE,
+                        filter_expression="_identifier == 1 and _identifier != 2",
+                    )
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE,
+                        filter_expression="_identifier == 1 and _identifier == 2",
+                    )
+                )
+                self.assertEqual(len(containers), 0)
+
+                with self.assertRaises(TypeError):
+                    list(
+                        test_store.GetAttributeContainers(
+                            event_data.CONTAINER_TYPE, filter_expression="1"
+                        )
+                    )
 
             finally:
                 test_store.Close()
