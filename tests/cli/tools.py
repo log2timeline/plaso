@@ -351,6 +351,18 @@ class FileObjectOutputWriterTest(unittest.TestCase):
         file_object.truncate(0)
         return output_data
 
+    def testFlush(self):
+        """Tests the Flush function."""
+        file_object = io.BytesIO()
+        buffered_writer = io.BufferedWriter(file_object)
+        output_writer = tools.FileObjectOutputWriter(buffered_writer)
+
+        output_writer.Write("A first string\n")
+        self.assertEqual(file_object.getvalue(), b"")
+
+        output_writer.Flush()
+        self.assertEqual(file_object.getvalue(), b"A first string\n")
+
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
         file_object = io.BytesIO()
@@ -386,6 +398,11 @@ class FileObjectOutputWriterTest(unittest.TestCase):
 
 class StdoutOutputWriterTest(unittest.TestCase):
     """Tests for the stdout command line interface output writer."""
+
+    def testFlush(self):
+        """Tests the Flush function."""
+        output_writer = tools.StdoutOutputWriter()
+        output_writer.Flush()
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
