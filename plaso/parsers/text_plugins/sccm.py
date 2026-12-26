@@ -126,7 +126,9 @@ class SCCMTextPlugin(interface.TextPlugin):
     # so we look for match anywhere in lines.
 
     VERIFICATION_GRAMMAR = (
-        pyparsing.Regex(r".*<!\[LOG\[.*]LOG]!><", re.DOTALL) + _DATE_TIME + _COMPONENT
+        pyparsing.Regex(r".*?<!\[LOG\[(?:(?!<!\[LOG\[).)*?]LOG]!><", re.DOTALL)
+        + _DATE_TIME
+        + _COMPONENT
     )
 
     VERIFICATION_LITERALS = ["<![LOG[", ']LOG]!><time="']
@@ -221,7 +223,7 @@ class SCCMTextPlugin(interface.TextPlugin):
             else:
                 # TODO: improve precision support, but for now ignore the 100ns
                 # precision.
-                microseconds = int(fraction_of_second[:6], 10)
+                microseconds = int(fraction_of_second[:6].ljust(6, "0"), 10)
                 time_elements_tuple = (
                     year,
                     month,

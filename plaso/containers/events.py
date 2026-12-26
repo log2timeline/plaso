@@ -172,10 +172,13 @@ class DateLessLogHelper(interface.AttributeContainer):
           tuple[int, int, int]: earliest date as tuple of year, month and day of
               month or None if not available.
         """
-        if self.earliest_date and self.granularity == self.GRANULARITY_NO_YEAR:
+        if not self.earliest_date:
+            return self.earliest_date
+
+        if self.granularity == self.GRANULARITY_NO_YEAR:
             return self.earliest_date[0], 0, 0
 
-        return self.earliest_date
+        return tuple(self.earliest_date)
 
     def GetEventDataStreamIdentifier(self):
         """Retrieves the identifier of the associated event data stream.
@@ -195,10 +198,13 @@ class DateLessLogHelper(interface.AttributeContainer):
           tuple[int, int, int]: last relative date as tuple of year, month and day
               of month or None if not available.
         """
-        if self.last_relative_date and self.granularity == self.GRANULARITY_NO_YEAR:
+        if not self.last_relative_date:
+            return self.last_relative_date
+
+        if self.granularity == self.GRANULARITY_NO_YEAR:
             return self.last_relative_date[0], 0, 0
 
-        return self.last_relative_date
+        return tuple(self.last_relative_date)
 
     def GetLatestDate(self):
         """Retrieves the latest date adjusted to the granularity.
@@ -207,10 +213,13 @@ class DateLessLogHelper(interface.AttributeContainer):
           tuple[int, int, int]: latest date as tuple of year, month and day of
               month or None if not available.
         """
-        if self.latest_date and self.granularity == self.GRANULARITY_NO_YEAR:
+        if not self.latest_date:
+            return self.latest_date
+
+        if self.granularity == self.GRANULARITY_NO_YEAR:
             return self.latest_date[0], 0, 0
 
-        return self.latest_date
+        return tuple(self.latest_date)
 
     def SetEventDataStreamIdentifier(self, event_data_stream_identifier):
         """Sets the identifier of the associated event data stream.
@@ -422,9 +431,9 @@ class EventObject(interface.AttributeContainer):
         Returns:
           bool: True if the event attribute container is less than the other.
         """
-        return (
-            self.timestamp < other.timestamp
-            or self.timestamp_desc < other.timestamp_desc
+        return (self.timestamp, self.timestamp_desc or "") < (
+            other.timestamp,
+            other.timestamp_desc or "",
         )
 
     def GetEventDataIdentifier(self):

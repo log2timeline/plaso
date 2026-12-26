@@ -31,7 +31,7 @@ class OLECFPlugin(plugins.BasePlugin):
 
         try:
             filetime = olecf_item.get_creation_time_as_integer()
-        except OverflowError as exception:
+        except (OSError, OverflowError) as exception:
             logger.warning(
                 f"Unable to read the creation time with error: {exception!s}"
             )
@@ -58,13 +58,13 @@ class OLECFPlugin(plugins.BasePlugin):
 
         try:
             filetime = olecf_item.get_modification_time_as_integer()
-        except OverflowError as exception:
+        except (OSError, OverflowError) as exception:
             logger.warning(
                 f"Unable to read the modification time with error: {exception!s}"
             )
             return None
 
-        if filetime == 0:
+        if filetime in (0, 0xFFFFFFFFFFFFFFFF):
             return None
 
         return dfdatetime_filetime.Filetime(timestamp=filetime)

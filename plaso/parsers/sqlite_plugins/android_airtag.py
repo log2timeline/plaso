@@ -146,10 +146,10 @@ class AirTagPlugin(interface.SQLitePlugin):
         try:
             date_time = dfdatetime_time_elements.TimeElementsInMilliseconds()
             date_time.CopyFromStringISO8601(iso8601_string)
-        except ValueError as exception:
+        except (TypeError, ValueError) as exception:
             parser_mediator.ProduceWarning(
-                f"Unable to parse ${value_name:s} date and time string: "
-                f"{iso8601_string:s} with error: {exception!s}"
+                f"Unable to parse {value_name:s} date and time string: "
+                f"{iso8601_string!s} with error: {exception!s}"
             )
             return None, True
 

@@ -153,9 +153,6 @@ class WinRecyclerInfo2Parser(
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "recycler.yaml")
 
-    _RECORD_INDEX_OFFSET = 0x104
-    _UNICODE_FILENAME_OFFSET = 0x118
-
     def _ParseInfo2Record(
         self, parser_mediator, file_object, record_offset, record_size
     ):
@@ -205,18 +202,18 @@ class WinRecyclerInfo2Parser(
 
         unicode_filename = None
         if record_size > 280:
-            record_offset += 280
+            unicode_filename_offset = record_offset + 280
             utf16_string_map = self._GetDataTypeMap(
                 "recycler_info2_file_entry_utf16le_string"
             )
             try:
                 unicode_filename = self._ReadStructureFromByteStream(
-                    record_data[280:], record_offset, utf16_string_map
+                    record_data[280:], unicode_filename_offset, utf16_string_map
                 )
             except (ValueError, errors.ParseError) as exception:
                 raise errors.ParseError(
-                    f"Unable to map record data at offset: 0x{record_offset:08x} with "
-                    f"error: {exception!s}"
+                    f"Unable to map record data at offset: "
+                    f"0x{unicode_filename_offset:08x} with error: {exception!s}"
                 )
 
         event_data = WinRecycleBinEventData()
@@ -253,7 +250,7 @@ class WinRecyclerInfo2Parser(
         # TODO: Rethink this and potentially make a better test.
         filename = parser_mediator.GetFilename()
         if not filename.startswith("INFO2"):
-            return
+            raise errors.WrongParser("Filename must start with INFO2.")
 
         file_header_map = self._GetDataTypeMap("recycler_info2_file_header")
 
@@ -282,9 +279,16 @@ class WinRecyclerInfo2Parser(
         file_size = file_object.get_size()
 
         while file_offset < file_size:
-            self._ParseInfo2Record(
-                parser_mediator, file_object, file_offset, file_entry_size
-            )
+            try:
+                self._ParseInfo2Record(
+                    parser_mediator, file_object, file_offset, file_entry_size
+                )
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse INFO2 record at offset: 0x{file_offset:08x} "
+                    f"with error: {exception!s}"
+                )
+                break
             file_offset += file_entry_size
 
 

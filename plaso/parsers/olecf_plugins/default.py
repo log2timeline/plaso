@@ -54,6 +54,8 @@ class DefaultOLECFPlugin(interface.OLECFPlugin):
         parser_mediator.ProduceEventData(event_data)
 
         for sub_item in olecf_item.sub_items:
+            if parser_mediator.abort:
+                break
             self._ParseItem(parser_mediator, sub_item)
 
     def Process(self, parser_mediator, root_item=None, **kwargs):

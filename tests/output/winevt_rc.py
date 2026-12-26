@@ -269,18 +269,30 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(cached_param, "No network adapters are available.")
 
+        # Lookup via winevtrc_message_string_mapping in winevt-rc.db.
+        mapped_message = test_helper.GetMessageString(
+            "{b98f0db6-26e2-4a66-89fc-32a9a6a9af61}",
+            "Microsoft-Windows-API-Tracing",
+            1,
+            0,
+        )
+        self.assertIsNotNone(mapped_message)
+
     def testCacheEvictionAndVersionLookup(self):
         """Tests cache eviction, event_version keys, and log_source lookup."""
 
         class _SmallCacheWinevtResourcesHelper(winevt_rc.WinevtResourcesHelper):
-            """Windows EventLog resources helper with cache limits of 1."""
+            """Windows EventLog resources helper with small cache limits."""
 
-            _MAXIMUM_CACHED_MESSAGE_STRINGS = 1
+            _MAXIMUM_CACHED_MESSAGE_STRINGS = 2
             _MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS = 1
 
         test_helper = _SmallCacheWinevtResourcesHelper(None, None, 0x0409)
         test_helper._CacheMessageString("{guid1}", "Source1", 1, 2, "msg1")
         test_helper._CacheMessageString("{guid2}", "Source2", 3, 4, "msg2")
+
+        self.assertEqual(len(test_helper._message_string_cache), 2)
+        self.assertIsNone(test_helper._GetCachedMessageString("{guid1}", None, 1, 2))
 
         # Lookup via provider_identifier with event_version.
         self.assertEqual(

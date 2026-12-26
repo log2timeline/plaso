@@ -57,7 +57,7 @@ class MountPoints2PluginTest(test_lib.RegistryPluginTestCase):
             "label": None,
             "last_written_time": "2016-10-09T19:57:35.4892903+00:00",
             "name": "{8bff1c84-9188-11e5-824f-806e6f6e6963}",
-            "server_name": "Drive",
+            "server_name": None,
             "share_name": None,
             "source_type": "Volume",
         }

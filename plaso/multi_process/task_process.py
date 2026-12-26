@@ -39,7 +39,11 @@ class MultiProcessTaskProcess(base_process.MultiProcessBaseProcess):
                 processing_configuration.task_storage_path, "processed"
             )
 
-        super().__init__(processing_configuration, **kwargs)
+        super().__init__(
+            processing_configuration,
+            enable_sigsegv_handler=enable_sigsegv_handler,
+            **kwargs,
+        )
         self._processed_task_storage_path = processed_task_storage_path
         self._storage_factory = storage_factory.StorageFactory
         self._task_storage_path = processing_configuration.task_storage_path
@@ -57,10 +61,20 @@ class MultiProcessTaskProcess(base_process.MultiProcessBaseProcess):
         if task.storage_format == definitions.STORAGE_FORMAT_REDIS and redis_store:
             url = redis_store.RedisAttributeContainerStore.DEFAULT_REDIS_URL
             redis_client = redis.from_url(url=url, socket_timeout=60)
-            redis_client.client_setname("task_process")
+            try:
+                redis_client.client_setname("task_process")
 
-            redis_hash_name = self._GetProcessedRedisHashName(task.session_identifier)
-            redis_client.hset(redis_hash_name, key=task.identifier, value=b"true")
+                redis_hash_name = self._GetProcessedRedisHashName(
+                    task.session_identifier
+                )
+                redis_client.hset(redis_hash_name, key=task.identifier, value=b"true")
+            finally:
+                close_method = getattr(redis_client, "close", None)
+                if close_method:
+                    close_method()
+                connection_pool = getattr(redis_client, "connection_pool", None)
+                if connection_pool:
+                    connection_pool.disconnect()
 
         elif task.storage_format == definitions.STORAGE_FORMAT_SQLITE:
             storage_file_path = self._GetTaskStorageFilePath(task_storage_format, task)

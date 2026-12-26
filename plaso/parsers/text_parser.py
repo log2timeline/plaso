@@ -52,8 +52,8 @@ class EncodedTextReader:
         if not self.lines:
             self.ReadLines()
 
-        line, _, self.lines = self.lines.partition("\n")
-        self.lines_size -= len(line) + 1
+        line, separator, self.lines = self.lines.partition("\n")
+        self.lines_size -= len(line) + len(separator)
         self.line_number += 1
 
         return line
@@ -142,7 +142,6 @@ class TextLogParser(interface.FileObjectParser):
             "\x19",
             "\x1a",
             "\x1c",
-            "\x1d",
             "\x1e",
             "\x1f",
             "\x7f",
@@ -214,6 +213,9 @@ class TextLogParser(interface.FileObjectParser):
               set(['*']) represents all plugins. Note the default plugin, if
               it exists, is always enabled and cannot be disabled.
         """
+        self._format_scanner = None
+        self._non_sigscan_plugin_names = None
+        self._plugin_name_per_format_identifier = {}
         self._plugins_per_name = {}
         self._plugins_per_encoding = {}
         if not self._plugin_classes:
@@ -317,7 +319,7 @@ class TextLogParser(interface.FileObjectParser):
                             # TODO: check if this works with xchatscrollback log.
                             if self._ContainsBinary(text_reader.lines):
                                 logger.debug("Detected binary format")
-                                continue
+                                break
 
                         result = plugin.CheckRequiredFormat(
                             parser_mediator, text_reader

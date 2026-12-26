@@ -1290,6 +1290,69 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 )
                 self.assertEqual(number_of_containers, 1)
 
+                # Exercise _WriteExistingAttributeContainer for non-schema
+                # EventData (both zlib and uncompressed, profiler, errors).
+                event_data = events.EventData(data_type="test:event")
+                test_store.AddAttributeContainer(event_data)
+                event_data.data_type = "test:event:updated"
+
+                profiling_configuration = configurations.ProfilingConfiguration()
+                profiling_configuration.directory = temp_directory
+                storage_profiler = profilers.StorageProfiler(
+                    "test", profiling_configuration
+                )
+                storage_profiler.Start()
+                test_store.SetStorageProfiler(storage_profiler)
+                try:
+                    test_store.UpdateAttributeContainer(event_data)
+                    updated = test_store.GetAttributeContainerByIndex(
+                        event_data.CONTAINER_TYPE, 0
+                    )
+                    self.assertEqual(updated.data_type, "test:event:updated")
+
+                    # Uncompressed EventData update path.
+                    original_compression = test_store.compression_format
+                    test_store.compression_format = definitions.COMPRESSION_FORMAT_NONE
+                    try:
+                        event_data.data_type = "test:event:plain"
+                        test_store.UpdateAttributeContainer(event_data)
+                    finally:
+                        test_store.compression_format = original_compression
+
+                    # Missing sequence number / wrong container name raises OSError.
+                    bad_event_data = events.EventData(data_type="test:bad")
+                    with self.assertRaises(OSError):
+                        test_store._WriteExistingAttributeContainer(bad_event_data)
+
+                    # Non-existent row (rowcount == 0) raises OSError.
+                    missing_event_data = events.EventData(data_type="test:missing")
+                    missing_id = event_data.GetIdentifier()
+                    missing_id.sequence_number = 999
+                    missing_event_data.SetIdentifier(missing_id)
+                    with self.assertRaises(OSError):
+                        test_store._WriteExistingAttributeContainer(missing_event_data)
+
+                    # Corrupt zlib data on read raises OSError.
+                    with self.assertRaises(OSError):
+                        test_store._CreateAttributeContainerFromRow(
+                            events.EventData.CONTAINER_TYPE,
+                            ["_data"],
+                            (b"not-valid-zlib",),
+                            0,
+                        )
+
+                    # Cursor error during UPDATE raises OSError.
+                    original_cursor = test_store._cursor
+                    test_store._cursor = _FailingSQLiteCursor()
+                    try:
+                        with self.assertRaises(OSError):
+                            test_store._WriteExistingAttributeContainer(event_data)
+                    finally:
+                        test_store._cursor = original_cursor
+                finally:
+                    test_store.SetStorageProfiler(None)
+                    storage_profiler.Stop()
+
             finally:
                 test_store.Close()
 

@@ -220,6 +220,19 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(formatters[0].data_type, "test:event")
         self.assertEqual(formatters[1].data_type, "test:fs:stat")
 
+    def testIOSHealthFormattersFormatWithoutRuntimeError(self):
+        """Tests that all iOS health conditional formatters format cleanly."""
+        ios_yaml_path = self._GetDataFilePath(["formatters", "ios.yaml"])
+        self._SkipIfPathNotExists(ios_yaml_path)
+
+        test_formatters_file = yaml_formatters_file.YAMLFormattersFile()
+        for formatter in test_formatters_file.ReadFromFile(ios_yaml_path):
+            if formatter.data_type.startswith("ios:health:"):
+                message = formatter.GetMessage({})
+                short_message = formatter.GetMessageShort({})
+                self.assertIsInstance(message, str)
+                self.assertIsInstance(short_message, str)
+
 
 if __name__ == "__main__":
     unittest.main()

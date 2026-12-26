@@ -209,6 +209,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         )
 
         date_time_structure = self._GetStringValueFromStructure(structure, "date_time")
+        if not date_time_structure:
+            raise errors.ParseError("Missing date time.")
 
         try:
             time_elements_structure = self._DATE_TIME.parse_string(date_time_structure)
@@ -221,6 +223,22 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         self._in_command_history = True
 
         text_reader.SkipAhead(end)
+
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._in_command_history and self._event_data and self._command_history:
+            event_data = copy.deepcopy(self._event_data)
+            event_data.commands = "; ".join(self._command_history)
+            parser_mediator.ProduceEventData(event_data)
+
+        self._command_history = []
+        self._event_data = None
+        self._in_command_history = False
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
@@ -257,7 +275,7 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 message_body = self._GetStringValueFromStructure(
                     structure, "message_body"
                 )
-                if ":" in message_body:
+                if message_body and ":" in message_body:
                     date_time_structure = message_body.rsplit(":", maxsplit=1)[
                         -1
                     ].strip()

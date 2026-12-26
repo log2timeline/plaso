@@ -642,7 +642,7 @@ class StatusViewTest(test_lib.CLIToolTestCase):
             "Processing time: 00:00:00\n"
             "f_identifier (PID: 123) status: f_status, event data produced: 2, "
             "events produced: 456, file: f_test_file\n"
-            "w_identifier (PID: 123) status: w_status, event data produced: 6, "
+            "w_identifier (PID: 123) status: w_status, event data produced: 4, "
             "file: w_test_file\n"
             "\n"
         )

@@ -204,6 +204,14 @@ positional arguments:
         with self.assertNoLogs("cli", level="WARNING"):
             event_filters.EventFiltersArgumentsHelper.ParseOptions(options, test_tool)
 
+        # Non-positive slice_size values must be rejected.
+        for invalid_slice_size in (0, -5):
+            options.slice_size = invalid_slice_size
+            with self.assertRaises(errors.BadConfigOption):
+                event_filters.EventFiltersArgumentsHelper.ParseOptions(
+                    options, test_tool
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

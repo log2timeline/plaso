@@ -1,5 +1,6 @@
 """XML RPC server and client."""
 
+from http import client as http_client
 import socketserver as SocketServer
 import threading
 from xml.parsers import expat
@@ -10,10 +11,37 @@ from plaso.multi_process import logger
 from plaso.multi_process import rpc
 
 
+class _TimeoutTransport(xmlrpclib.Transport):
+    """XML-RPC transport with a socket timeout."""
+
+    def __init__(self, timeout=5.0, **kwargs):
+        """Initializes an XML-RPC transport with a timeout.
+
+        Args:
+          timeout (Optional[float]): socket timeout in seconds.
+        """
+        super().__init__(**kwargs)
+        self._timeout = timeout
+
+    def make_connection(self, host):
+        """Creates an HTTP connection with a timeout.
+
+        Args:
+          host (str): host to connect to.
+
+        Returns:
+          http.client.HTTPConnection: HTTP connection.
+        """
+        connection = super().make_connection(host)
+        connection.timeout = self._timeout
+        return connection
+
+
 class XMLRPCClient(rpc.RPCClient):
     """XML RPC client."""
 
     _RPC_FUNCTION_NAME = ""
+    _RPC_TIMEOUT = 5.0
 
     def __init__(self):
         """Initializes a RPC client."""
@@ -33,8 +61,10 @@ class XMLRPCClient(rpc.RPCClient):
             return rpc_call()  # pylint: disable=not-callable
         except (
             expat.ExpatError,
+            http_client.HTTPException,
             SocketServer.socket.error,
             xmlrpclib.Fault,
+            xmlrpclib.ProtocolError,
         ) as exception:
             logger.warning(f"Unable to make RPC call with error: {exception!s}")
             return None
@@ -54,9 +84,12 @@ class XMLRPCClient(rpc.RPCClient):
           bool: True if the communication channel was established.
         """
         server_url = f"http://{hostname:s}:{port:d}"
+        transport = _TimeoutTransport(timeout=self._RPC_TIMEOUT)
 
         try:
-            self._xmlrpc_proxy = xmlrpclib.ServerProxy(server_url, allow_none=True)
+            self._xmlrpc_proxy = xmlrpclib.ServerProxy(
+                server_url, transport=transport, allow_none=True
+            )
         except SocketServer.socket.error as exception:
             logger.warning(
                 (

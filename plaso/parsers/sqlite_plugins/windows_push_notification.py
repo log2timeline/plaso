@@ -235,22 +235,23 @@ class WindowsPushNotificationPlugin(interface.SQLitePlugin):
         payload = None
         payload_type = self._GetRowValue(query_hash, row, "PayloadType")
 
-        if payload_type.lower() != "xml":
+        if not isinstance(payload_type, str) or payload_type.lower() != "xml":
             parser_mediator.ProduceWarning(
-                f"unsupported payload type: {payload_type:s}"
+                f"unsupported payload type: {payload_type!s}"
             )
         else:
             payload = self._GetRowValue(query_hash, row, "Payload")
 
-            try:
-                payload = payload.decode("utf-8")
-            except UnicodeDecodeError:
-                parser_mediator.ProduceWarning(
-                    "unable to decode payload as UTF-8. Unsupported code points are "
-                    "escaped."
-                )
-                payload = payload.decode("utf-8", errors="backslashreplace")
-                corrupted = True
+            if isinstance(payload, bytes):
+                try:
+                    payload = payload.decode("utf-8")
+                except UnicodeDecodeError:
+                    parser_mediator.ProduceWarning(
+                        "unable to decode payload as UTF-8. Unsupported code points "
+                        "are escaped."
+                    )
+                    payload = payload.decode("utf-8", errors="backslashreplace")
+                    corrupted = True
 
             # TODO: parse payload
 

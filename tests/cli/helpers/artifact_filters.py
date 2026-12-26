@@ -36,7 +36,7 @@ Test argument parser.
                         can be used to describe and quickly collect data of
                         interest, such as specific files or Windows Registry
                         keys.
-  --artifact_filters_file, --artifact-filters_file PATH
+  --artifact_filters_file, --artifact-filters-file, --artifact-filters_file PATH
                         Names of forensic artifact definitions, provided in a
                         file with one artifact name per line. Forensic
                         artifacts are stored in .yaml files that are directly
@@ -66,7 +66,7 @@ Test argument parser.
                         can be used to describe and quickly collect data of
                         interest, such as specific files or Windows Registry
                         keys.
-  --artifact_filters_file PATH, --artifact-filters_file PATH
+  --artifact_filters_file PATH, --artifact-filters-file PATH, --artifact-filters_file PATH
                         Names of forensic artifact definitions, provided in a
                         file with one artifact name per line. Forensic
                         artifacts are stored in .yaml files that are directly
@@ -115,6 +115,13 @@ Test argument parser.
         self.assertEqual(test_tool._artifact_filters, expected_output)
 
         options.file_filter = self._GetTestFilePath(["testdir", "filter2.txt"])
+        with self.assertRaises(errors.BadConfigOption):
+            artifact_filters.ArtifactFiltersArgumentsHelper.ParseOptions(
+                options, test_tool
+            )
+
+        options.file_filter = None
+        options.artifact_filters_file = "/nonexistent/artifact_filters.txt"
         with self.assertRaises(errors.BadConfigOption):
             artifact_filters.ArtifactFiltersArgumentsHelper.ParseOptions(
                 options, test_tool

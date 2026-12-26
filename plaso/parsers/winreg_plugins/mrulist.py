@@ -105,7 +105,7 @@ class BaseMRUListWindowsRegistryPlugin(
         mrulist_value = registry_key.GetValueByName("MRUList")
 
         # The key exists but does not contain a value named "MRUList".
-        if not mrulist_value:
+        if not mrulist_value or not mrulist_value.data:
             return None
 
         mrulist_entries_map = self._GetDataTypeMap("mrulist_entries")
@@ -138,19 +138,10 @@ class BaseMRUListWindowsRegistryPlugin(
             return
 
         entries = []
-        found_terminator = False
         for entry_index, entry_letter in enumerate(mrulist):
             # The MRU list is terminated with '\0' (0x0000).
             if entry_letter == 0:
                 break
-
-            if found_terminator:
-                parser_mediator.ProduceWarning(
-                    f"found additional MRUList entries after terminator in key: "
-                    f"{registry_key.path:s}."
-                )
-                # Only create one parser error per terminator.
-                found_terminator = False
 
             entry_letter = chr(entry_letter)
 
@@ -208,7 +199,7 @@ class MRUListStringWindowsRegistryPlugin(BaseMRUListWindowsRegistryPlugin):
             )
 
         elif value.DataIsString():
-            value_string = value.GetDataAsObject()
+            value_string = value.GetDataAsObject() or ""
 
         elif value.DataIsBinaryData():
             logger.debug(

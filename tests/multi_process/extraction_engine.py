@@ -1383,8 +1383,12 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 ),
                 _PatchAttribute(test_engine, "_GetMergeTaskStorage", _RaiseBadFile),
             ):
-                with self.assertRaises(AttributeError):
-                    test_engine._MergeTaskStorage(storage_writer, session.identifier)
+                has_merged = test_engine._MergeTaskStorage(
+                    storage_writer, session.identifier
+                )
+            self.assertTrue(has_merged)
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
         finally:
             storage_writer.Close()
 
@@ -1740,6 +1744,57 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 self.assertTrue(status.aborted)
                 self.assertEqual(len(abort_kill_calls), 1)
                 self.assertEqual(killed_pids, [os.getpid()])
+        finally:
+            storage_writer.Close()
+
+    def testMergeHelperFailureSetsFullyMergedAndOpenFileEntryHandlesErrors(self):
+        """Tests corrupt task merge sets fully_merged and open errors warn."""
+
+        # pylint: disable=protected-access
+
+        class _FailingTaskStorageReader:
+            """Task storage reader stub that raises OSError during iteration."""
+
+            def GetAttributeContainers(self, unused_container_type):
+                """Raises OSError to simulate a corrupt task row."""
+                raise OSError("corrupt task row")
+
+            def Close(self):
+                """No-op close."""
+                return
+
+        helper = merge_helpers.ExtractionTaskMergeHelper(
+            _FailingTaskStorageReader(), "task-1"
+        )
+        with self.assertRaises(OSError):
+            helper.GetAttributeContainer()
+        self.assertTrue(helper.fully_merged)
+        self.assertIsNone(helper.GetAttributeContainer())
+
+        # _OpenFileEntryToProcess catches OSError and produces an extraction warning.
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            source = event_sources.EventSource(
+                path_spec=path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location="/nonexistent"
+                )
+            )
+
+            def _RaiseOpenError(unused_path_spec, resolver_context=None):
+                """Raises OSError."""
+                _ = resolver_context
+                raise OSError("cannot open")
+
+            with _PatchAttribute(
+                path_spec_resolver.Resolver, "OpenFileEntry", _RaiseOpenError
+            ):
+                result = test_engine._OpenFileEntryToProcess(storage_writer, source)
+            self.assertIsNone(result)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+            )
         finally:
             storage_writer.Close()
 

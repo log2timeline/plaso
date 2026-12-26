@@ -108,26 +108,28 @@ class AndroidWebViewPlugin(
         path = self._GetRowValue(query_hash, row, "path")
         timestamp = self._GetRowValue(query_hash, row, "expires")
 
-        if timestamp:
+        if isinstance(timestamp, int) and not isinstance(timestamp, bool) and timestamp:
             date_time = dfdatetime_java_time.JavaTime(timestamp=timestamp)
         else:
             date_time = dfdatetime_semantic_time.SemanticTime("Infinity")
 
-        hostname = self._GetRowValue(query_hash, row, "domain")
-        if hostname.startswith("."):
+        hostname = self._GetRowValue(query_hash, row, "domain") or ""
+        if not isinstance(hostname, str):
+            hostname = ""
+        elif hostname.startswith("."):
             hostname = hostname[1:]
 
         secure = self._GetRowValue(query_hash, row, "secure")
-        # The WebView database stores the secure flag as a integer type,
+        # The WebView database stores the secure flag as an integer type,
         # but we represent it as a boolean.
-        secure = secure != 0
+        secure = bool(secure)
 
         if secure:
             scheme = "https"
         else:
             scheme = "http"
 
-        url = f"{scheme:s}://{hostname:s}{path:s}"
+        url = f"{scheme:s}://{hostname:s}{path or '':s}"
 
         event_data = AndroidWebViewCookieEventData()
         event_data.cookie_name = cookie_name

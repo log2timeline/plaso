@@ -4,6 +4,7 @@ import os
 
 from urllib import parse as urlparse
 
+from defusedxml import common as defusedxml_common
 from defusedxml import ElementTree
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -95,7 +96,15 @@ class OperaTypedHistoryParser(interface.FileObjectParser):
         # offset at the start.
         file_object.seek(0, os.SEEK_SET)
 
-        xml = ElementTree.parse(file_object)
+        try:
+            xml = ElementTree.parse(file_object)
+        except (
+            ElementTree.ParseError,
+            defusedxml_common.DefusedXmlException,
+        ) as exception:
+            raise errors.WrongParser(
+                f"Unable to parse Opera typed history XML with error: {exception!s}"
+            )
 
         for history_item in xml.iterfind("typed_history_item"):
             corrupted = False
@@ -148,7 +157,11 @@ class OperaGlobalHistoryParser(interface.FileObjectParser):
         Returns:
           bool: True if the URL is valid.
         """
-        parsed_url = urlparse.urlparse(url)
+        try:
+            parsed_url = urlparse.urlparse(url)
+        except ValueError:
+            return False
+
         return parsed_url.scheme in self._SUPPORTED_URL_SCHEMES
 
     def _ParseRecord(self, parser_mediator, text_file_object):
@@ -224,10 +237,11 @@ class OperaGlobalHistoryParser(interface.FileObjectParser):
         if title != event_data.url:
             event_data.title = title
 
-        if event_data.popularity_index < 0:
-            event_data.description = "First and Only Visit"
-        else:
-            event_data.description = "Last Visit"
+        if event_data.popularity_index is not None:
+            if event_data.popularity_index < 0:
+                event_data.description = "First and Only Visit"
+            else:
+                event_data.description = "Last Visit"
 
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
@@ -298,10 +312,11 @@ class OperaGlobalHistoryParser(interface.FileObjectParser):
         if title != url:
             event_data.title = title
 
-        if event_data.popularity_index < 0:
-            event_data.description = "First and Only Visit"
-        else:
-            event_data.description = "Last Visit"
+        if event_data.popularity_index is not None:
+            if event_data.popularity_index < 0:
+                event_data.description = "First and Only Visit"
+            else:
+                event_data.description = "Last Visit"
 
         parser_mediator.ProduceEventData(event_data)
 

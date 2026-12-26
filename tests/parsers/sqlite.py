@@ -131,6 +131,12 @@ class SQLiteCacheTest(test_lib.ParserTestCase):
         row_cache.add(123)
         self.assertIs(cache.GetRowCache("SELECT 1"), row_cache)
 
+        cache.SetResults("lookup", {"a": 1})
+        cache.ClearQueryResults()
+        self.assertIsNone(cache.GetResults("lookup"))
+        self.assertIs(cache.GetRowCache("SELECT 1"), row_cache)
+        self.assertIn(123, cache.GetRowCache("SELECT 1"))
+
 
 class SQLiteDatabaseTest(test_lib.ParserTestCase):
     """Tests for the SQLite database."""

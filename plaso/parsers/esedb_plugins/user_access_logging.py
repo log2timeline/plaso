@@ -170,11 +170,6 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
 
     _ROLE_IDS_TABLE_VALUE_MAPPINGS = {"RoleGuid": "_ConvertGUIDToString"}
 
-    def __init__(self):
-        """Initializes an UAL ESE database file parser plugin."""
-        super().__init__()
-        self._role_mappings = {}
-
     def _ConvertDNSAddressValue(self, value):
         """Converts the address column value of a DNS table into a string.
 
@@ -182,8 +177,10 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           value (bytes): DNS address.
 
         Returns:
-          str: string representation of the DNS address.
+          str: string representation of the DNS address or None if not available.
         """
+        if not value:
+            return None
         return value.replace(b"\x00", b"").decode("utf-8")
 
     def _ConvertGUIDToString(self, value):
@@ -193,8 +190,10 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           value (bytes): a little-endian GUID value.
 
         Returns:
-          str: string representation of the GUID.
+          str: string representation of the GUID or None if not available.
         """
+        if not value:
+            return None
         guid_value = uuid.UUID(bytes_le=value)
         return f"{{{guid_value!s}}}".lower()
 
@@ -205,18 +204,49 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
          value (bytes): IP address.
 
         Returns:
-          str: string representation of the IP address.
+          str: string representation of the IP address or None if not available.
         """
+        if not value:
+            return None
         return str(ipaddress.ip_address(value))
 
+    def _GetRoleMappings(self, parser_mediator, cache):
+        """Retrieves role GUID to role name mappings from cache or SystemIdentity.mdb.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          cache (Optional[ESEDBCache]): cache storing results per database.
+
+        Returns:
+          dict[str, str]: mapping of role GUIDs to role names.
+        """
+        if cache is not None:
+            role_mappings = cache.GetResults("role_mappings")
+            if role_mappings is not None:
+                return role_mappings
+
+        role_mappings = {}
+        system_identity_file_entry = self._GetSystemIdentityDatabase(parser_mediator)
+        if system_identity_file_entry:
+            self._ProcessSystemInformationDatabase(
+                parser_mediator, system_identity_file_entry, role_mappings
+            )
+
+        if cache is not None:
+            cache.SetResults("role_mappings", role_mappings)
+
+        return role_mappings
+
     def ParseClientsTable(
-        self, parser_mediator, database=None, table=None, **unused_kwargs
+        self, parser_mediator, cache=None, database=None, table=None, **unused_kwargs
     ):
         """Parses a CLIENTS table.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
+          cache (Optional[ESEDBCache]): cache storing results per database.
           database (Optional[ESEDatabase]): ESE database.
           table (Optional[pyesedb.table]): table.
 
@@ -229,14 +259,7 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
         if table is None:
             raise ValueError("Missing table value.")
 
-        if not self._role_mappings:
-            system_identity_file_entry = self._GetSystemIdentityDatabase(
-                parser_mediator
-            )
-            if system_identity_file_entry:
-                self._ProcessSystemInformationDatabase(
-                    parser_mediator, system_identity_file_entry
-                )
+        role_mappings = self._GetRoleMappings(parser_mediator, cache)
 
         for record_index, esedb_record in enumerate(table.records):
             if parser_mediator.abort:
@@ -269,7 +292,7 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
             event_data.insert_time = self._GetFiletimeRecordValue(
                 record_values, "InsertDate"
             )
-            event_data.role_name = self._role_mappings.get(
+            event_data.role_name = role_mappings.get(
                 event_data.role_identifier, "Unknown"
             )
             event_data.source_ip_address = record_values.get("Address")
@@ -279,13 +302,14 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
             parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def ParseRoleAccessTable(
-        self, parser_mediator, database=None, table=None, **unused_kwargs
+        self, parser_mediator, cache=None, database=None, table=None, **unused_kwargs
     ):
         """Parses a ROLE_ACCESS table.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
+          cache (Optional[ESEDBCache]): cache storing results per database.
           database (Optional[ESEDatabase]): ESE database.
           table (Optional[pyesedb.table]): table.
 
@@ -298,14 +322,7 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
         if table is None:
             raise ValueError("Missing table value.")
 
-        if not self._role_mappings:
-            system_identity_file_object = self._GetSystemIdentityDatabase(
-                parser_mediator
-            )
-            if system_identity_file_object:
-                self._ProcessSystemInformationDatabase(
-                    parser_mediator, system_identity_file_object
-                )
+        role_mappings = self._GetRoleMappings(parser_mediator, cache)
 
         for record_index, esedb_record in enumerate(table.records):
             if parser_mediator.abort:
@@ -334,7 +351,7 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
                 record_values, "LastSeen"
             )
             event_data.role_identifier = record_values.get("RoleGuid")
-            event_data.role_name = self._role_mappings.get(
+            event_data.role_name = role_mappings.get(
                 event_data.role_identifier, "Unknown"
             )
             parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
@@ -449,9 +466,17 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           dfvfs.FileEntry: a file entry or None if the database cannot be located.
         """
         file_entry = parser_mediator.GetFileEntry()
+        if not file_entry or not file_entry.path_spec:
+            return None
+
+        location = getattr(file_entry.path_spec, "location", None)
+        if not location:
+            return None
+
         file_system = file_entry.GetFileSystem()
-        path_segments = file_system.SplitPath(file_entry.path_spec.location)
-        path_segments.pop()
+        path_segments = file_system.SplitPath(location)
+        if path_segments:
+            path_segments.pop()
         path_segments.append("SystemIdentity.mdb")
 
         kwargs = {}
@@ -464,9 +489,10 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
         )
         try:
             return path_spec_resolver.Resolver.OpenFileEntry(
-                system_identity_file_path_spec
+                system_identity_file_path_spec,
+                resolver_context=parser_mediator.resolver_context,
             )
-        except RuntimeError as exception:
+        except (OSError, RuntimeError, ValueError) as exception:
             warning_message = (
                 f'Unable to open SystemIdentity.mdb file: {kwargs["location"]:s} '
                 f"with error: {exception!s}"
@@ -475,49 +501,69 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
 
         return None
 
-    def _ProcessSystemInformationDatabase(self, parser_mediator, file_entry):
+    def _ProcessSystemInformationDatabase(
+        self, parser_mediator, file_entry, role_mappings=None
+    ):
         """Process SystemIdentity.mdb and extract Role GUID -> Role name mappings.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
-          file_entry (dfvfs.FileEntry): a file entry
+          file_entry (dfvfs.FileEntry): a file entry.
+          role_mappings (dict[str, str]): mapping of role GUIDs to role names to
+              populate.
         """
         file_object = file_entry.GetFileObject()
-        database = esedb.ESEDatabase()
-
-        try:
-            database.Open(file_object)
-        except (OSError, ValueError) as exception:
-            parser_mediator.ProduceWarning(
-                f"unable to open SystemIdentity.mdb with error: {exception!s}"
-            )
+        if not file_object:
             return
 
-        role_ids_table = database.GetTableByName("ROLE_IDS")
-        if not role_ids_table:
-            parser_mediator.ProduceWarning(
-                "unable to get ROLE_IDS table in SystemIdentity.mdb"
-            )
-        else:
-            self._ParseRoleIDsTable(
-                parser_mediator, database=database, table=role_ids_table
-            )
+        database = esedb.ESEDatabase()
+        opened = False
 
-        system_identity_table = database.GetTableByName("SYSTEM_IDENTITY")
-        if not system_identity_table:
-            parser_mediator.ProduceWarning(
-                "unable to get SYSTEM_IDENTITY table in SystemIdentity.mdb"
-            )
-        else:
-            self._ParseSystemIdentityTable(
-                parser_mediator, database=database, table=system_identity_table
-            )
+        try:
+            try:
+                database.Open(file_object)
+                opened = True
+            except (OSError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to open SystemIdentity.mdb with error: {exception!s}"
+                )
+                return
 
-        database.Close()
+            role_ids_table = database.GetTableByName("ROLE_IDS")
+            if not role_ids_table:
+                parser_mediator.ProduceWarning(
+                    "unable to get ROLE_IDS table in SystemIdentity.mdb"
+                )
+            else:
+                self._ParseRoleIDsTable(
+                    parser_mediator,
+                    database=database,
+                    role_mappings=role_mappings,
+                    table=role_ids_table,
+                )
+
+            system_identity_table = database.GetTableByName("SYSTEM_IDENTITY")
+            if not system_identity_table:
+                parser_mediator.ProduceWarning(
+                    "unable to get SYSTEM_IDENTITY table in SystemIdentity.mdb"
+                )
+            else:
+                self._ParseSystemIdentityTable(
+                    parser_mediator, database=database, table=system_identity_table
+                )
+        finally:
+            if opened:
+                database.Close()
+            file_object.close()
 
     def _ParseRoleIDsTable(
-        self, parser_mediator, database=None, table=None, **unused_kwargs
+        self,
+        parser_mediator,
+        database=None,
+        role_mappings=None,
+        table=None,
+        **unused_kwargs,
     ):
         """Parses a SystemIdentity.mdb ROLE_IDS table.
 
@@ -525,6 +571,8 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           database (Optional[ESEDatabase]): ESE database.
+          role_mappings (Optional[dict[str, str]]): mapping of role GUIDs to role
+              names to populate.
           table (Optional[pyesedb.table]): table.
 
         Raises:
@@ -557,8 +605,8 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
             # TODO: make corrupted record values transparent to the user.
             role_identifier = record_values.get("RoleGuid")
             role_name = record_values.get("RoleName")
-            if role_identifier and role_name:
-                self._role_mappings[role_identifier] = role_name
+            if role_identifier and role_name and role_mappings is not None:
+                role_mappings[role_identifier] = role_name
 
     def _ParseSystemIdentityTable(
         self, parser_mediator, database=None, table=None, **unused_kwargs

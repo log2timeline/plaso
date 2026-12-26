@@ -1,7 +1,6 @@
 """The psteal CLI tool."""
 
 import argparse
-import os
 import textwrap
 
 # The following import makes sure the output modules are registered.
@@ -11,9 +10,7 @@ from plaso.cli import extraction_tool
 from plaso.cli import tool_options
 from plaso.cli import views
 from plaso.cli.helpers import manager as helpers_manager
-from plaso.containers import reports
 from plaso.engine import configurations
-from plaso.engine import engine
 from plaso.lib import errors
 from plaso.lib import loggers
 from plaso.multi_process import output_engine as multi_output_engine
@@ -81,8 +78,6 @@ class PstealTool(
         )
     )
 
-    _CONTAINER_TYPE_ANALYSIS_REPORT = reports.AnalysisReport.CONTAINER_TYPE
-
     def __init__(self, input_reader=None, output_writer=None):
         """Initializes the CLI tool object.
 
@@ -95,7 +90,6 @@ class PstealTool(
         super().__init__(input_reader=input_reader, output_writer=output_writer)
         self._artifacts_registry = None
         self._deduplicate_events = True
-        self._number_of_analysis_reports = 0
         self._output_format = None
         self._parsers_manager = parsers_manager.ParsersManager
         self._preferred_year = None
@@ -345,17 +339,6 @@ class PstealTool(
 
         self._output_filename = getattr(options, "write", None)
 
-        if not self._output_filename:
-            raise errors.BadConfigOption(
-                f"Output format: {self._output_format:s} requires an output file "
-                f"(-w OUTPUT_FILE)"
-            )
-
-        if os.path.exists(self._output_filename):
-            raise errors.BadConfigOption(
-                f"Output file: {self._output_filename:s} already exists."
-            )
-
         self._EnforceProcessMemoryLimit(self._process_memory_limit)
 
         self._output_module = self._CreateOutputModule(options)
@@ -368,28 +351,18 @@ class PstealTool(
               storage file cannot be opened with read access.
           RuntimeError: if a non-recoverable situation is encountered.
         """
-        session = engine.BaseEngine.CreateSession(
-            command_line_arguments=self._command_line_arguments,
-            preferred_encoding=self.preferred_encoding,
-        )
-        session.preferred_language = self._preferred_language or "en-US"
-
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
             self._storage_file_path
         )
         if not storage_reader:
+            if self._output_module:
+                self._output_module.Close()
+                self._output_module = None
             raise errors.BadConfigOption(
                 f"Format of storage file: {self._storage_file_path:s} not supported"
             )
 
-        try:
-            self._number_of_analysis_reports = (
-                storage_reader.GetNumberOfAttributeContainers(
-                    self._CONTAINER_TYPE_ANALYSIS_REPORT
-                )
-            )
-        finally:
-            storage_reader.Close()
+        storage_reader.Close()
 
         configuration = self._CreateOutputAndFormattingProcessingConfiguration()
 
@@ -406,18 +379,20 @@ class PstealTool(
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
-            output_engine.ExportEvents(
-                storage_reader,
-                self._output_module,
-                configuration,
-                deduplicate_events=self._deduplicate_events,
-                status_update_callback=status_update_callback,
-                time_slice=self._time_slice,
-                use_time_slicer=self._use_time_slicer,
-            )
-
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                output_engine.ExportEvents(
+                    storage_reader,
+                    self._output_module,
+                    configuration,
+                    deduplicate_events=self._deduplicate_events,
+                    status_update_callback=status_update_callback,
+                    time_slice=self._time_slice,
+                    use_time_slicer=self._use_time_slicer,
+                )
+            finally:
+                storage_reader.Close()
+                self._output_module.Close()
+                self._output_module = None
 
         if self._quiet_mode:
             return

@@ -36,7 +36,11 @@ class BencodeValues:
           dfdatetime.PosixTime: date and time or None if not available.
         """
         timestamp = self.GetDecodedValue(name)
-        if not timestamp:
+        if (
+            not isinstance(timestamp, int)
+            or isinstance(timestamp, bool)
+            or not timestamp
+        ):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -58,7 +62,7 @@ class BencodeValues:
 
         if isinstance(value, bytes):
             # Work-around for issue in bencode 3.0.1 where string values are bytes.
-            value = value.decode("utf-8")
+            value = value.decode("utf-8", errors="backslashreplace")
 
         return value
 
@@ -71,7 +75,7 @@ class BencodeValues:
         for key, value in self._decoded_values.items():
             if isinstance(key, bytes):
                 # Work-around for issue in bencode 3.0.1 where keys are bytes.
-                key = key.decode("utf-8")
+                key = key.decode("utf-8", errors="backslashreplace")
 
             yield key, value
 
@@ -127,14 +131,17 @@ class BencodeFile:
 
         try:
             self._decoded_values = bencode.bread(file_object)
-        except bencode.BencodeDecodeError as exception:
+        except (bencode.BencodeDecodeError, RecursionError) as exception:
             raise OSError(exception)
+
+        if not isinstance(self._decoded_values, dict):
+            raise OSError("Root bencode value is not a dictionary.")
 
         self._key_names = set()
         for key in self._decoded_values.keys():
             if isinstance(key, bytes):
                 # Work-around for issue in bencode 3.0.1 where keys are bytes.
-                key = key.decode("utf-8")
+                key = key.decode("utf-8", errors="backslashreplace")
 
             self._key_names.add(key)
 
@@ -144,6 +151,8 @@ class BencodeParser(interface.FileObjectParser):
 
     NAME = "bencode"
     DATA_FORMAT = "Bencoded file"
+
+    _MAXIMUM_FILE_SIZE = 64 * 1024 * 1024
 
     # Regex match for a bencode dictionary followed by a field size.
     _BENCODE_RE = re.compile(b"d[0-9]")
@@ -161,6 +170,12 @@ class BencodeParser(interface.FileObjectParser):
         Raises:
           WrongParser: when the file cannot be parsed.
         """
+        file_size = file_object.get_size()
+        if file_size > self._MAXIMUM_FILE_SIZE:
+            raise errors.WrongParser(
+                f"Bencoded file size: {file_size:d} exceeds maximum."
+            )
+
         header_data = file_object.read(2)
         if not self._BENCODE_RE.match(header_data):
             raise errors.WrongParser("Not a valid Bencoded file.")

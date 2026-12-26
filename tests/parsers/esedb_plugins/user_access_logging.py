@@ -155,8 +155,11 @@ class _TestUserAccessLoggingESEDBPlugin(
             return self.system_identity_file_entry
         return super()._GetSystemIdentityDatabase(parser_mediator)
 
-    def _ProcessSystemInformationDatabase(self, parser_mediator, file_entry):
+    def _ProcessSystemInformationDatabase(
+        self, parser_mediator, file_entry, role_mappings=None
+    ):
         """Records calls to _ProcessSystemInformationDatabase."""
+        _ = role_mappings
         self.processed_system_information.append((parser_mediator, file_entry))
 
 
@@ -359,11 +362,13 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
             with self.assertRaises(ValueError):
                 method(parser_mediator, database=fake_db, table=None)
 
-        # ParseRoleAccessTable loads SystemIdentity when _role_mappings is empty.
+        # ParseRoleAccessTable loads SystemIdentity when cache has no role mappings.
         fake_sys_entry = object()
         plugin.system_identity_file_entry = fake_sys_entry
+        cache = user_access_logging.esedb.ESEDBCache()
         plugin.ParseRoleAccessTable(
             parser_mediator,
+            cache=cache,
             database=fake_db,
             table=TestESEDBTable("ROLE_ACCESS", []),
         )
@@ -371,13 +376,21 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
             plugin.processed_system_information, [(parser_mediator, fake_sys_entry)]
         )
 
-        # Populate role mappings to skip SystemIdentity lookup for subsequent checks.
-        plugin._role_mappings["{00000000-0000-0000-0000-000000000000}"] = "Role"
+        # Populate role mappings in cache to skip SystemIdentity lookup.
+        cache.SetResults(
+            "role_mappings",
+            {"{00000000-0000-0000-0000-000000000000}": "Role"},
+        )
 
         # Record value errors produce warnings in every table parser.
         plugin.record_values_error = ValueError("bad record")
         for method in methods:
-            method(parser_mediator, database=fake_db, table=single_record_table)
+            method(
+                parser_mediator,
+                cache=cache,
+                database=fake_db,
+                table=single_record_table,
+            )
 
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"),
@@ -388,7 +401,12 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
         parser_mediator.SignalAbort()
         plugin.record_values_error = AssertionError("should not run")
         for method in methods:
-            method(parser_mediator, database=fake_db, table=single_record_table)
+            method(
+                parser_mediator,
+                cache=cache,
+                database=fake_db,
+                table=single_record_table,
+            )
 
     def testGetSystemIdentityDatabaseEdgeCases(self):
         """Tests _GetSystemIdentityDatabase with parent path spec and errors."""
@@ -412,7 +430,8 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
             new_path_spec_calls.append((type_indicator, kwargs))
             return "fake_spec"
 
-        def _FakeOpenFileEntry(unused_path_spec):
+        def _FakeOpenFileEntry(unused_path_spec, resolver_context=None):
+            _ = resolver_context
             raise RuntimeError("cannot open")
 
         with (

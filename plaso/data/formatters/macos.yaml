@@ -255,7 +255,6 @@ flags_helpers:
   # #define FSE_CREATE_FILE          0
   # The flag values correspond to: FLAG = 1 << CONSTANT
   values:
-    0x00000000: 'None'
     0x00000001: 'Created'
     0x00000002: 'Removed'
     0x00000004: 'InodeMetadataModified'
@@ -539,7 +538,7 @@ message:
 - 'Event message: {event_message}'
 short_message:
 - 'Subsystem: {subsystem}'
-- 'Event messaeg: {event_message}'
+- 'Event message: {event_message}'
 short_source: 'LOG'
 source: 'Apple Unified Logging'
 ---

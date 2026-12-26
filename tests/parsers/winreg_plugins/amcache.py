@@ -171,8 +171,12 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         err_val = _FakeErrorWinRegistryValue(
             "Err", data=b"\x01", data_type=dfwinreg_definitions.REG_SZ
         )
-        with self.assertRaises(TypeError):
+        self.assertIsNone(
             plugin._GetValueDataAsObject(parser_mediator, "\\Root", "Err", err_val)
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
         # _ParseApplicationSubKey with InstallDate and InstallDateMsi.
         app_key = dfwinreg_fake.FakeWinRegistryKey("app|1")
@@ -232,7 +236,7 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
             (None, True),
         )
         self.assertEqual(
-            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 4
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 5
         )
 
         # _ParseFileReferenceKey with FAT reference and invalid hex name.

@@ -80,6 +80,9 @@ def Main():
         logging.warning(exception)
         return 1
 
+    finally:
+        tool.Close()
+
     if not result:
         return 1
 

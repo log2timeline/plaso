@@ -50,7 +50,7 @@ class WindowsRegistryKeyPathFilter(BaseWindowsRegistryKeyFilter):
         """
         super().__init__()
 
-        key_path.rstrip("\\")
+        key_path = key_path.rstrip("\\")
         self._key_path = key_path
 
         key_path = key_path.upper()
@@ -175,8 +175,6 @@ class WindowsRegistryKeyPathSuffixFilter(BaseWindowsRegistryKeyFilter):
 class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
     """Windows Registry key with values filter."""
 
-    _EMPTY_SET = frozenset()
-
     def __init__(self, value_names):
         """Initializes a Windows Registry key filter.
 
@@ -245,7 +243,10 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
         if not registry_value:
             return None
 
-        return registry_value.GetDataAsObject()
+        try:
+            return registry_value.GetDataAsObject()
+        except dfwinreg_errors.WinRegistryValueError:
+            return None
 
     def _GetValuesFromKey(self, parser_mediator, registry_key, names_to_skip=None):
         """Retrieves the values from a Windows Registry key.

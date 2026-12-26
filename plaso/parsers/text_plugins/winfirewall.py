@@ -181,7 +181,7 @@ class WinFirewallLogTextPlugin(interface.TextPlugin):
         + _END_OF_LINE
     )
 
-    VERIFICATION_LITERALS = ["#Software: Microsoft Windows Firewall "]
+    VERIFICATION_LITERALS = ["#Software: Microsoft Windows Firewall"]
 
     def __init__(self):
         """Initializes a text parser plugin."""
@@ -249,7 +249,7 @@ class WinFirewallLogTextPlugin(interface.TextPlugin):
         time_format = self._GetValueFromStructure(
             structure, "time_format", default_value=""
         )
-        self._use_local_time = time_format.lower() == "local"
+        self._use_local_time = time_format.strip().lower() == "local"
 
         text_reader.SkipAhead(end)
 

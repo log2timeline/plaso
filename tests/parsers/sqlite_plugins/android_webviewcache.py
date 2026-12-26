@@ -46,6 +46,41 @@ class AndroidWebViewCache(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseLastModifiedTime(self):
+        """Tests _ParseLastModifiedTime across int, numeric str, HTTP date, bad."""
+        # pylint: disable=protected-access
+        plugin = android_webviewcache.AndroidWebViewCachePlugin()
+
+        self.assertEqual(
+            plugin._ParseLastModifiedTime(0).CopyToDateTimeString(), "Not set"
+        )
+        self.assertEqual(
+            plugin._ParseLastModifiedTime(1364464098000).CopyToDateTimeString(),
+            "2013-03-28 09:48:18.000",
+        )
+        self.assertIsNone(plugin._ParseLastModifiedTime(True))
+        self.assertIsNone(plugin._ParseLastModifiedTime(""))
+        self.assertEqual(
+            plugin._ParseLastModifiedTime("0").CopyToDateTimeString(), "Not set"
+        )
+        self.assertEqual(
+            plugin._ParseLastModifiedTime("1364464098000").CopyToDateTimeString(),
+            "2013-03-28 09:48:18.000",
+        )
+        self.assertEqual(
+            plugin._ParseLastModifiedTime(
+                "Mon, 23 May 2011 10:00:00 GMT"
+            ).CopyToDateTimeString(),
+            "2011-05-23 10:00:00",
+        )
+        self.assertEqual(
+            plugin._ParseLastModifiedTime(
+                "Mon, 23 May 2011 10:00:00"
+            ).CopyToDateTimeString(),
+            "2011-05-23 10:00:00",
+        )
+        self.assertIsNone(plugin._ParseLastModifiedTime("not a valid date"))
+
 
 if __name__ == "__main__":
     unittest.main()

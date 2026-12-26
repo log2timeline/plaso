@@ -192,6 +192,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
         _, _, line = url.partition("p=")
         before_and, _, _ = line.partition("&")
+        before_and = before_and.strip()
         if not before_and:
             return None
 
@@ -215,6 +216,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
         _, _, line = url.partition("text=")
         before_and, _, _ = line.partition("&")
+        before_and = before_and.strip()
         if not before_and:
             return None
 
@@ -233,6 +235,15 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query.
         """
+        if "search_query=" in url:
+            _, _, line = url.partition("search_query=")
+            before_and, _, _ = line.partition("&")
+            before_and = before_and.strip()
+            if not before_and:
+                return None
+
+            return before_and.split()[0].replace("+", " ")
+
         return self._ExtractSearchQueryFromURL(url)
 
     def _ExtractSearchQueryFromURL(self, url):
@@ -264,15 +275,12 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
           was found.
         """
         # Make sure we're analyzing the query part of the URL.
-        _, _, url = url.partition("?")
-        # Look for a key value pair named 'q'.
-        _, _, url = url.partition("q=")
-        if not url:
-            return ""
+        _, _, query = url.partition("?")
+        for parameter in query.split("&"):
+            if parameter.startswith("q="):
+                return parameter[2:]
 
-        # Strip additional key value pairs.
-        url, _, _ = url.partition("&")
-        return url
+        return ""
 
     def CompileReport(self, analysis_mediator):
         """Compiles an analysis report.

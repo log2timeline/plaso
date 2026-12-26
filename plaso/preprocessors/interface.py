@@ -196,7 +196,18 @@ class FileArtifactPreprocessorPlugin(FileEntryArtifactPreprocessorPlugin):
             )
 
         file_object = file_entry.GetFileObject()
-        self._ParseFileData(mediator, file_object)
+        if not file_object:
+            return
+
+        try:
+            self._ParseFileData(mediator, file_object)
+        except UnicodeDecodeError as exception:
+            raise errors.PreProcessFail(
+                f"Unable to decode: {self.ARTIFACT_DEFINITION_NAME:s} with error: "
+                f"{exception!s}"
+            )
+        finally:
+            file_object.close()
 
 
 class WindowsRegistryKeyArtifactPreprocessorPlugin(ArtifactPreprocessorPlugin):

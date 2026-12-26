@@ -16,8 +16,9 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
     _PARAMETER_REGEX = re.compile(r"(%%[1-9][0-9]*)")
 
     def __init__(self):
-        """Initialized a indows EventLog message formatter helper."""
+        """Initializes a Windows EventLog message formatter helper."""
         super().__init__()
+        self._output_mediator = None
         self._winevt_resources_helper = None
 
     def _FormatStringValue(self, provider_identifier, source_name, string_value):
@@ -61,7 +62,11 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
           output_mediator (OutputMediator): output mediator.
           event_values (dict[str, object]): event values.
         """
-        if not self._winevt_resources_helper:
+        if (
+            not self._winevt_resources_helper
+            or output_mediator is not self._output_mediator
+        ):
+            self._output_mediator = output_mediator
             self._winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
 
         message_string = None
@@ -83,7 +88,7 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
 
                 try:
                     message_string = message_string_template.format(*string_values)
-                except (IndexError, TypeError) as exception:
+                except (IndexError, KeyError, TypeError, ValueError) as exception:
                     provider_identifier = provider_identifier or ""
                     strings = ", ".join(string_values)
                     logger.error(

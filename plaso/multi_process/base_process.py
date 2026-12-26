@@ -328,18 +328,19 @@ class MultiProcessBaseProcess(multiprocessing.Process):
 
         logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) enter main.")
 
-        self._Main()
+        try:
+            self._Main()
+        finally:
+            logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) exit main.")
 
-        logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) exit main.")
+            self._status_is_running = False
 
-        self._StopProcessStatusRPCServer()
+            self._StopProcessStatusRPCServer()
 
-        logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) stopped.")
+            logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) stopped.")
 
-        # Make sure log files are cleanly closed.
-        logging.shutdown()
-
-        self._status_is_running = False
+            # Make sure log files are cleanly closed.
+            logging.shutdown()
 
     @abc.abstractmethod
     def SignalAbort(self):

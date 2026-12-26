@@ -168,11 +168,15 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         if not values:
             return default_value
 
-        for index, value in enumerate(values):
+        formatted_values = []
+        for value in values:
+            if not isinstance(value, str):
+                value = str(value)
             if "," in value:
-                values[index] = f'"{value:s}"'
+                value = f'"{value:s}"'
+            formatted_values.append(value)
 
-        return ", ".join(values)
+        return ", ".join(formatted_values)
 
     def _ParseAttribute(self, file_object):
         """Parses a CUPS IPP attribute from a file-like object.
@@ -213,10 +217,21 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             value = self._ParseDateTimeValue(attribute.value_data, file_offset)
 
         elif attribute.tag_value in self._STRING_WITHOUT_LANGUAGE_VALUES:
-            value = attribute.value_data.decode(self._last_charset_attribute)
+            try:
+                value = attribute.value_data.decode(self._last_charset_attribute)
+            except (LookupError, UnicodeDecodeError) as exception:
+                raise errors.ParseError(
+                    f"Unable to decode attribute value with charset: "
+                    f"{self._last_charset_attribute:s} with error: {exception!s}"
+                )
 
         elif attribute.tag_value in self._ASCII_STRING_VALUES:
-            value = attribute.value_data.decode("ascii")
+            try:
+                value = attribute.value_data.decode("ascii")
+            except UnicodeDecodeError as exception:
+                raise errors.ParseError(
+                    f"Unable to decode ASCII attribute value with error: {exception!s}"
+                )
 
             if attribute.tag_value == self._TAG_VALUE_CHARSET:
                 self._last_charset_attribute = value
@@ -447,29 +462,37 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
         # CUPS IPP version 1.1 date and time values
 
-        event_data.creation_time = cupp_ipp_values.get("date-time-at-creation", None)
-        event_data.end_time = cupp_ipp_values.get("date-time-at-completed")
-        event_data.start_time = cupp_ipp_values.get("date-time-at-processing")
+        creation_times = cupp_ipp_values.get("date-time-at-creation")
+        if creation_times:
+            event_data.creation_time = creation_times[0]
+
+        end_times = cupp_ipp_values.get("date-time-at-completed")
+        if end_times:
+            event_data.end_time = end_times[0]
+
+        start_times = cupp_ipp_values.get("date-time-at-processing")
+        if start_times:
+            event_data.start_time = start_times[0]
 
         # CUPS IPP version 1.0 date and time values
 
         if not event_data.creation_time:
             timestamp = cupp_ipp_values.get("time-at-creation", [])
-            if timestamp:
+            if timestamp and isinstance(timestamp[0], int):
                 event_data.creation_time = dfdatetime_posix_time.PosixTime(
                     timestamp=timestamp[0]
                 )
 
         if not event_data.end_time:
             timestamp = cupp_ipp_values.get("time-at-completed", [])
-            if timestamp:
+            if timestamp and isinstance(timestamp[0], int):
                 event_data.end_time = dfdatetime_posix_time.PosixTime(
                     timestamp=timestamp[0]
                 )
 
         if not event_data.start_time:
             timestamp = cupp_ipp_values.get("time-at-processing", [])
-            if timestamp:
+            if timestamp and isinstance(timestamp[0], int):
                 event_data.start_time = dfdatetime_posix_time.PosixTime(
                     timestamp=timestamp[0]
                 )

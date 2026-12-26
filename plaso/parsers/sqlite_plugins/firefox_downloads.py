@@ -229,9 +229,7 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
             "place_id INTEGER NOT NULL, anno_attribute_id INTEGER, "
             "content LONGVARCHAR, flags INTEGER DEFAULT 0, "
             "expiration INTEGER DEFAULT 0, type INTEGER DEFAULT 0, "
-            "dateAdded INTEGER DEFAULT 0, lastModified INTEGER DEFAULT 0)"
-        },
-        {
+            "dateAdded INTEGER DEFAULT 0, lastModified INTEGER DEFAULT 0)",
             "moz_places": "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, "
             "url LONGVARCHAR, title LONGVARCHAR, rev_host LONGVARCHAR, "
             "visit_count INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0 NOT NULL, "
@@ -242,8 +240,8 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
             "preview_image_url TEXT, site_name TEXT, "
             "origin_id INTEGER REFERENCES moz_origins(id), "
             "recalc_frecency INTEGER NOT NULL DEFAULT 0, alt_frecency INTEGER, "
-            "recalc_alt_frecency INTEGER NOT NULL DEFAULT 0)"
-        },
+            "recalc_alt_frecency INTEGER NOT NULL DEFAULT 0)",
+        }
     ]
 
     def ParseDownloadsRow(self, parser_mediator, query, row, **unused_kwargs):
@@ -257,6 +255,8 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        corrupted = False
+        content_data = {}
         content = self._GetRowValue(query_hash, row, "content")
 
         # Content consists of a JSON object similar to:
@@ -266,7 +266,18 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
         #   'endTime': 1689722333589,
         #   'fileSize': 66383750
         # }
-        content_data = json.loads(content)
+        if content:
+            try:
+                parsed_content = json.loads(content)
+                if isinstance(parsed_content, dict):
+                    content_data = parsed_content
+                else:
+                    corrupted = True
+            except (TypeError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse download content JSON with error: {exception!s}"
+                )
+                corrupted = True
 
         event_data = Firefox118DownloadEventData()
 
@@ -274,7 +285,7 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
         event_data.download_state = content_data.get("state")
 
         end_time = content_data.get("endTime")
-        if end_time is not None:
+        if isinstance(end_time, int) and not isinstance(end_time, bool):
             event_data.end_time = dfdatetime_posix_time.PosixTimeInMilliseconds(
                 timestamp=end_time
             )
@@ -293,7 +304,7 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
         # self._GetRowValue(query_hash, row, "type")
         event_data.url = self._GetRowValue(query_hash, row, "url")
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 sqlite.SQLiteParser.RegisterPlugins([FirefoxDownloadsPlugin, Firefox118DownloadsPlugin])

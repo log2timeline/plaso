@@ -209,12 +209,14 @@ class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
-        # Valid v1 header followed by truncated entry raises WrongParser.
+        # Valid v1 header followed by truncated entry produces an extraction warning.
         v1_header = struct.pack("<IIIfIIII", 1, 1, 0, 0.0, 1, 0, 1, 0)
-        with self.assertRaises(errors.WrongParser):
-            plugin.ParseDestList(
-                parser_mediator, _FakeOLECFItem("DestList", v1_header + b"\x00\x01")
-            )
+        plugin.ParseDestList(
+            parser_mediator, _FakeOLECFItem("DestList", v1_header + b"\x00\x01")
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
         # Valid v1 entry where distributed tracking identifier parsing raises errors.
         storage_writer = self._CreateStorageWriter()

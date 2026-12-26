@@ -53,7 +53,7 @@ class OpenSearchTimesketchOutputModule(shared_opensearch.SharedOpenSearchOutputM
               not been specified.
         """
         if not self._timeline_identifier:
-            return ["timeline_id"]
+            return ["timeline_identifier"]
         return []
 
     def SetTimelineIdentifier(self, timeline_identifier):

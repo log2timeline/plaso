@@ -74,6 +74,8 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
         code_page = parser_mediator.GetCodePage()
 
         value_data = registry_value.data
+        if not value_data:
+            return
 
         value_data_size = len(value_data)
         if value_data_size < 4:
@@ -97,6 +99,11 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
             value_data_offset = 6
 
         elif header.format_version in (12, 19):
+            if value_data_size < 20:
+                parser_mediator.ProduceWarning(
+                    f"unsupported ProgramsCache data size: {value_data_size:d}"
+                )
+                return
             known_folder_identifier = uuid.UUID(bytes_le=value_data[4:20])
             value_data_offset = 20
 
@@ -158,7 +165,11 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
                 f"{registry_key.path:s} {registry_value.name:s}"
             )
             shell_items_parser.ParseByteStream(
-                parser_mediator, value_data[value_data_offset:], codepage=code_page
+                parser_mediator,
+                value_data[
+                    value_data_offset : value_data_offset + entry_header.data_size
+                ],
+                codepage=code_page,
             )
 
             link_target = shell_items_parser.CopyToPath()
@@ -181,7 +192,7 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
                     f"unable to parse entry footer at offset: "
                     f"0x{value_data_offset:08x} with error: {exception!s}"
                 )
-                return
+                break
 
             value_data_offset += context.byte_size
 

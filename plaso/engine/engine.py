@@ -391,7 +391,6 @@ class BaseEngine:
         """
         mediator = preprocess_mediator.PreprocessMediator(storage_writer)
 
-        detected_operating_systems = []
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -402,51 +401,52 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
-            preprocess_manager.PreprocessPluginsManager.RunPlugins(
-                self._artifacts_registry, file_system, mount_point, mediator
-            )
+            try:
+                preprocess_manager.PreprocessPluginsManager.RunPlugins(
+                    self._artifacts_registry, file_system, mount_point, mediator
+                )
 
-            operating_system = mediator.GetValue("operating_system")
-            if not operating_system:
-                continue
+                operating_system = mediator.GetValue("operating_system")
+                if not operating_system:
+                    continue
 
-            detected_operating_systems.append(operating_system)
+                system_configuration = artifacts.SystemConfigurationArtifact(
+                    code_page=mediator.code_page, language=mediator.language
+                )
+                # Ensure environment_variables is a list otherwise serialization will
+                # fail.
+                system_configuration.environment_variables = list(
+                    mediator.GetEnvironmentVariables()
+                )
+                system_configuration.hostname = mediator.hostname
+                system_configuration.keyboard_layout = mediator.GetValue(
+                    "keyboard_layout"
+                )
+                system_configuration.operating_system = mediator.GetValue(
+                    "operating_system"
+                )
+                system_configuration.operating_system_product = mediator.GetValue(
+                    "operating_system_product"
+                )
+                system_configuration.operating_system_version = mediator.GetValue(
+                    "operating_system_version"
+                )
+                # TODO: add support for multi file system system configurations.
+                system_configuration.path_specs = [path_spec]
 
-            system_configuration = artifacts.SystemConfigurationArtifact(
-                code_page=mediator.code_page, language=mediator.language
-            )
-            # Ensure environment_variables is a list otherwise serialization will
-            # fail.
-            system_configuration.environment_variables = list(
-                mediator.GetEnvironmentVariables()
-            )
-            system_configuration.hostname = mediator.hostname
-            system_configuration.keyboard_layout = mediator.GetValue("keyboard_layout")
-            system_configuration.operating_system = mediator.GetValue(
-                "operating_system"
-            )
-            system_configuration.operating_system_product = mediator.GetValue(
-                "operating_system_product"
-            )
-            system_configuration.operating_system_version = mediator.GetValue(
-                "operating_system_version"
-            )
-            # TODO: add support for multi file system system configurations.
-            system_configuration.path_specs = [path_spec]
+                if mediator.time_zone:
+                    system_configuration.time_zone = mediator.time_zone.zone
 
-            if mediator.time_zone:
-                system_configuration.time_zone = mediator.time_zone.zone
-
-            system_configurations.append(system_configuration)
-
-            mediator.Reset()
+                system_configurations.append(system_configuration)
+            finally:
+                mediator.Reset()
 
         if system_configurations:
             # TODO: kept for backwards compatibility.
             self.knowledge_base.ReadSystemConfigurationArtifact(
                 system_configurations[0]
             )
-            for environment_variable in system_configuration.environment_variables:
+            for environment_variable in system_configurations[0].environment_variables:
                 self.knowledge_base.AddEnvironmentVariable(environment_variable)
 
         return system_configurations

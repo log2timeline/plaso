@@ -70,8 +70,14 @@ class FileHistoryESEDBPlugin(interface.ESEDBPlugin):
             if record.get_number_of_values() != 2:
                 continue
 
-            identification = self._GetRecordValue(record, 0)
-            filename = self._GetRecordValue(record, 1)
+            try:
+                identification = self._GetRecordValue(record, 0)
+                filename = self._GetRecordValue(record, 1)
+            except (OSError, UnicodeDecodeError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"Unable to read string table record with error: {exception!s}"
+                )
+                continue
 
             if not identification:
                 continue
@@ -100,11 +106,12 @@ class FileHistoryESEDBPlugin(interface.ESEDBPlugin):
         if table is None:
             raise ValueError("Missing table value.")
 
-        strings = cache.GetResults("strings")
-        if not strings:
+        strings = cache.GetResults("strings") if cache else None
+        if strings is None:
             esedb_table = database.GetTableByName("string")
             strings = self._GetDictFromStringsTable(parser_mediator, esedb_table)
-            cache.SetResults("strings", strings)
+            if cache:
+                cache.SetResults("strings", strings)
 
         for record_index, esedb_record in enumerate(table.records):
             if parser_mediator.abort:

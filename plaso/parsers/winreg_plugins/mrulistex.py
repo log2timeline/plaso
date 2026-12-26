@@ -118,8 +118,8 @@ class BaseMRUListExWindowsRegistryPlugin(
         """
         mrulistex_value = registry_key.GetValueByName("MRUListEx")
 
-        # The key exists but does not contain a value named "MRUList".
-        if not mrulistex_value:
+        # The key exists but does not contain a value named "MRUListEx".
+        if not mrulistex_value or not mrulistex_value.data:
             return None
 
         mrulistex_entries_map = self._GetDataTypeMap("mrulistex_entries")
@@ -152,19 +152,10 @@ class BaseMRUListExWindowsRegistryPlugin(
             return
 
         entries = []
-        found_terminator = False
         for entry_index, entry_number in enumerate(mrulistex):
             # The MRU list is terminated with -1 (0xffffffff).
             if entry_number == -1:
                 break
-
-            if found_terminator:
-                parser_mediator.ProduceWarning(
-                    f"found additional MRUListEx entries after terminator in key: "
-                    f"{registry_key.path:s}"
-                )
-                # Only create one parser error per terminator.
-                found_terminator = False
 
             value_string = self._ParseMRUListExEntryValue(
                 parser_mediator,
@@ -221,7 +212,7 @@ class MRUListExStringWindowsRegistryPlugin(BaseMRUListExWindowsRegistryPlugin):
                 f"{registry_key.path:s}"
             )
         elif value.DataIsString():
-            value_string = value.GetDataAsObject()
+            value_string = value.GetDataAsObject() or ""
 
         elif value.DataIsBinaryData():
             utf16le_string_map = self._GetDataTypeMap("utf16le_string")
@@ -232,7 +223,7 @@ class MRUListExStringWindowsRegistryPlugin(BaseMRUListExWindowsRegistryPlugin):
                 )
             except (ValueError, errors.ParseError) as exception:
                 parser_mediator.ProduceWarning(
-                    f"unable to parse MRUListEx entry value: {0:entry_number} with "
+                    f"unable to parse MRUListEx entry value: {entry_number:d} with "
                     f"error: {exception!s}"
                 )
 

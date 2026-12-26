@@ -28,11 +28,13 @@ class ShellItemsParser:
         self._path_escape_characters = str.maketrans(self._PATH_ESCAPE_CHARACTERS)
         self._path_segments = []
 
-    def _GetDateTime(self, fat_date_time):
+    def _GetDateTime(self, fat_date_time, parser_mediator=None):
         """Retrieves the date and time from a FAT date time.
 
         Args:
           fat_date_time (int): FAT date time.
+          parser_mediator (Optional[ParserMediator]): mediates interactions between
+              parsers and other components, such as storage and dfVFS.
 
         Returns:
           dfdatetime.DateTimeValues: date and time or None if not set.
@@ -40,7 +42,15 @@ class ShellItemsParser:
         if not fat_date_time:
             return None
 
-        return dfdatetime_fat_date_time.FATDateTime(fat_date_time=fat_date_time)
+        try:
+            return dfdatetime_fat_date_time.FATDateTime(fat_date_time=fat_date_time)
+        except ValueError as exception:
+            if parser_mediator:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse FAT date time: 0x{fat_date_time:08x} with "
+                    f"error: {exception!s}"
+                )
+            return None
 
     def _GetSanitizedPathString(self, path):
         """Retrieves a sanitize path string.
@@ -72,7 +82,8 @@ class ShellItemsParser:
         if isinstance(shell_item, pyfwsi.file_entry):
             event_data = windows_events.WindowsShellItemFileEntryEventData()
             event_data.modification_time = self._GetDateTime(
-                shell_item.get_modification_time_as_integer()
+                shell_item.get_modification_time_as_integer(),
+                parser_mediator=parser_mediator,
             )
             event_data.name = self._GetSanitizedPathString(shell_item.name)
             event_data.origin = self._origin
@@ -88,10 +99,12 @@ class ShellItemsParser:
                         file_reference = f"{mft_entry_number:d}-{sequence_number:d}"
 
                     event_data.access_time = self._GetDateTime(
-                        extension_block.get_access_time_as_integer()
+                        extension_block.get_access_time_as_integer(),
+                        parser_mediator=parser_mediator,
                     )
                     event_data.creation_time = self._GetDateTime(
-                        extension_block.get_creation_time_as_integer()
+                        extension_block.get_creation_time_as_integer(),
+                        parser_mediator=parser_mediator,
                     )
                     event_data.file_reference = file_reference
                     event_data.localized_name = extension_block.localized_name

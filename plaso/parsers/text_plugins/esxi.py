@@ -147,14 +147,22 @@ class ESXiLogTextPlugin(interface.TextPluginWithLineContinuation):
         if self._event_data:
             self._event_data.message_body = "\n".join(self._message_body_lines)
             parser_mediator.ProduceEventData(self._event_data)
+            self._event_data = None
+            self._message_body_lines = None
 
         date_time_string = self._GetValueFromStructure(structure, "date_time")
         date_time = time_elements.TimeElementsInMicroseconds()
-        if key == "legacy_hostd_line":
-            date_time.CopyFromDateTimeString(date_time_string)
-            date_time.is_local_time = True
-        else:
-            date_time.CopyFromStringISO8601(date_time_string)
+        try:
+            if key == "legacy_hostd_line":
+                date_time.CopyFromDateTimeString(date_time_string)
+                date_time.is_local_time = True
+            else:
+                date_time.CopyFromStringISO8601(date_time_string)
+        except ValueError as exception:
+            raise errors.ParseError(
+                f"Unable to parse date time: {date_time_string!s} with error: "
+                f"{exception!s}"
+            )
 
         event_data = ESXiLogEventData()
         event_data.component = self._GetValueFromStructure(structure, "component")
@@ -196,6 +204,9 @@ class ESXiLogTextPlugin(interface.TextPluginWithLineContinuation):
                 date_time.CopyFromDateTimeString(date_time_string)
         except ValueError:
             return False
+
+        self._event_data = None
+        self._message_body_lines = None
 
         return True
 

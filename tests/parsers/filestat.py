@@ -499,6 +499,46 @@ class FileStatTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseFileEntryWithBytesAttributeNames(self):
+        """Tests ParseFileEntry decodes bytes attribute names (valid and invalid)."""
+        import types  # pylint: disable=import-outside-toplevel
+
+        parser = filestat.FileStatParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_entry = types.SimpleNamespace(
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+            path_spec=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/test"
+            ),
+            attributes=[
+                types.SimpleNamespace(name=b"valid_attr"),
+                types.SimpleNamespace(name=b"bad_\xff_attr"),
+            ],
+            size=10,
+            entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+            access_time=None,
+            added_time=None,
+            backup_time=None,
+            change_time=None,
+            creation_time=None,
+            deletion_time=None,
+            modification_time=None,
+            GetStatAttribute=lambda: None,
+            GetFileSystem=lambda: types.SimpleNamespace(
+                type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS
+            ),
+            IsAllocated=lambda: True,
+        )
+        parser.ParseFileEntry(parser_mediator, file_entry)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.attribute_names, ["valid_attr", "bad_\\xff_attr"])
+
 
 if __name__ == "__main__":
     unittest.main()

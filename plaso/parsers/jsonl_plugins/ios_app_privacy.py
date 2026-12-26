@@ -67,6 +67,8 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
           IOSAppPrivacyAccessEventData: event data.
         """
         event_accessor = self._GetJSONValue(json_dict, "accessor") or {}
+        if not isinstance(event_accessor, dict):
+            event_accessor = {}
 
         event_data = IOSAppPrivacyAccessEventData()
         event_data.accessor_identifier = self._GetJSONValue(
@@ -110,7 +112,7 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
             return
 
         if event_type not in ("access", "networkActivity"):
-            parser_mediator.ProduceWarning(f"Unsupported event type: {event_type:s}.")
+            parser_mediator.ProduceWarning(f"Unsupported event type: {event_type!s}.")
             return
 
         date_time, corrupted = self._ParseISO8601DateTimeString(
@@ -137,7 +139,9 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
         event_timestamp = self._GetJSONValue(json_dict, "timeStamp")
         event_type = self._GetJSONValue(json_dict, "type")
 
-        if None in (event_timestamp, event_type):
+        if None in (event_timestamp, event_type) or not isinstance(
+            event_timestamp, str
+        ):
             return False
 
         if event_type not in ("access", "networkActivity"):
@@ -145,9 +149,10 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
 
         if event_type == "access":
             event_category = self._GetJSONValue(json_dict, "category")
-            event_accessor_identifier = (
-                json_dict.get("accessor").get("identifier") or None
-            )
+            accessor = json_dict.get("accessor")
+            if not isinstance(accessor, dict):
+                return False
+            event_accessor_identifier = accessor.get("identifier") or None
             if None in (event_category, event_accessor_identifier):
                 return False
 

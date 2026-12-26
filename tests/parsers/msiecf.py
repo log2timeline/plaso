@@ -388,15 +388,25 @@ class MSIECFParserTest(test_lib.ParserTestCase):
 
         parser._ParseUrl(parser_mediator, "5.2", [], url_unknown)
 
+        # _ParseUrl with invalid FAT expiration and last_checked timestamps.
+        url_bad_fat = TestMSIECFURL(
+            "cache",
+            "http://badfat.example.com",
+            600,
+            expiration_time=0x00000001,
+            last_checked_time=0x000001E0,
+        )
+        parser._ParseUrl(parser_mediator, "5.2", [], url_bad_fat)
+
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 5)
+        self.assertEqual(number_of_event_data, 6)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 4)
+        self.assertEqual(number_of_warnings, 6)
 
         number_of_recovery_warnings = storage_writer.GetNumberOfAttributeContainers(
             "recovery_warning"

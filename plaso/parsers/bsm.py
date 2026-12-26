@@ -429,7 +429,7 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
         if token_data.data_format == 4:
             data = bytes(bytearray(token_data.data)).split(b"\x00", maxsplit=1)[0]
-            data = data.decode("utf-8")
+            data = data.decode("utf-8", errors="backslashreplace")
         else:
             data = "".join([f"{byte:02x}" for byte in token_data.data])
         return {"format": format_string, "data": data}
@@ -446,7 +446,7 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         protocol = self._NETWORK_PROTOCOLS.get(token_data.net_type, "UNKNOWN")
 
         if token_data.net_type == 4:
-            ip_address = self._FormatPackedIPv6Address(token_data.ip_address[:4])
+            ip_address = self._FormatPackedIPv4Address(token_data.ip_address[:4])
         elif token_data.net_type == 16:
             ip_address = self._FormatPackedIPv6Address(token_data.ip_address)
         else:
@@ -513,7 +513,7 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         """
         return {
             "number_of_groups": token_data.number_of_groups,
-            "groups": ", ".join(token_data.groups),
+            "groups": ", ".join(str(group) for group in token_data.groups),
         }
 
     def _FormatExecArgsToken(self, token_data):
@@ -666,11 +666,11 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
           dict[str, str]: token values.
         """
         protocol = self._NETWORK_PROTOCOLS.get(token_data.socket_family, "UNKNOWN")
-        ip_address = self._FormatPackedIPv4Address(token_data.ip_address)
+        ip_address = self._FormatPackedIPv4Address(token_data.local_ip_address)
         return {
             "protocols": protocol,
             "family": token_data.socket_family,
-            "port": token_data.port_number,
+            "port": token_data.local_port,
             "address": ip_address,
         }
 
@@ -684,11 +684,11 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
           dict[str, str]: token values.
         """
         protocol = self._NETWORK_PROTOCOLS.get(token_data.socket_family, "UNKNOWN")
-        ip_address = self._FormatPackedIPv6Address(token_data.ip_address)
+        ip_address = self._FormatPackedIPv6Address(token_data.local_ip_address)
         return {
             "protocols": protocol,
             "family": token_data.socket_family,
-            "port": token_data.port_number,
+            "port": token_data.local_port,
             "address": ip_address,
         }
 
@@ -908,6 +908,9 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                     f"'token_status': {token_status:d}, "
                     f"'call_status': {call_status:d}}}"
                 )
+
+        if token_type != self._TOKEN_TYPE_AUT_TRAILER:
+            raise errors.ParseError("Missing trailer token in event record.")
 
         if token_data.record_size != header_record_size:
             raise errors.ParseError(

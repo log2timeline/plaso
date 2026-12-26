@@ -131,7 +131,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
           event_data (GCPLogEventData): event data.
         """
         authentication_info = self._GetJSONValue(proto_payload, "authenticationInfo")
-        if not authentication_info:
+        if not isinstance(authentication_info, dict):
             return
 
         principal_email = self._GetJSONValue(authentication_info, "principalEmail")
@@ -153,22 +153,31 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
         delegation_info_list = self._GetJSONValue(
             authentication_info, "serviceAccountDelegationInfo", []
         )
-        for delegation_info in delegation_info_list:
-            first_party_principal = self._GetJSONValue(
-                delegation_info, "firstPartyPrincipal", {}
-            )
-
-            first_party_principal_email = self._GetJSONValue(
-                first_party_principal, "principalEmail"
-            )
-            if first_party_principal_email:
-                delegations.append(first_party_principal_email)
-            else:
-                first_party_principal_subject = self._GetJSONValue(
-                    first_party_principal, "principalSubject"
+        if isinstance(delegation_info_list, list):
+            for delegation_info in delegation_info_list:
+                if not isinstance(delegation_info, dict):
+                    continue
+                first_party_principal = self._GetJSONValue(
+                    delegation_info, "firstPartyPrincipal", {}
                 )
-                if first_party_principal_subject:
-                    delegations.append(first_party_principal_subject)
+                if not isinstance(first_party_principal, dict):
+                    continue
+
+                first_party_principal_email = self._GetJSONValue(
+                    first_party_principal, "principalEmail"
+                )
+                if isinstance(first_party_principal_email, str) and (
+                    first_party_principal_email
+                ):
+                    delegations.append(first_party_principal_email)
+                else:
+                    first_party_principal_subject = self._GetJSONValue(
+                        first_party_principal, "principalSubject"
+                    )
+                    if isinstance(first_party_principal_subject, str) and (
+                        first_party_principal_subject
+                    ):
+                        delegations.append(first_party_principal_subject)
 
         if delegations:
             event_data.service_account_delegation = delegations
@@ -186,10 +195,13 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
         authorization_info_list = self._GetJSONValue(
             proto_payload, "authorizationInfo", []
         )
-        for authorization_info in authorization_info_list:
-            permission = self._GetJSONValue(authorization_info, "permission")
-            if permission:
-                permissions.append(permission)
+        if isinstance(authorization_info_list, list):
+            for authorization_info in authorization_info_list:
+                if not isinstance(authorization_info, dict):
+                    continue
+                permission = self._GetJSONValue(authorization_info, "permission")
+                if permission:
+                    permissions.append(permission)
 
         if permissions:
             event_data.permissions = permissions
@@ -202,7 +214,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
           event_data (GCPLogEventData): event data.
         """
         request_metadata = self._GetJSONValue(proto_payload, "requestMetadata")
-        if not request_metadata:
+        if not isinstance(request_metadata, dict):
             return
 
         event_data.caller_ip = self._GetJSONValue(request_metadata, "callerIp")
@@ -210,7 +222,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
             request_metadata, "callerSuppliedUserAgent"
         )
 
-        if event_data.user_agent:
+        if isinstance(event_data.user_agent, str) and event_data.user_agent:
             if "command/" in event_data.user_agent:
                 matches = self._USER_AGENT_COMMAND_RE.search(event_data.user_agent)
                 if matches:
@@ -232,7 +244,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
           event_data (GCPLogEventData): event data.
         """
         status = self._GetJSONValue(proto_payload, "status")
-        if status:
+        if isinstance(status, dict) and status:
             # Non empty `protoPayload.status` field could have empty
             # `protoPayload.status.code` field.
             #
@@ -245,10 +257,14 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
             # failure.
             status_reasons = []
 
-            for status_detail in self._GetJSONValue(status, "details", []):
-                status_reason = self._GetJSONValue(status_detail, "reason")
-                if status_reason:
-                    status_reasons.append(status_reason)
+            details = self._GetJSONValue(status, "details", [])
+            if isinstance(details, list):
+                for status_detail in details:
+                    if not isinstance(status_detail, dict):
+                        continue
+                    status_reason = self._GetJSONValue(status_detail, "reason")
+                    if status_reason:
+                        status_reasons.append(status_reason)
 
             if status_reasons:
                 event_data.status_reasons = status_reasons
@@ -264,12 +280,18 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
         # instance.
         source_images = []
 
-        for disk in self._GetJSONValue(request, "disks", []):
-            initialize_params = self._GetJSONValue(disk, "initializeParams", {})
+        disks = self._GetJSONValue(request, "disks", [])
+        if isinstance(disks, list):
+            for disk in disks:
+                if not isinstance(disk, dict):
+                    continue
+                initialize_params = self._GetJSONValue(disk, "initializeParams", {})
+                if not isinstance(initialize_params, dict):
+                    continue
 
-            source_image = self._GetJSONValue(initialize_params, "sourceImage")
-            if source_image:
-                source_images.append(source_image)
+                source_image = self._GetJSONValue(initialize_params, "sourceImage")
+                if source_image:
+                    source_images.append(source_image)
 
         if source_images:
             event_data.source_images = source_images
@@ -279,14 +301,17 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
         dcsa_scopes = []
 
         service_account_list = self._GetJSONValue(request, "serviceAccounts", [])
-        for service_account in service_account_list:
-            email = self._GetJSONValue(service_account, "email")
-            if email:
-                dcsa_emails.append(email)
+        if isinstance(service_account_list, list):
+            for service_account in service_account_list:
+                if not isinstance(service_account, dict):
+                    continue
+                email = self._GetJSONValue(service_account, "email")
+                if email:
+                    dcsa_emails.append(email)
 
-            scopes = self._GetJSONValue(service_account, "scopes")
-            if scopes:
-                dcsa_scopes.extend(scopes)
+                scopes = self._GetJSONValue(service_account, "scopes")
+                if isinstance(scopes, list):
+                    dcsa_scopes.extend(scopes)
 
         if dcsa_emails:
             event_data.dcsa_emails = dcsa_emails
@@ -302,7 +327,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
           event_data (GCPLogEventData): event data.
         """
         request = self._GetJSONValue(proto_payload, "request")
-        if not request:
+        if not isinstance(request, dict):
             return
 
         request_type = self._GetJSONValue(request, "@type")
@@ -320,7 +345,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
           event_data (GCPLogEventData): event data.
         """
         request = self._GetJSONValue(proto_payload, "request")
-        if not request:
+        if not isinstance(request, dict):
             return
 
         event_data.request_account_identifier = self._GetJSONValue(
@@ -339,23 +364,35 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
 
         firewall_rules = []
 
-        for allowed in self._GetJSONValue(request, "alloweds") or []:
-            ip_protocol = self._GetJSONValue(allowed, "IPProtocol")
-            ports = self._GetJSONValue(allowed, "ports", default_value="all")
+        alloweds = self._GetJSONValue(request, "alloweds")
+        if isinstance(alloweds, list):
+            for allowed in alloweds:
+                if not isinstance(allowed, dict):
+                    continue
+                ip_protocol = self._GetJSONValue(
+                    allowed, "IPProtocol", default_value="N/A"
+                )
+                ports = self._GetJSONValue(allowed, "ports", default_value="all")
 
-            firewall_rules.append(f"ALLOW: {ip_protocol:s} {ports!s}")
+                firewall_rules.append(f"ALLOW: {ip_protocol!s} {ports!s}")
 
-        for denied in self._GetJSONValue(request, "denieds") or []:
-            ip_protocol = self._GetJSONValue(denied, "IPProtocol")
-            ports = self._GetJSONValue(denied, "ports", default_value="all")
+        denieds = self._GetJSONValue(request, "denieds")
+        if isinstance(denieds, list):
+            for denied in denieds:
+                if not isinstance(denied, dict):
+                    continue
+                ip_protocol = self._GetJSONValue(
+                    denied, "IPProtocol", default_value="N/A"
+                )
+                ports = self._GetJSONValue(denied, "ports", default_value="all")
 
-            firewall_rules.append(f"DENY: {ip_protocol:s} {ports!s}")
+                firewall_rules.append(f"DENY: {ip_protocol!s} {ports!s}")
 
         event_data.firewall_rules = firewall_rules or None
 
         # Service account specific attributes
         service_account = self._GetJSONValue(request, "service_account")
-        if service_account:
+        if isinstance(service_account, dict):
             event_data.service_account_display_name = self._GetJSONValue(
                 service_account, "display_name"
             )
@@ -367,19 +404,25 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
           proto_payload (dict): JSON dictionary of the `protoPayload` value.
           event_data (GCPLogEventData): event data.
         """
-        service_data = self._GetJSONValue(proto_payload, "serviceData") or {}
-        policy_delta = self._GetJSONValue(service_data, "policyDelta") or {}
+        service_data = self._GetJSONValue(proto_payload, "serviceData")
+        if not isinstance(service_data, dict):
+            service_data = {}
+        policy_delta = self._GetJSONValue(service_data, "policyDelta")
+        if not isinstance(policy_delta, dict):
+            policy_delta = {}
 
         policy_deltas = []
 
-        for binding_delta_value in (
-            self._GetJSONValue(policy_delta, "bindingDeltas") or []
-        ):
-            action = self._GetJSONValue(binding_delta_value, "action") or "N/A"
-            member = self._GetJSONValue(binding_delta_value, "member") or "N/A"
-            role = self._GetJSONValue(binding_delta_value, "role") or "N/A"
+        binding_deltas = self._GetJSONValue(policy_delta, "bindingDeltas")
+        if isinstance(binding_deltas, list):
+            for binding_delta_value in binding_deltas:
+                if not isinstance(binding_delta_value, dict):
+                    continue
+                action = self._GetJSONValue(binding_delta_value, "action") or "N/A"
+                member = self._GetJSONValue(binding_delta_value, "member") or "N/A"
+                role = self._GetJSONValue(binding_delta_value, "role") or "N/A"
 
-            policy_deltas.append(f"{action:s} {member:s} with role {role:s}")
+                policy_deltas.append(f"{action!s} {member!s} with role {role!s}")
 
         event_data.policy_deltas = policy_deltas or None
 
@@ -391,13 +434,23 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
               other components, such as storage and dfVFS.
           json_dict (dict): JSON dictionary of the log record.
         """
-        resource = self._GetJSONValue(json_dict, "resource") or {}
-        labels = self._GetJSONValue(resource, "labels") or {}
-        json_payload = self._GetJSONValue(json_dict, "jsonPayload") or {}
-        proto_payload = self._GetJSONValue(json_dict, "protoPayload") or {}
-        actor = self._GetJSONValue(json_payload, "actor") or {}
+        resource = self._GetJSONValue(json_dict, "resource")
+        if not isinstance(resource, dict):
+            resource = {}
+        labels = self._GetJSONValue(resource, "labels")
+        if not isinstance(labels, dict):
+            labels = {}
+        json_payload = self._GetJSONValue(json_dict, "jsonPayload")
+        if not isinstance(json_payload, dict):
+            json_payload = {}
+        proto_payload = self._GetJSONValue(json_dict, "protoPayload")
+        if not isinstance(proto_payload, dict):
+            proto_payload = {}
+        actor = self._GetJSONValue(json_payload, "actor")
+        if not isinstance(actor, dict):
+            actor = {}
 
-        resource_labels = [f"{name:s}: {value!s}" for name, value in labels.items()]
+        resource_labels = [f"{name!s}: {value!s}" for name, value in labels.items()]
 
         date_time, corrupted = self._ParseISO8601DateTimeString(
             parser_mediator, json_dict, "timestamp"
@@ -446,7 +499,7 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
         log_name = json_dict.get("logName") or None
         timestamp = json_dict.get("timestamp") or None
 
-        if None in (log_name, timestamp):
+        if None in (log_name, timestamp) or not isinstance(timestamp, str):
             return False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()

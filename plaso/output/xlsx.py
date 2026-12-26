@@ -9,6 +9,7 @@ import xlsxwriter
 
 from plaso.output import dynamic
 from plaso.output import interface
+from plaso.output import logger
 from plaso.output import manager
 
 
@@ -54,7 +55,7 @@ class XLSXOutputModule(interface.OutputModule):
         self._current_row = 0
         self._custom_fields = {}
         self._field_formatting_helper = dynamic.DynamicFieldFormattingHelper()
-        self._field_names = self._DEFAULT_FIELDS
+        self._field_names = list(self._DEFAULT_FIELDS)
         self._sheet = None
         self._timestamp_format = self._DEFAULT_TIMESTAMP_FORMAT
         self._workbook = None
@@ -110,8 +111,13 @@ class XLSXOutputModule(interface.OutputModule):
         """
         return self._ILLEGAL_XML_RE.sub("\ufffd", field)
 
+    _MAXIMUM_ROW_COUNT = 1048576
+
     def Close(self):
         """Closes the workbook."""
+        if not self._workbook:
+            return
+
         for column_index, column_width in enumerate(self._column_widths):
             self._sheet.set_column(column_index, column_index, column_width)
 
@@ -232,9 +238,18 @@ class XLSXOutputModule(interface.OutputModule):
               modules and other components, such as storage and dfVFS.
           field_values (dict[str, str]): output field values per name.
         """
+        if self._current_row >= self._MAXIMUM_ROW_COUNT:
+            if self._current_row == self._MAXIMUM_ROW_COUNT:
+                logger.error(
+                    f"Maximum XLSX row limit ({self._MAXIMUM_ROW_COUNT:d}) reached; "
+                    f"additional events will not be written."
+                )
+                self._current_row += 1
+            return
+
         for column_index, field_name in enumerate(self._field_names):
             field_value = field_values.get(field_name)
-            if field_name == "datetime" and field_value:
+            if field_name == "datetime" and isinstance(field_value, datetime.datetime):
                 self._sheet.write_datetime(self._current_row, column_index, field_value)
                 column_width = len(self._timestamp_format) + 2
             else:

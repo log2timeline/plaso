@@ -529,8 +529,10 @@ class TestMRUListExEdgeCases(test_lib.RegistryPluginTestCase):
         key_bad_binary = self._CreateKeyWithMRU(
             "BadBin", mru_data=mru_entry_0, extra_values=[bad_binary_val]
         )
-        with self.assertRaises(ValueError):
-            self._ParseKeyWithPlugin(key_bad_binary, plugin)
+        storage_writer = self._ParseKeyWithPlugin(key_bad_binary, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
     def testShellItemListEdgeCases(self):
         """Tests MRUListExShellItemListWindowsRegistryPlugin edge cases."""

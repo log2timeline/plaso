@@ -62,6 +62,10 @@ class TestPinfoTool:
         if self.check_outdated_exception is not None:
             raise self.check_outdated_exception
 
+    def Close(self):
+        """Closes any open resources."""
+        return
+
     def CompareStores(self):
         """Records a call to CompareStores.
 

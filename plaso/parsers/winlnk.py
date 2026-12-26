@@ -34,6 +34,7 @@ class WinLnkLinkEventData(events.EventData):
       env_var_location (str): environment variables location.
       file_attribute_flags (int): file attribute flags of the linked item.
       file_size (int): size of the linked item.
+      filename (str): relative path of the LNK file.
       icon_location (str): icon location.
       link_target (str): shell item list of the link target.
       local_path (str): local path of the linked item.
@@ -63,6 +64,7 @@ class WinLnkLinkEventData(events.EventData):
         self.env_var_location = None
         self.file_attribute_flags = None
         self.file_size = None
+        self.filename = None
         self.icon_location = None
         self.link_target = None
         self.local_path = None
@@ -183,80 +185,105 @@ class WinLnkParser(interface.FileObjectParser):
             )
             return
 
-        link_target = None
-        if lnk_file.link_target_identifier_data:  # pylint: disable=using-constant-test
-            # TODO: change file_entry.name to display name once it is generated
-            # correctly.
-            display_name = parser_mediator.GetFilename()
-            shell_items_parser = shell_items.ShellItemsParser(display_name)
-            shell_items_parser.ParseByteStream(
-                parser_mediator,
-                lnk_file.link_target_identifier_data,
-                codepage=code_page,
+        try:
+            link_target = None
+            link_target_data = lnk_file.link_target_identifier_data
+            if link_target_data:  # pylint: disable=using-constant-test
+                # TODO: change file_entry.name to display name once it is generated
+                # correctly.
+                display_name = parser_mediator.GetFilename()
+                shell_items_parser = shell_items.ShellItemsParser(display_name)
+                try:
+                    shell_items_parser.ParseByteStream(
+                        parser_mediator,
+                        link_target_data,
+                        codepage=code_page,
+                    )
+                    link_target = shell_items_parser.CopyToPath()
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse shell items with error: {exception!s}."
+                    )
+
+            access_time = lnk_file.get_file_access_time_as_integer()
+            creation_time = lnk_file.get_file_creation_time_as_integer()
+            modification_time = lnk_file.get_file_modification_time_as_integer()
+
+            event_data = WinLnkLinkEventData()
+            event_data.access_time = self._GetDateTime(access_time)
+            event_data.birth_droid_file_identifier = (
+                lnk_file.birth_droid_file_identifier
             )
-            link_target = shell_items_parser.CopyToPath()
-
-        access_time = lnk_file.get_file_access_time_as_integer()
-        creation_time = lnk_file.get_file_creation_time_as_integer()
-        modification_time = lnk_file.get_file_modification_time_as_integer()
-
-        event_data = WinLnkLinkEventData()
-        event_data.access_time = self._GetDateTime(access_time)
-        event_data.birth_droid_file_identifier = lnk_file.birth_droid_file_identifier
-        event_data.birth_droid_volume_identifier = (
-            lnk_file.birth_droid_volume_identifier
-        )
-        event_data.command_line_arguments = self._GetSanitizedPathString(
-            lnk_file.command_line_arguments
-        )
-        event_data.creation_time = self._GetDateTime(creation_time)
-        event_data.description = self._GetSanitizedPathString(lnk_file.description)
-        event_data.drive_serial_number = lnk_file.drive_serial_number
-        event_data.drive_type = lnk_file.drive_type
-        event_data.droid_file_identifier = lnk_file.droid_file_identifier
-        event_data.droid_volume_identifier = lnk_file.droid_volume_identifier
-        event_data.env_var_location = self._GetSanitizedPathString(
-            lnk_file.environment_variables_location
-        )
-        event_data.file_attribute_flags = lnk_file.file_attribute_flags
-        event_data.file_size = lnk_file.file_size
-        event_data.icon_location = self._GetSanitizedPathString(lnk_file.icon_location)
-        event_data.link_target = link_target
-        event_data.local_path = self._GetSanitizedPathString(lnk_file.local_path)
-        event_data.modification_time = self._GetDateTime(modification_time)
-        event_data.network_path = self._GetSanitizedPathString(lnk_file.network_path)
-        event_data.relative_path = self._GetSanitizedPathString(lnk_file.relative_path)
-        event_data.volume_label = lnk_file.volume_label
-        event_data.working_directory = self._GetSanitizedPathString(
-            lnk_file.working_directory
-        )
-        parser_mediator.ProduceEventData(event_data)
-
-        if lnk_file.droid_file_identifier:  # pylint: disable=using-constant-test
-            try:
-                self._ParseDistributedTrackingIdentifier(
-                    parser_mediator, lnk_file.droid_file_identifier, display_name
+            event_data.birth_droid_volume_identifier = (
+                lnk_file.birth_droid_volume_identifier
+            )
+            event_data.command_line_arguments = self._GetSanitizedPathString(
+                lnk_file.command_line_arguments
+            )
+            event_data.creation_time = self._GetDateTime(creation_time)
+            event_data.description = self._GetSanitizedPathString(lnk_file.description)
+            event_data.drive_serial_number = lnk_file.drive_serial_number
+            event_data.drive_type = lnk_file.drive_type
+            event_data.droid_file_identifier = lnk_file.droid_file_identifier
+            event_data.droid_volume_identifier = lnk_file.droid_volume_identifier
+            event_data.env_var_location = self._GetSanitizedPathString(
+                lnk_file.environment_variables_location
+            )
+            event_data.file_attribute_flags = lnk_file.file_attribute_flags
+            event_data.file_size = lnk_file.file_size
+            file_entry = parser_mediator.GetFileEntry()
+            if file_entry and file_entry.path_spec:
+                event_data.filename = parser_mediator.GetRelativePathForPathSpec(
+                    file_entry.path_spec
                 )
-            except (TypeError, ValueError) as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to read droid file identifier with error: {exception!s}."
-                )
+            event_data.icon_location = self._GetSanitizedPathString(
+                lnk_file.icon_location
+            )
+            event_data.link_target = link_target
+            event_data.local_path = self._GetSanitizedPathString(lnk_file.local_path)
+            event_data.modification_time = self._GetDateTime(modification_time)
+            event_data.network_path = self._GetSanitizedPathString(
+                lnk_file.network_path
+            )
+            event_data.relative_path = self._GetSanitizedPathString(
+                lnk_file.relative_path
+            )
+            event_data.volume_label = lnk_file.volume_label
+            event_data.working_directory = self._GetSanitizedPathString(
+                lnk_file.working_directory
+            )
+            parser_mediator.ProduceEventData(event_data)
 
-        if (
-            lnk_file.birth_droid_file_identifier
-            and lnk_file.birth_droid_file_identifier != lnk_file.droid_file_identifier
-        ):
-            try:
-                self._ParseDistributedTrackingIdentifier(
-                    parser_mediator, lnk_file.birth_droid_file_identifier, display_name
-                )
-            except (TypeError, ValueError) as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to read birth droid file identifier with error: "
-                    f"{exception!s}."
-                )
+            if lnk_file.droid_file_identifier:  # pylint: disable=using-constant-test
+                try:
+                    self._ParseDistributedTrackingIdentifier(
+                        parser_mediator, lnk_file.droid_file_identifier, display_name
+                    )
+                except (TypeError, ValueError) as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to read droid file identifier with error: "
+                        f"{exception!s}."
+                    )
 
-        lnk_file.close()
+            if (
+                lnk_file.birth_droid_file_identifier
+                and lnk_file.birth_droid_file_identifier
+                != lnk_file.droid_file_identifier
+            ):
+                try:
+                    self._ParseDistributedTrackingIdentifier(
+                        parser_mediator,
+                        lnk_file.birth_droid_file_identifier,
+                        display_name,
+                    )
+                except (TypeError, ValueError) as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to read birth droid file identifier with error: "
+                        f"{exception!s}."
+                    )
+
+        finally:
+            lnk_file.close()
 
 
 manager.ParsersManager.RegisterParser(WinLnkParser)

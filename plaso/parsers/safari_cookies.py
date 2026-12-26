@@ -54,6 +54,8 @@ class BinaryCookieParser(
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "safari_cookies.yaml")
 
+    _MAXIMUM_FILE_SIZE = 64 * 1024 * 1024
+
     def _ParseCString(self, page_data, string_offset):
         """Parses a C string from the page data.
 
@@ -193,7 +195,6 @@ class BinaryCookieParser(
           file_object (dfvfs.FileIO): file-like object to be parsed.
 
         Raises:
-          ParseError: when the page sizes array cannot be parsed.
           WrongParser: when the file cannot be parsed, this will signal
               the event extractor to apply other parsers.
         """
@@ -209,10 +210,15 @@ class BinaryCookieParser(
             )
 
         file_offset = file_header_data_size
+        file_size = file_object.get_size()
 
         # TODO: move page sizes array into file header, this will require dtFabric
         # to compare signature as part of data map.
         page_sizes_data_size = file_header.number_of_pages * 4
+        if page_sizes_data_size > file_size - file_offset:
+            raise errors.WrongParser(
+                f"Invalid number of pages: {file_header.number_of_pages:d}."
+            )
 
         page_sizes_data = file_object.read(page_sizes_data_size)
 
@@ -226,7 +232,7 @@ class BinaryCookieParser(
                 page_sizes_data, file_offset, page_sizes_map, context=context
             )
         except (ValueError, errors.ParseError) as exception:
-            raise errors.ParseError(
+            raise errors.WrongParser(
                 f"Unable to map page sizes data at offset: 0x{file_offset:08x} "
                 f"with error: {exception!s}"
             )
@@ -237,12 +243,25 @@ class BinaryCookieParser(
             if parser_mediator.abort:
                 break
 
+            if page_size > file_size - file_offset:
+                parser_mediator.ProduceWarning(
+                    f"invalid page size: {page_size:d} for page: {page_number:d}"
+                )
+                break
+
             page_data = file_object.read(page_size)
             if len(page_data) != page_size:
                 parser_mediator.ProduceWarning(f"unable to read page: {page_number:d}")
                 break
 
-            self._ParsePage(parser_mediator, file_offset, page_data)
+            try:
+                self._ParsePage(parser_mediator, file_offset, page_data)
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse page: {page_number:d} with error: {exception!s}"
+                )
+                file_offset += page_size
+                continue
 
             file_offset += page_size
 

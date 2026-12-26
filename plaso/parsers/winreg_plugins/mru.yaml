@@ -15,6 +15,7 @@ attributes:
 name: uint16
 type: integer
 attributes:
+  byte_order: little-endian
   format: unsigned
   size: 2
   units: bytes
@@ -22,6 +23,7 @@ attributes:
 name: int32
 type: integer
 attributes:
+  byte_order: little-endian
   format: signed
   size: 4
   units: bytes

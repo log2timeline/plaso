@@ -45,7 +45,10 @@ class FakeStorageWriter(writer.StorageWriter):
         event_data = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_DATA, self._first_written_event_data_index
         )
-        self._written_event_data_index = self._first_written_event_data_index + 1
+        if event_data:
+            self._written_event_data_index = self._first_written_event_data_index + 1
+        else:
+            self._written_event_data_index = self._first_written_event_data_index
         return event_data
 
     def GetNextWrittenEventData(self):
@@ -63,7 +66,8 @@ class FakeStorageWriter(writer.StorageWriter):
         event_data = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_DATA, self._written_event_data_index
         )
-        self._written_event_data_index += 1
+        if event_data:
+            self._written_event_data_index += 1
         return event_data
 
     def GetFirstWrittenEventSource(self):
@@ -84,7 +88,12 @@ class FakeStorageWriter(writer.StorageWriter):
         event_source = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_SOURCE, self._first_written_event_source_index
         )
-        self._written_event_source_index = self._first_written_event_source_index + 1
+        if event_source:
+            self._written_event_source_index = (
+                self._first_written_event_source_index + 1
+            )
+        else:
+            self._written_event_source_index = self._first_written_event_source_index
         return event_source
 
     def GetNextWrittenEventSource(self):
@@ -102,7 +111,8 @@ class FakeStorageWriter(writer.StorageWriter):
         event_source = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_SOURCE, self._written_event_source_index
         )
-        self._written_event_source_index += 1
+        if event_source:
+            self._written_event_source_index += 1
         return event_source
 
     def Open(self, **unused_kwargs):

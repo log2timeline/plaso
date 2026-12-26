@@ -40,7 +40,6 @@ class OperaTypedParserTest(test_lib.ParserTestCase):
             "last_typed_time": "2013-11-11T23:45:27+00:00",
             "url": "plaso.kiddaland.net",
         }
-
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
@@ -74,7 +73,6 @@ class OperaTypedParserTest(test_lib.ParserTestCase):
         parser.ParseFileObject(
             parser_mediator, self._CreateFileObject("typed.xml", malformed_xml)
         )
-
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
@@ -94,6 +92,8 @@ class _TestOperaGlobalHistoryParser(opera.OperaGlobalHistoryParser):
 
 class OperaGlobalParserTest(test_lib.ParserTestCase):
     """Tests for the Opera Global History parser."""
+
+    # pylint: disable=protected-access
 
     def testParseFile(self):
         """Read a history file and run a few tests."""
@@ -125,7 +125,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
                 "karl_bretaprins_faer_ellilifeyri/"
             ),
         }
-
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
         self.CheckEventData(event_data, expected_event_values)
 
@@ -139,7 +138,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
             file_object = self._CreateFileObject("global_history.dat", data)
             return text_file.TextFile(file_object, encoding="utf-8")
 
-        # pylint: disable=protected-access
         # Invalid UTF-8 in title, url, timestamp, popularity_index.
         self.assertFalse(
             parser._ParseRecord(parser_mediator, _MakeTextFile(b"\xff\xfe\n"))
@@ -159,7 +157,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
                 _MakeTextFile(b"Title\nhttp://example.com\n1384209946\n\xff\xfe\n"),
             )
         )
-
         # Invalid timestamp integer.
         self.assertTrue(
             parser._ParseRecord(
@@ -167,14 +164,13 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
                 _MakeTextFile(b"Title\nhttp://example.com\nnot_int\n1\n"),
             )
         )
-
-        # Invalid popularity_index integer (produces warning before TypeError).
-        with self.assertRaises(TypeError):
+        # Invalid popularity_index integer produces warning.
+        self.assertTrue(
             parser._ParseRecord(
                 parser_mediator,
                 _MakeTextFile(b"Title\nhttp://example.com\n1384209946\nnot_int\n"),
             )
-
+        )
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
@@ -192,7 +188,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
 
         long_line = b"a" * 512 + b"\n"
 
-        # pylint: disable=protected-access
         self.assertFalse(
             parser._ParseAndValidateRecord(
                 parser_mediator,
@@ -223,7 +218,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
                 _MakeTextFile(b"Title\nhttp://example.com\n1384209946\nnot_int\n"),
             )
         )
-
         # Valid first record with distinct title, negative popularity index,
         # and fallback to parser_mediator.GetCodePage() when _ENCODING is None.
         valid_record = b"Custom Title\nhttp://example.com\n1384209946\n-1\n"
@@ -232,7 +226,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
             parser_mediator,
             self._CreateFileObject("global_history.dat", valid_record),
         )
-
         # Valid first record with non-negative popularity index ("Last Visit").
         self.assertTrue(
             parser._ParseAndValidateRecord(
@@ -242,7 +235,6 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
                 ),
             )
         )
-
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
@@ -257,6 +249,10 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
                 "url": "http://example.com",
             },
         )
+
+        # Malformed bracketed IPv6 URL returns False instead of raising ValueError.
+        self.assertFalse(parser._IsValidUrl("http://[invalid/"))
+        self.assertFalse(parser._IsValidUrl("// comment [note]"))
 
 
 if __name__ == "__main__":

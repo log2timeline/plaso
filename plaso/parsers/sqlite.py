@@ -1,6 +1,7 @@
 """SQLite parser."""
 
 import os
+import shutil
 import sqlite3
 import tempfile
 
@@ -83,6 +84,12 @@ class SQLiteCache(plugins.BasePluginCache):
 
         setattr(self, attribute_name, attribute_value)
 
+    def ClearQueryResults(self):
+        """Clears cached query results while preserving row caches."""
+        for attribute_name in list(self.__dict__):
+            if attribute_name != "_row_caches":
+                delattr(self, attribute_name)
+
     def GetRowCache(self, query):
         """Retrieves the row cache for a specific query.
 
@@ -130,6 +137,7 @@ class SQLiteDatabase:
         super().__init__()
         self._database = None
         self._filename = filename
+        self._temp_db_directory = ""
         self._temp_db_file_path = ""
         self._temporary_directory = temporary_directory
         self._temp_wal_file_path = ""
@@ -162,26 +170,18 @@ class SQLiteDatabase:
             self._database.close()
             self._database = None
 
-        if os.path.exists(self._temp_db_file_path):
+        if self._temp_db_directory and os.path.exists(self._temp_db_directory):
             try:
-                os.remove(self._temp_db_file_path)
+                shutil.rmtree(self._temp_db_directory)
             except OSError as exception:
                 logger.warning(
-                    f"Unable to remove temporary copy: {self._temp_db_file_path:s} of "
-                    f"SQLite database: {self._filename:s} with error: {exception!s}"
+                    f"Unable to remove temporary directory: "
+                    f"{self._temp_db_directory:s} of SQLite database: "
+                    f"{self._filename:s} with error: {exception!s}"
                 )
 
+        self._temp_db_directory = ""
         self._temp_db_file_path = ""
-
-        if os.path.exists(self._temp_wal_file_path):
-            try:
-                os.remove(self._temp_wal_file_path)
-            except OSError as exception:
-                logger.warning(
-                    f"Unable to remove temporary copy: {self._temp_wal_file_path:s} of "
-                    f"SQLite database: {self._filename:s} with error: {exception!s}"
-                )
-
         self._temp_wal_file_path = ""
 
     def Open(self, file_object, wal_file_object=None):
@@ -218,46 +218,41 @@ class SQLiteDatabase:
         # http://apidoc.apsw.googlecode.com/hg/example.html#example-vfs
         # Until then, just copy the file into a tempfile and parse it.
 
-        with tempfile.NamedTemporaryFile(
-            delete=False, dir=self._temporary_directory
-        ) as temporary_file:
-            try:
-                self._CopyFileObjectToTemporaryFile(file_object, temporary_file)
-                self._temp_db_file_path = temporary_file.name
-
-            except OSError:
-                os.remove(temporary_file.name)
-                raise
-
-        if wal_file_object:
-            # Create WAL file using same filename so it is available for
-            # sqlite3.connect()
-            temporary_filename = f"{self._temp_db_file_path:s}-wal"
-
-            # Restrict the permissions of the temporary WAL copy to the current
-            # user, consistent with the temporary database copy that
-            # tempfile.NamedTemporaryFile creates with mode 0600.
+        self._temp_db_directory = tempfile.mkdtemp(dir=self._temporary_directory)
+        opened = False
+        try:
+            self._temp_db_file_path = os.path.join(self._temp_db_directory, "database")
             file_descriptor = os.open(
-                temporary_filename, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+                self._temp_db_file_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
             )
             with os.fdopen(file_descriptor, "wb") as temporary_file:
-                try:
+                self._CopyFileObjectToTemporaryFile(file_object, temporary_file)
+
+            if wal_file_object:
+                # Create WAL file using same filename so it is available for
+                # sqlite3.connect()
+                self._temp_wal_file_path = f"{self._temp_db_file_path:s}-wal"
+
+                file_descriptor = os.open(
+                    self._temp_wal_file_path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                    0o600,
+                )
+                with os.fdopen(file_descriptor, "wb") as temporary_file:
                     self._CopyFileObjectToTemporaryFile(wal_file_object, temporary_file)
-                    self._temp_wal_file_path = temporary_filename
 
-                except OSError:
-                    os.remove(temporary_filename)
-                    raise
-
-        self._database = sqlite3.connect(self._temp_db_file_path)
-        try:
+            self._database = sqlite3.connect(self._temp_db_file_path)
             self._database.row_factory = sqlite3.Row
             cursor = self._database.cursor()
 
             sql_results = cursor.execute(self.SCHEMA_QUERY)
 
             self.schema = {
-                table_name: " ".join(query.split()) for table_name, query in sql_results
+                table_name: " ".join(query.split())
+                for table_name, query in sql_results
+                if query
             }
             for table_name in self.schema.keys():
                 self.columns_per_table.setdefault(table_name, [])
@@ -273,23 +268,18 @@ class SQLiteDatabase:
                 for pragma_result in pragma_results:
                     self.columns_per_table[table_name].append(pragma_result["name"])
 
+            opened = True
+
         except sqlite3.DatabaseError as exception:
-            self._database.close()
-            self._database = None
-
-            if os.path.exists(self._temp_db_file_path):
-                os.remove(self._temp_db_file_path)
-            self._temp_db_file_path = ""
-
-            if os.path.exists(self._temp_wal_file_path):
-                os.remove(self._temp_wal_file_path)
-            self._temp_wal_file_path = ""
-
             logger.debug(
                 f"Unable to parse SQLite database: {self._filename:s} with error: "
                 f"{exception!s}"
             )
             raise
+
+        finally:
+            if not opened:
+                self.Close()
 
     def Query(self, query):
         """Queries the database.
@@ -362,6 +352,8 @@ class SQLiteParser(interface.FileEntryParser):
                 f"unable to open SQLite database and WAL with error: {exception!s}"
             )
             return None, None
+        finally:
+            wal_file_object.close()
 
         return database_wal, wal_file_entry
 
@@ -440,55 +432,70 @@ class SQLiteParser(interface.FileEntryParser):
         )
 
         file_object = file_entry.GetFileObject()
-        try:
-            database.Open(file_object)
+        if not file_object:
+            return
 
-        except (OSError, ValueError, sqlite3.DatabaseError) as exception:
-            parser_mediator.ProduceWarning(
-                f"unable to open SQLite database with error: {exception!s}"
+        try:
+            try:
+                database.Open(file_object)
+
+            except (OSError, ValueError, sqlite3.DatabaseError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to open SQLite database with error: {exception!s}"
+                )
+                return
+
+            # Create a cache in which the resulting tables are cached.
+            cache = SQLiteCache()
+
+            display_name = parser_mediator.GetDisplayName(file_entry=file_entry)
+
+            try:
+                for plugin in self._plugins_per_name.values():
+                    if parser_mediator.abort:
+                        break
+                    self._ParseFileEntryWithPlugin(
+                        parser_mediator, plugin, database, display_name, cache
+                    )
+            finally:
+                database.Close()
+
+            if parser_mediator.abort:
+                return
+
+            database_wal, wal_file_entry = self._OpenDatabaseWithWAL(
+                parser_mediator, file_entry, file_object, filename
             )
-            return
+            if not database_wal:
+                return
 
-        # Create a cache in which the resulting tables are cached.
-        cache = SQLiteCache()
+            # Note that SetFileEntry will reset the current event data stream in
+            # the parser mediator.
+            parser_mediator.SetFileEntry(wal_file_entry)
 
-        display_name = parser_mediator.GetDisplayName(file_entry=file_entry)
+            try:
+                event_data_stream = events.EventDataStream()
+                event_data_stream.path_spec = wal_file_entry.path_spec
 
-        try:
-            for plugin in self._plugins_per_name.values():
-                self._ParseFileEntryWithPlugin(
-                    parser_mediator, plugin, database, display_name, cache
-                )
+                parser_mediator.ProduceEventDataStream(event_data_stream)
+
+                # Clear cached query results so lookup tables refresh against the
+                # WAL database while preserving row caches to avoid duplicate rows.
+                cache.ClearQueryResults()
+
+                display_name = parser_mediator.GetDisplayName(file_entry=wal_file_entry)
+
+                for plugin in self._plugins_per_name.values():
+                    if parser_mediator.abort:
+                        break
+                    self._ParseFileEntryWithPlugin(
+                        parser_mediator, plugin, database_wal, display_name, cache
+                    )
+            finally:
+                database_wal.Close()
+                parser_mediator.SetFileEntry(file_entry)
         finally:
-            database.Close()
-
-        database_wal, wal_file_entry = self._OpenDatabaseWithWAL(
-            parser_mediator, file_entry, file_object, filename
-        )
-        if not database_wal:
-            return
-
-        # Note that SetFileEntry will reset the current event data stream in
-        # the parser mediator.
-        parser_mediator.SetFileEntry(wal_file_entry)
-
-        event_data_stream = events.EventDataStream()
-        event_data_stream.path_spec = wal_file_entry.path_spec
-
-        parser_mediator.ProduceEventDataStream(event_data_stream)
-
-        # Create a cache in which the resulting tables are cached.
-        cache = SQLiteCache()
-
-        display_name = parser_mediator.GetDisplayName(file_entry=wal_file_entry)
-
-        try:
-            for plugin in self._plugins_per_name.values():
-                self._ParseFileEntryWithPlugin(
-                    parser_mediator, plugin, database_wal, display_name, cache
-                )
-        finally:
-            database_wal.Close()
+            file_object.close()
 
 
 manager.ParsersManager.RegisterParser(SQLiteParser)

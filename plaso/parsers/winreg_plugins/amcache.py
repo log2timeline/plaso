@@ -146,8 +146,6 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
 
     _AMCACHE_P_INSTALLATION_TIME = "a"
 
-    _AMCACHE_P_FILES = "Files"
-
     # Date and time string formatted as: "MM/DD/YYYY hh:mm:ss"
     # for example "04/07/2014 15:18:49"
     # TODO: determine if this is true for other locales.
@@ -204,7 +202,7 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         except dfwinreg_errors.WinRegistryValueError as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to retrieve value data of type: "
-                f"{registry_value.data_type_string,:s} as object from value: "
+                f"{registry_value.data_type_string:s} as object from value: "
                 f"{value_name:s} in key: {key_path:s} with error: {exception!s}"
             )
             value_object = None
@@ -376,7 +374,11 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             value_data = self._GetValueDataAsObject(
                 parser_mediator, file_reference_key.path, value_name, value
             )
-            if attribute_name == "sha1" and value_data.startswith("0000"):
+            if (
+                attribute_name == "sha1"
+                and isinstance(value_data, str)
+                and value_data.startswith("0000")
+            ):
                 # Strip off the 4 leading zero's from the sha1 hash.
                 value_data = value_data[4:]
 
@@ -386,33 +388,59 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             self._AMCACHE_ENTRY_WRITE_TIME
         )
         if write_time_value:
-            timestamp = write_time_value.GetDataAsObject()
-            event_data.last_written_time = dfdatetime_filetime.Filetime(
-                timestamp=timestamp
+            timestamp = self._GetValueDataAsObject(
+                parser_mediator,
+                file_reference_key.path,
+                self._AMCACHE_ENTRY_WRITE_TIME,
+                write_time_value,
             )
+            if isinstance(timestamp, int) and not isinstance(timestamp, bool):
+                event_data.last_written_time = dfdatetime_filetime.Filetime(
+                    timestamp=timestamp
+                )
 
         creation_time_value = file_reference_key.GetValueByName(
             self._AMCACHE_FILE_CREATION_TIME
         )
         if creation_time_value:
-            timestamp = creation_time_value.GetDataAsObject()
-            event_data.file_creation_time = dfdatetime_filetime.Filetime(
-                timestamp=timestamp
+            timestamp = self._GetValueDataAsObject(
+                parser_mediator,
+                file_reference_key.path,
+                self._AMCACHE_FILE_CREATION_TIME,
+                creation_time_value,
             )
+            if isinstance(timestamp, int) and not isinstance(timestamp, bool):
+                event_data.file_creation_time = dfdatetime_filetime.Filetime(
+                    timestamp=timestamp
+                )
 
         modification_time_value = file_reference_key.GetValueByName(
             self._AMCACHE_FILE_MODIFICATION_TIME
         )
         if modification_time_value:
-            timestamp = modification_time_value.GetDataAsObject()
-            event_data.file_modification_time = dfdatetime_filetime.Filetime(
-                timestamp=timestamp
+            timestamp = self._GetValueDataAsObject(
+                parser_mediator,
+                file_reference_key.path,
+                self._AMCACHE_FILE_MODIFICATION_TIME,
+                modification_time_value,
             )
+            if isinstance(timestamp, int) and not isinstance(timestamp, bool):
+                event_data.file_modification_time = dfdatetime_filetime.Filetime(
+                    timestamp=timestamp
+                )
 
         link_time_value = file_reference_key.GetValueByName(self._AMCACHE_LINK_TIME)
         if link_time_value:
-            timestamp = link_time_value.GetDataAsObject()
-            event_data.link_time = dfdatetime_posix_time.PosixTime(timestamp=timestamp)
+            timestamp = self._GetValueDataAsObject(
+                parser_mediator,
+                file_reference_key.path,
+                self._AMCACHE_LINK_TIME,
+                link_time_value,
+            )
+            if isinstance(timestamp, int) and not isinstance(timestamp, bool):
+                event_data.link_time = dfdatetime_posix_time.PosixTime(
+                    timestamp=timestamp
+                )
 
         parser_mediator.ProduceEventData(event_data)
 
@@ -452,10 +480,16 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             self._AMCACHE_P_INSTALLATION_TIME
         )
         if installation_time_value:
-            timestamp = installation_time_value.GetDataAsObject()
-            event_data.installation_time = dfdatetime_posix_time.PosixTime(
-                timestamp=timestamp
+            timestamp = self._GetValueDataAsObject(
+                parser_mediator,
+                program_key.path,
+                self._AMCACHE_P_INSTALLATION_TIME,
+                installation_time_value,
             )
+            if isinstance(timestamp, int) and not isinstance(timestamp, bool):
+                event_data.installation_time = dfdatetime_posix_time.PosixTime(
+                    timestamp=timestamp
+                )
 
         parser_mediator.ProduceEventData(event_data)
 

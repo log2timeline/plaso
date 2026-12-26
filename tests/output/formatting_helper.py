@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the output module field formatting helper."""
 
+import datetime
 import unittest
 
 from acstore.containers import interface as containers_interface
@@ -853,6 +854,16 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
         )
         self.assertEqual(zone_string, "-")
 
+        # Test UTC timestamp during US DST spring-forward local gap
+        # (2020-03-08 02:30:00Z is 2020-03-07 21:30:00 EST in America/New_York).
+        output_mediator.SetTimeZone("America/New_York")
+        event.date_time = None
+        event.timestamp = 1583634600000000
+        zone_string = test_helper._FormatTimeZone(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(zone_string, "EST")
+
     def testFormatValues(self):
         """Tests the _FormatValues function."""
         output_mediator = self._CreateOutputMediator()
@@ -974,6 +985,30 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
             ),
             "42",
         )
+
+        # Binary Windows Registry values must format cleanly without TypeError.
+        reg_event_data = events.EventData(data_type="windows:registry:key_value")
+        reg_event_data.values = [("BinVal", "REG_BINARY", b"\x01\x02\x03")]
+        self.assertEqual(
+            test_helper._FormatValues(output_mediator, event, reg_event_data, None),
+            "BinVal: [REG_BINARY] (3 bytes)",
+        )
+
+        # Historical LMT timezone with 9-char offset (+00:19:32) must not truncate.
+        output_mediator._time_zone = datetime.timezone(
+            datetime.timedelta(minutes=19, seconds=32)
+        )
+        event_1900, event_data_1900, _ = containers_test_lib.CreateEventFromValues(
+            {
+                "data_type": "test:event",
+                "timestamp": "1900-01-01 00:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            }
+        )
+        formatted_dt = test_helper._FormatDateTime(
+            output_mediator, event_1900, event_data_1900, None
+        )
+        self.assertEqual(formatted_dt, "1900-01-01T00:19:32.000000+00:19:32")
 
     def testGetFormattedFieldWithCachedFieldValues(self):
         """Tests the GetFormattedField function with cached field values."""

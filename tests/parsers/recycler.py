@@ -198,14 +198,14 @@ class WinRecyclerInfo2ParserTest(test_lib.ParserTestCase):
         """Tests INFO2 edge cases, short filename, and error handling."""
         parser = recycler.WinRecyclerInfo2Parser()
 
-        # Filename not starting with INFO2 returns without events.
+        # Filename not starting with INFO2 raises WrongParser.
         storage_writer = self._CreateStorageWriter()
         file_entry, file_object = self._CreateFileEntryAndObject("OTHER", b"\x00" * 20)
         parser_mediator = self._CreateParserMediator(
             storage_writer, file_entry=file_entry
         )
-        parser.Parse(parser_mediator, file_object)
-        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
 
         # Truncated INFO2 file header raises WrongParser.
         storage_writer = self._CreateStorageWriter()

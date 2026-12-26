@@ -160,8 +160,13 @@ class OperatingSystemArtifact(ArtifactAttributeContainer):
 
         if "windows" in product_lower_case:
             segment_index = product_lower_case.index("windows") + 1
-            if product_lower_case[segment_index] in ("(r)", "server", "web"):
+            while segment_index < number_of_segments and product_lower_case[
+                segment_index
+            ] in ("(r)", "server", "web"):
                 segment_index += 1
+
+            if segment_index >= number_of_segments:
+                return None
 
             product_version = product[segment_index]
 
@@ -361,7 +366,7 @@ class PathArtifact(ArtifactAttributeContainer):
           bool: True if the path are not equal to other.
         """
         if not isinstance(other, str):
-            return False
+            return True
 
         other_path_segments = self._SplitPath(other, self.path_segment_separator)
         return self.path_segments != other_path_segments

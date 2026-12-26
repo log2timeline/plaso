@@ -251,7 +251,9 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         self.assertEqual(parser._FormatDataToken(data_token)["data"], "0aff")
 
         in_addr_ex_v4 = types.SimpleNamespace(net_type=4, ip_address=[127, 0, 0, 1])
-        self.assertEqual(parser._FormatInAddrExToken(in_addr_ex_v4)["protocols"], "PUP")
+        formatted_in_addr_ex_v4 = parser._FormatInAddrExToken(in_addr_ex_v4)
+        self.assertEqual(formatted_in_addr_ex_v4["protocols"], "PUP")
+        self.assertEqual(formatted_in_addr_ex_v4["address"], "127.0.0.1")
 
         in_addr_ex_v6 = types.SimpleNamespace(net_type=16, ip_address=[0] * 15 + [1])
         self.assertTrue(
@@ -270,12 +272,8 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(parser._FormatIPCPermToken(ipc_perm_token)["user_id"], 1)
 
-        groups_token = types.SimpleNamespace(
-            number_of_groups=2, groups=["wheel", "staff"]
-        )
-        self.assertEqual(
-            parser._FormatGroupsToken(groups_token)["groups"], "wheel, staff"
-        )
+        groups_token = types.SimpleNamespace(number_of_groups=2, groups=[0, 20])
+        self.assertEqual(parser._FormatGroupsToken(groups_token)["groups"], "0, 20")
 
         exec_args_token = types.SimpleNamespace(
             number_of_strings=2, strings=["/bin/ls", "-la"]
@@ -296,14 +294,14 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         self.assertTrue(formatted_socket_ex["to"].endswith("0002"))
 
         sockinet32 = types.SimpleNamespace(
-            socket_family=2, port_number=80, ip_address=[10, 0, 0, 1]
+            socket_family=2, local_port=80, local_ip_address=[10, 0, 0, 1]
         )
         self.assertEqual(
             parser._FormatSocketInet32Token(sockinet32)["address"], "10.0.0.1"
         )
 
         sockinet128 = types.SimpleNamespace(
-            socket_family=26, port_number=443, ip_address=[0] * 15 + [1]
+            socket_family=26, local_port=443, local_ip_address=[0] * 15 + [1]
         )
         self.assertTrue(
             parser._FormatSocketInet128Token(sockinet128)["address"].endswith("0001")

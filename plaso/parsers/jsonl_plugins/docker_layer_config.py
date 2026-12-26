@@ -49,6 +49,8 @@ class DockerLayerConfigurationJSONLPlugin(interface.JSONLPlugin):
         file_system = file_entry.GetFileSystem()
 
         path_segments = file_system.SplitPath(file_entry.path_spec.location)
+        if len(path_segments) < 2:
+            return None
         # TODO: validate format of layer identifier.
         return path_segments[-2]
 
@@ -62,13 +64,14 @@ class DockerLayerConfigurationJSONLPlugin(interface.JSONLPlugin):
         """
         command = None
         container_configuration = self._GetJSONValue(json_dict, "container_config")
-        if container_configuration:
+        if isinstance(container_configuration, dict):
             command_arguments = self._GetJSONValue(container_configuration, "Cmd")
-            if command_arguments:
+            if isinstance(command_arguments, list):
                 command = " ".join(
                     [
                         command_argument.replace("\t", "").strip()
                         for command_argument in command_arguments
+                        if isinstance(command_argument, str)
                     ]
                 )
 

@@ -381,6 +381,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 else:
                     # We reached the maximum size of the time slice and don't need to
                     # include other entries.
+                    time_slice_buffer.Append((event, event_data, event_data_stream))
                     self._events_status.number_of_filtered_events += 1
                     forward_entries = 0
 
@@ -413,7 +414,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                             resolve_event_tag=resolve_event_tag,
                         )
                         self._number_of_consumed_events += 1
-                        self._events_status.number_of_filtered_events += 1
+                        self._events_status.number_of_filtered_events -= 1
                         self._events_status.number_of_events_from_time_slice += 1
 
                     forward_entries = 1
@@ -434,7 +435,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 if (
                     filter_match == True
                     and filter_limit
-                    and filter_limit == self._number_of_consumed_events
+                    and self._number_of_consumed_events >= filter_limit
                 ):
                     break
 
@@ -448,7 +449,10 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 )
 
         self._FlushExportBuffer(
-            storage_reader, output_module, resolve_event_tag=resolve_event_tag
+            storage_reader,
+            output_module,
+            deduplicate_events=deduplicate_events,
+            resolve_event_tag=resolve_event_tag,
         )
 
     def _FlushExportBuffer(
@@ -724,13 +728,12 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
+            self._StopProfiling()
 
         output_module.WriteFooter()
 
         # Update the status view one last time.
         self._UpdateStatus()
-
-        self._StopProfiling()
 
         # Reset values.
         self._events_status = None

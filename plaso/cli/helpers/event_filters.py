@@ -119,7 +119,7 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
 
             try:
                 filter_object.CompileFilter(filter_expression)
-            except errors.ParseError as exception:
+            except (errors.ParseError, ValueError) as exception:
                 raise errors.BadConfigOption(
                     f"Unable to compile filter expression with error: {exception!s}"
                 )
@@ -127,6 +127,12 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
         time_slice_event_time_string = getattr(options, "slice", None)
         time_slice_duration = getattr(options, "slice_size", 5)
         use_time_slicer = getattr(options, "slicer", False)
+
+        if time_slice_duration is not None and time_slice_duration <= 0:
+            raise errors.BadConfigOption(
+                f"Invalid time slice size: {time_slice_duration:d}, value must be "
+                f"greater than 0."
+            )
 
         # The slice and slicer cannot be set at the same time.
         if time_slice_event_time_string and use_time_slicer:

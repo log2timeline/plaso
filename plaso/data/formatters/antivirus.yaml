@@ -253,7 +253,7 @@ message:
 - 'Action2: {action2_map}'
 - 'Description: {description}'
 - 'Scan ID: {scan_identifier}'
-- 'Event Data: {event_data}'
+- 'Event Data: {event_fields}'
 - 'Remote Machine: {remote_machine}'
 - 'Remote IP: {remote_ip_address}'
 separator: '; '
@@ -336,7 +336,7 @@ short_message:
 - '{url}'
 - '{group_name}'
 short_source: 'LOG'
-source: 'Trend Micro Office Scan Virus Detection Log'
+source: 'Trend Micro Office Scan Web Reputation Log'
 ---
 type: 'conditional'
 data_type: 'sophos:av:log'

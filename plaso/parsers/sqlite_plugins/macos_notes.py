@@ -84,15 +84,15 @@ class MacOSNotesPlugin(interface.SQLitePlugin):
                 "ZNOTE.ZDATECREATED AS timestamp, "
                 "ZNOTE.ZDATEEDITED AS last_modified_time, "
                 "ZNOTE.ZTITLE as title "
-                "FROM ZNOTEBODY, ZNOTE WHERE ZNOTEBODY.Z_PK = ZNOTE.Z_PK"
+                "FROM ZNOTEBODY, ZNOTE WHERE ZNOTEBODY.Z_PK = ZNOTE.ZBODY"
             ),
             "ParseZHTMLSTRINGRow",
         )
     ]
 
     REQUIRED_STRUCTURE = {
-        "ZNOTEBODY": frozenset(["ZHTMLSTRING"]),
-        "ZNOTE": frozenset(["ZDATECREATED", "ZDATEEDITED", "ZTITLE"]),
+        "ZNOTEBODY": frozenset(["Z_PK", "ZHTMLSTRING"]),
+        "ZNOTE": frozenset(["ZBODY", "ZDATECREATED", "ZDATEEDITED", "ZTITLE"]),
     }
 
     SCHEMAS = [
@@ -174,8 +174,10 @@ class MacOSNotesPlugin(interface.SQLitePlugin):
 
         zhtmlstring = self._GetRowValue(query_hash, row, "zhtmlstring")
 
-        text_extractor = _ZHTMLStringTextExtractor()
-        text = text_extractor.ExtractText(zhtmlstring)
+        text = None
+        if isinstance(zhtmlstring, str) and zhtmlstring:
+            text_extractor = _ZHTMLStringTextExtractor()
+            text = text_extractor.ExtractText(zhtmlstring)
 
         event_data = MacOSNotesEventData()
         event_data.creation_time = self._GetCocoaTimeRowValue(

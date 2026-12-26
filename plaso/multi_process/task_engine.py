@@ -243,12 +243,23 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
           OSError: if a SQLite task storage file cannot be removed.
         """
         if task_storage_format == definitions.STORAGE_FORMAT_REDIS:
+            if not self._redis_client:
+                return
+
             redis_hash_pattern = f"{task.session_identifier:s}-{task.identifier:s}-*"
 
-            for redis_hash_name in self._redis_client.keys(redis_hash_pattern):
+            for redis_hash_name in self._redis_client.scan_iter(
+                match=redis_hash_pattern
+            ):
                 self._redis_client.delete(redis_hash_name)
 
+            merge_hash_name = self._GetMergeTaskStorageRedisHashName(task)
+            self._redis_client.hdel(merge_hash_name, task.identifier)
+
         elif task_storage_format == definitions.STORAGE_FORMAT_SQLITE:
+            if not self._merge_task_storage_path:
+                return
+
             merge_storage_file_path = self._GetMergeTaskStorageFilePath(
                 task_storage_format, task
             )
@@ -276,8 +287,15 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
         if task_storage_format == definitions.STORAGE_FORMAT_REDIS:
             redis_hash_pattern = f"{task.session_identifier:s}-{task.identifier:s}-*"
 
-            for redis_hash_name in self._redis_client.keys(redis_hash_pattern):
+            for redis_hash_name in self._redis_client.scan_iter(
+                match=redis_hash_pattern
+            ):
                 self._redis_client.delete(redis_hash_name)
+
+            processed_hash_name = self._GetProcessedRedisHashName(
+                task.session_identifier
+            )
+            self._redis_client.hdel(processed_hash_name, task.identifier)
 
         elif task_storage_format == definitions.STORAGE_FORMAT_SQLITE:
             processed_storage_file_path = self._GetProcessedStorageFilePath(task)
@@ -337,27 +355,43 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
           abort (Optional[bool]): True to indicate the stop is issued on abort.
         """
         if task_storage_format == definitions.STORAGE_FORMAT_REDIS:
-            redis_hash_pattern = f"{session_identifier:s}-*"
+            if self._redis_client:
+                redis_hash_pattern = f"{session_identifier:s}-*"
 
-            for redis_hash_name in self._redis_client.keys(redis_hash_pattern):
-                self._redis_client.delete(redis_hash_name)
-
-            self._redis_client = None
+                try:
+                    for redis_hash_name in self._redis_client.scan_iter(
+                        match=redis_hash_pattern
+                    ):
+                        self._redis_client.delete(redis_hash_name)
+                finally:
+                    close_method = getattr(self._redis_client, "close", None)
+                    if close_method:
+                        close_method()
+                    connection_pool = getattr(
+                        self._redis_client, "connection_pool", None
+                    )
+                    if connection_pool:
+                        connection_pool.disconnect()
+                    self._redis_client = None
 
         elif task_storage_format == definitions.STORAGE_FORMAT_SQLITE:
-            if os.path.isdir(self._merge_task_storage_path):
+            if self._merge_task_storage_path and os.path.isdir(
+                self._merge_task_storage_path
+            ):
                 if abort:
                     shutil.rmtree(self._merge_task_storage_path)
                 else:
                     os.rmdir(self._merge_task_storage_path)
 
-            if os.path.isdir(self._processed_task_storage_path):
+            if self._processed_task_storage_path and os.path.isdir(
+                self._processed_task_storage_path
+            ):
                 if abort:
                     shutil.rmtree(self._processed_task_storage_path)
                 else:
                     os.rmdir(self._processed_task_storage_path)
 
-            if os.path.isdir(self._task_storage_path):
+            if self._task_storage_path and os.path.isdir(self._task_storage_path):
                 if abort:
                     shutil.rmtree(self._task_storage_path)
                 else:

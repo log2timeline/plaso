@@ -260,6 +260,26 @@ class XLSXOutputModuleTest(test_lib.OutputModuleTestCase):
 
             self.assertEqual(expected_header, rows[0])
 
+    def testCloseUnopenedAndRowLimit(self):
+        """Tests Close before Open and WriteFieldValues at _MAXIMUM_ROW_COUNT."""
+        # pylint: disable=protected-access
+        output_mediator = self._CreateOutputMediator()
+        output_module = xlsx.XLSXOutputModule()
+
+        # Closing an unopened module returns cleanly.
+        output_module.Close()
+
+        # At _MAXIMUM_ROW_COUNT, WriteFieldValues logs once and drops extra rows.
+        output_module._current_row = output_module._MAXIMUM_ROW_COUNT
+        output_module.WriteFieldValues(output_mediator, {"message": "dropped1"})
+        self.assertEqual(
+            output_module._current_row, output_module._MAXIMUM_ROW_COUNT + 1
+        )
+        output_module.WriteFieldValues(output_mediator, {"message": "dropped2"})
+        self.assertEqual(
+            output_module._current_row, output_module._MAXIMUM_ROW_COUNT + 1
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

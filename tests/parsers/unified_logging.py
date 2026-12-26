@@ -100,6 +100,28 @@ class FormatStringOperatorTest(shared_test_lib.BaseTestCase):
         self.assertEqual(format_string, "{0:.2f}")
 
         format_string_operator = unified_logging.FormatStringOperator(
+            precision=".2", specifier="f", width="10"
+        )
+        format_string = format_string_operator.GetPythonFormatString()
+        self.assertEqual(format_string, "{0:10.2f}")
+        self.assertEqual(format_string.format(3.14), "      3.14")
+
+        format_string_operator = unified_logging.FormatStringOperator(
+            flags="+#0", specifier="s", width="*"
+        )
+        format_string = format_string_operator.GetPythonFormatString()
+        self.assertEqual(format_string.format("abc"), "abc")
+
+        # UUID decoder rejects non-16-byte values; OD membership rejects 1-byte
+        # known type without payload.
+        uuid_decoder = unified_logging.UUIDFormatStringDecoder()
+        self.assertEqual(
+            uuid_decoder.FormatValue(b"\x01\x02"), "<decode: unsupported value>"
+        )
+        od_decoder = unified_logging.OpenDirectoryMembershipDetailsFormatStringDecoder()
+        self.assertEqual(od_decoder.FormatValue(b"\x23"), "<decode: unsupported value>")
+
+        format_string_operator = unified_logging.FormatStringOperator(
             precision=".*", specifier="f"
         )
         format_string = format_string_operator.GetPythonFormatString()
@@ -4751,6 +4773,9 @@ class _TestTimesyncDatabaseFile:
         """Initializes a test timesync database file stub."""
         super().__init__()
         self._records = list(records)
+
+    def Close(self):
+        """Closes the test timesync database file stub."""
 
     def ReadRecords(self):
         """Yields configured timesync records."""

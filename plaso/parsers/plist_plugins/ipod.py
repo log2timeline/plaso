@@ -54,8 +54,13 @@ class IPodPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        devices = match.get("Devices", {})
+        devices = match.get("Devices")
+        if not isinstance(devices, dict):
+            return
+
         for device_identifier, plist_key in devices.items():
+            if not isinstance(plist_key, dict):
+                continue
             event_data = IPodPlistEventData()
             event_data.device_identifier = device_identifier
             event_data.device_class = plist_key.get("Device Class")

@@ -485,18 +485,17 @@ class TaskManager:
           Task: the next task to merge or None if there is no task pending merge or
               with a higher priority.
         """
-        next_task = self._tasks_pending_merge.PeekTask()
-        if not next_task:
-            return None
-
-        if current_task and next_task.merge_priority > current_task.merge_priority:
-            return None
-
         with self._lock:
-            next_task = self._tasks_pending_merge.PopTask()
+            next_task = self._tasks_pending_merge.PeekTask()
+            if not next_task:
+                return None
 
-        self._tasks_merging[next_task.identifier] = next_task
-        return next_task
+            if current_task and next_task.merge_priority > current_task.merge_priority:
+                return None
+
+            next_task = self._tasks_pending_merge.PopTask()
+            self._tasks_merging[next_task.identifier] = next_task
+            return next_task
 
     def HasPendingTasks(self):
         """Determines if there are tasks running or in need of retrying.

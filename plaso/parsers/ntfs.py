@@ -359,22 +359,23 @@ class NTFSMFTParser(interface.FileObjectParser):
             )
             return
 
-        for entry_index in range(0, mft_metadata_file.number_of_file_entries):
-            try:
-                mft_entry = mft_metadata_file.get_file_entry(entry_index)
-                if (
-                    not mft_entry.is_empty()
-                    and mft_entry.base_record_file_reference == 0
-                ):
-                    self._ParseMFTEntry(parser_mediator, mft_entry)
+        try:
+            for entry_index in range(0, mft_metadata_file.number_of_file_entries):
+                try:
+                    mft_entry = mft_metadata_file.get_file_entry(entry_index)
+                    if (
+                        not mft_entry.is_empty()
+                        and mft_entry.base_record_file_reference == 0
+                    ):
+                        self._ParseMFTEntry(parser_mediator, mft_entry)
 
-            except OSError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to parse MFT entry: {entry_index:d} with error: "
-                    f"{exception!s}"
-                )
-
-        mft_metadata_file.close()
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse MFT entry: {entry_index:d} with error: "
+                        f"{exception!s}"
+                    )
+        finally:
+            mft_metadata_file.close()
 
 
 class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
@@ -422,6 +423,9 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
         usn_record_data = usn_change_journal.read_usn_record()
         while usn_record_data:
+            if parser_mediator.abort:
+                break
+
             current_offset = usn_change_journal.get_offset()
 
             try:
@@ -436,7 +440,13 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
             # Per MSDN we need to use name offset for forward compatibility.
             name_offset = usn_record.name_offset - 60
-            ucs2_stream = usn_record.name[name_offset : usn_record.name_size]
+            if name_offset < 0:
+                raise errors.ParseError(
+                    f"Invalid USN record name offset: {usn_record.name_offset:d}"
+                )
+            ucs2_stream = usn_record.name[
+                name_offset : name_offset + usn_record.name_size
+            ]
 
             corrupted = False
 
@@ -486,6 +496,10 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
         try:
             usn_change_journal = fsntfs_volume.get_usn_change_journal()
             self._ParseUSNChangeJournal(parser_mediator, usn_change_journal)
+        except (OSError, errors.ParseError) as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to parse USN change journal with error: {exception!s}"
+            )
         finally:
             fsntfs_volume.close()
 

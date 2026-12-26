@@ -141,6 +141,8 @@ class ParsersManager:
 
                 elif not plugin_name:
                     known_parser_elements.add(element)
+                else:
+                    unknown_parser_elements.add(element)
 
         return known_parser_elements, unknown_parser_elements
 

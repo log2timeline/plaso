@@ -115,7 +115,7 @@ file_download
 
 # Tags OLE compound document print events.
 document_print
-  data_type is 'olecf:summary_info' AND timestamp_desc is 'Last Printed Time'
+  data_type is 'olecf:summary_info' AND timestamp_desc is 'Document Last Printed Time'
 
 # Tags Windows Firewall With Advanced Security change events.
 firewall_change

@@ -280,6 +280,37 @@ class MacKeychainParserTest(test_lib.ParserTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 8
         )
 
+        # Non-bytes binary data, non-int tag, non-str date, and non-int ptcl.
+        self.assertEqual(
+            parser._ParseDateTimeValue(parser_mediator, {"d": 12345}, "d"),
+            (None, True),
+        )
+        self.assertEqual(
+            parser._ParseBinaryDataAsString(parser_mediator, {"b": 12345}, "b"),
+            (None, True),
+        )
+        self.assertEqual(
+            parser._ParseIntegerTagString(parser_mediator, {"t": "bad"}, "t"),
+            (None, True),
+        )
+        bad_ptcl_record = {
+            "_key_": b"ssgp1234",
+            "ptcl": "not_an_int",
+            "acct": b"user",
+            "crtr": None,
+            "cdat": None,
+            "PrintName": b"Site",
+            "mdat": None,
+            "desc": None,
+            "atyp": b"dflt",
+            "srvr": b"example.com",
+        }
+        parser._ParseInternetPasswordRecord(parser_mediator, bad_ptcl_record)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 12
+        )
+
     def testGetFormatSpecification(self):
         """Tests the GetFormatSpecification function."""
         format_specification = macos_keychain.KeychainParser.GetFormatSpecification()
