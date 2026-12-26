@@ -4,6 +4,7 @@
 import datetime
 import plistlib
 import unittest
+from unittest import mock
 
 from plaso.parsers.plist_plugins import default
 
@@ -12,6 +13,8 @@ from tests.parsers.plist_plugins import test_lib
 
 class TestDefaultPlist(test_lib.PlistPluginTestCase):
     """Tests for the default plist plugin."""
+
+    # pylint: disable=protected-access
 
     # Note that plistlib returns naive datetime values that are in UTC.
     _TOP_LEVEL_DICT_SINGLE_KEY = {
@@ -61,7 +64,6 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
         storage_writer = self._ParsePlistWithPlugin(
             plugin, "single", self._TOP_LEVEL_DICT_SINGLE_KEY
         )
-
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
@@ -83,7 +85,6 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
             "root": "/DE-00-AD-00-BE-EF",
             "written_time": "2012-11-02T01:21:38.997672+00:00",
         }
-
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
         self.assertFalse(event_data.written_time.is_local_time)
@@ -94,7 +95,6 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
         storage_writer = self._ParsePlistWithPlugin(
             plugin, "nested", self._TOP_LEVEL_DICT_MULTIPLE_KEYS
         )
-
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
@@ -116,7 +116,6 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
             "root": "/DeviceCache/44-00-00-00-00-02",
             "written_time": "2011-04-07T17:56:53.524275+00:00",
         }
-
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
         self.CheckEventData(event_data, expected_event_values)
 
@@ -132,15 +131,14 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
             {"Device": {"LastUsed": datetime.datetime(2012, 11, 2, 1, 21, 38)}},
             fmt=plistlib.PlistFormat.FMT_BINARY,
         )
-
         expected_event_values = {
             "data_type": "plist:key",
             "key": "LastUsed",
             "root": "/Device",
             "written_time": "2012-11-02T01:21:38.000000+00:00",
         }
-
         plugin = default.DefaultPlugin()
+
         for plist_data in (xml_plist, binary_plist):
             top_level_object = plistlib.loads(plist_data)
 
@@ -151,7 +149,6 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
             storage_writer = self._ParsePlistWithPlugin(
                 plugin, "plistlib", top_level_object
             )
-
             number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
                 "event_data"
             )
@@ -160,6 +157,50 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
             event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
             self.CheckEventData(event_data, expected_event_values)
             self.assertFalse(event_data.written_time.is_local_time)
+
+    def testProcessAwareNonUTC(self):
+        """Tests Process with an aware non-UTC datetime value.
+
+        An existing time zone must not be overwritten: 03:21:38+02:00 is
+        01:21:38 UTC.
+        """
+        time_zone = datetime.timezone(datetime.timedelta(hours=2))
+        top_level = {
+            "Device": {
+                "LastUsed": datetime.datetime(2012, 11, 2, 3, 21, 38, tzinfo=time_zone)
+            }
+        }
+        plugin = default.DefaultPlugin()
+        storage_writer = self._ParsePlistWithPlugin(plugin, "aware", top_level)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.written_time.CopyToDateTimeStringISO8601(),
+            "2012-11-02T01:21:38.000000+00:00",
+        )
+
+    def testParsePlistWithMockedMediator(self):
+        """Tests that _ParsePlist produces event data only for datetime values."""
+        top_level = {
+            "Device": {
+                "Name": "test",
+                "LastUsed": datetime.datetime(2012, 11, 2, 1, 21, 38),
+                "Count": 3,
+            }
+        }
+        mock_mediator = mock.MagicMock()
+        plugin = default.DefaultPlugin()
+        plugin._ParsePlist(mock_mediator, top_level=top_level)
+
+        mock_mediator.ProduceEventData.assert_called_once()
+        event_data = mock_mediator.ProduceEventData.call_args.args[0]
+        self.assertEqual(event_data.key, "LastUsed")
+        self.assertEqual(event_data.root, "/Device")
+        self.assertEqual(
+            event_data.written_time.CopyToDateTimeStringISO8601(),
+            "2012-11-02T01:21:38.000000+00:00",
+        )
+        mock_mediator.ProduceWarning.assert_not_called()
 
 
 if __name__ == "__main__":
