@@ -393,6 +393,242 @@ class L2TCSVTest(test_lib.OutputModuleTestCase):
         )
         self.assertIn("TaggedSecond", formatted_line)
 
+    def testWriteFieldValuesOrdersByCanonicalSubsecondTimestamp(self):
+        """Tests events in the same second preserve microsecond order."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        first_values = dict(self._TEST_EVENTS[0])
+        first_values["filename"] = "log/z.txt"
+        first_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/z.txt")
+        first_values["timestamp"] = "2012-06-27 18:17:01.100000"
+
+        second_values = dict(self._TEST_EVENTS[0])
+        second_values["filename"] = "log/a.txt"
+        second_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/a.txt")
+        second_values["timestamp"] = "2012-06-27 18:17:01.900000"
+
+        for event_values in (first_values, second_values):
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(event_values)
+            )
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("FAKE:log/z.txt", lines[0])
+        self.assertIn("FAKE:log/a.txt", lines[1])
+
+    def testWriteFieldValuesOrdersByCanonicalTimestampAcrossDSTFallback(self):
+        """Tests events in a DST repeated hour preserve canonical UTC order."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        output_mediator.SetTimeZone("Europe/Berlin")
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        # 00:30:00 UTC -> 02:30:00 CEST; 01:30:00 UTC -> 02:30:00 CET.
+        first_values = dict(self._TEST_EVENTS[0])
+        first_values["filename"] = "log/z.txt"
+        first_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/z.txt")
+        first_values["timestamp"] = "2020-10-25 00:30:00"
+
+        second_values = dict(self._TEST_EVENTS[0])
+        second_values["filename"] = "log/a.txt"
+        second_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/a.txt")
+        second_values["timestamp"] = "2020-10-25 01:30:00"
+
+        for event_values in (first_values, second_values):
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(event_values)
+            )
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn(",CEST,", lines[0])
+        self.assertIn("FAKE:log/z.txt", lines[0])
+        self.assertIn(",CET,", lines[1])
+        self.assertIn("FAKE:log/a.txt", lines[1])
+
+    def testWriteFieldValuesSeparatesZeroAndInvalidCanonicalTimestamps(self):
+        """Tests unconvertible and zero timestamps stay in distinct buckets."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        first_values = dict(self._TEST_EVENTS[0])
+        first_values["filename"] = "log/z.txt"
+        first_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/z.txt")
+        first_event, first_event_data, first_stream = (
+            containers_test_lib.CreateEventFromValues(first_values)
+        )
+        first_event.date_time = None
+        first_event.timestamp = -9223372036854775808
+
+        second_values = dict(self._TEST_EVENTS[0])
+        second_values["filename"] = "log/a.txt"
+        second_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/a.txt")
+        second_event, second_event_data, second_stream = (
+            containers_test_lib.CreateEventFromValues(second_values)
+        )
+        second_event.date_time = None
+        second_event.timestamp = 0
+
+        for event, event_data, event_data_stream in (
+            (first_event, first_event_data, first_stream),
+            (second_event, second_event_data, second_stream),
+        ):
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("FAKE:log/z.txt", lines[0])
+        self.assertIn("FAKE:log/a.txt", lines[1])
+
+    def testWriteFieldValuesOfMACBGroupOrdersWithRegularEvents(self):
+        """Tests MACB groups and regular events share the ordered buffer."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        regular_values = dict(self._TEST_EVENTS[0])
+        regular_values["filename"] = "log/z.txt"
+        regular_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/z.txt")
+        regular_values["timestamp_desc"] = definitions.TIME_DESCRIPTION_RECORDED
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(regular_values)
+        )
+        field_values = output_module.GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, None
+        )
+        output_module.WriteFieldValues(output_mediator, field_values)
+
+        macb_group = []
+        for timestamp_description in (
+            definitions.TIME_DESCRIPTION_WRITTEN,
+            definitions.TIME_DESCRIPTION_CREATION,
+        ):
+            group_values = dict(self._TEST_EVENTS[0])
+            group_values["filename"] = "log/a.txt"
+            group_values["path_spec"] = fake_path_spec.FakePathSpec(
+                location="log/a.txt"
+            )
+            group_values["timestamp_desc"] = timestamp_description
+            group_event, group_event_data, group_stream = (
+                containers_test_lib.CreateEventFromValues(group_values)
+            )
+            macb_group.append((group_event, group_event_data, group_stream, None))
+
+        output_module.WriteFieldValuesOfMACBGroup(output_mediator, macb_group)
+
+        # Both rows share the same canonical timestamp and must remain buffered
+        # until flushed.
+        self.assertEqual(test_file_object.getvalue(), "")
+
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn(",M..B,", lines[0])
+        self.assertIn("FAKE:log/a.txt", lines[0])
+        self.assertIn("FAKE:log/z.txt", lines[1])
+
+    def testWriteFieldValuesOfMACBGroupOrdersMultipleGroups(self):
+        """Tests multiple MACB groups at the same timestamp sort cleanly."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        for filename in ("log/z.txt", "log/a.txt"):
+            macb_group = []
+            for timestamp_description in (
+                definitions.TIME_DESCRIPTION_WRITTEN,
+                definitions.TIME_DESCRIPTION_CREATION,
+            ):
+                group_values = dict(self._TEST_EVENTS[0])
+                group_values["filename"] = filename
+                group_values["path_spec"] = fake_path_spec.FakePathSpec(
+                    location=filename
+                )
+                group_values["timestamp_desc"] = timestamp_description
+                group_event, group_event_data, group_stream = (
+                    containers_test_lib.CreateEventFromValues(group_values)
+                )
+                macb_group.append((group_event, group_event_data, group_stream, None))
+
+            output_module.WriteFieldValuesOfMACBGroup(output_mediator, macb_group)
+
+        later_values = dict(self._TEST_EVENTS[0])
+        later_values["filename"] = "log/0.txt"
+        later_values["path_spec"] = fake_path_spec.FakePathSpec(location="log/0.txt")
+        later_values["timestamp"] = "2012-06-27 18:17:02"
+        later_event, later_event_data, later_stream = (
+            containers_test_lib.CreateEventFromValues(later_values)
+        )
+        later_field_values = output_module.GetFieldValues(
+            output_mediator, later_event, later_event_data, later_stream, None
+        )
+        output_module.WriteFieldValues(output_mediator, later_field_values)
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("FAKE:log/a.txt", lines[0])
+        self.assertIn("FAKE:log/z.txt", lines[1])
+        self.assertIn("FAKE:log/0.txt", lines[2])
+
+    def testWriteFieldValuesOfMACBGroupEmpty(self):
+        """Tests WriteFieldValuesOfMACBGroup with an empty group."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        field_values = output_module._event_formatting_helper.GetFieldValuesOfMACBGroup(
+            output_mediator, []
+        )
+        self.assertEqual(field_values, {})
+
+        output_module.WriteFieldValuesOfMACBGroup(output_mediator, [])
+        output_module.WriteFooter()
+        self.assertEqual(test_file_object.getvalue(), "")
+
 
 if __name__ == "__main__":
     unittest.main()

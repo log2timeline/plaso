@@ -4,6 +4,7 @@ For documentation on the L2T CSV format see:
   https://forensics.wiki/l2t_csv
 """
 
+import collections
 import datetime
 
 import pytz
@@ -19,11 +20,55 @@ from plaso.output import shared_dsv
 from plaso.output import text_file
 
 
+class _L2TCSVFieldValues(collections.OrderedDict):
+    """L2T CSV field values with an associated canonical event timestamp.
+
+    Attributes:
+      timestamp (int): canonical event timestamp in POSIX microseconds or None
+          if not available.
+    """
+
+    def __init__(self, field_values=None, timestamp=None):
+        """Initializes L2T CSV field values.
+
+        Args:
+          field_values (Optional[dict[str, str]]): output field values per name.
+          timestamp (Optional[int]): canonical event timestamp in POSIX
+              microseconds.
+        """
+        if field_values is None:
+            super().__init__()
+        else:
+            super().__init__(field_values)
+        self.timestamp = timestamp
+
+
 class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
     """L2T CSV output module event formatting helper."""
 
-    def GetFormattedMACBGroup(self, output_mediator, macb_group):
-        """Retrieves a string representation of a MACB group.
+    def GetFieldValues(
+        self, output_mediator, event, event_data, event_data_stream, event_tag
+    ):
+        """Retrieves the output field values.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          event (EventObject): event.
+          event_data (EventData): event data.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag.
+
+        Returns:
+          dict[str, str]: output field values per name.
+        """
+        field_values = super().GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, event_tag
+        )
+        return _L2TCSVFieldValues(field_values, timestamp=event.timestamp)
+
+    def GetFieldValuesOfMACBGroup(self, output_mediator, macb_group):
+        """Retrieves output field values for a MACB group.
 
         Args:
           output_mediator (OutputMediator): mediates interactions between output
@@ -33,11 +78,17 @@ class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
               with identical timestamps, attributes and values.
 
         Returns:
-          str: string representation of the MACB group.
+          dict[str, str]: output field values per name.
         """
-        timestamp_descriptions = [event.timestamp_desc for event, _, _, _ in macb_group]
+        if not macb_group:
+            return _L2TCSVFieldValues()
 
-        field_values = []
+        event, event_data, event_data_stream, event_tag = macb_group[0]
+        timestamp_descriptions = [
+            group_event.timestamp_desc for group_event, _, _, _ in macb_group
+        ]
+
+        field_values = _L2TCSVFieldValues(timestamp=event.timestamp)
         for field_name in self._field_names:
             if field_name == "MACB":
                 field_value = output_mediator.GetMACBRepresentationFromDescriptions(
@@ -61,7 +112,6 @@ class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
                     merged_event_tag = events.EventTag()
                     merged_event_tag.AddLabels(merged_labels)
 
-                event, event_data, event_data_stream, _ = macb_group[0]
                 field_value = self._field_formatting_helper.GetFormattedField(
                     output_mediator,
                     field_name,
@@ -71,7 +121,6 @@ class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
                     merged_event_tag,
                 )
             else:
-                event, event_data, event_data_stream, event_tag = macb_group[0]
                 field_value = self._field_formatting_helper.GetFormattedField(
                     output_mediator,
                     field_name,
@@ -85,9 +134,25 @@ class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
                 field_value = "-"
 
             field_value = self._SanitizeField(field_value)
-            field_values.append(field_value)
+            field_values[field_name] = field_value
 
-        return self.field_delimiter.join(field_values)
+        return field_values
+
+    def GetFormattedMACBGroup(self, output_mediator, macb_group):
+        """Retrieves a string representation of a MACB group.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          macb_group (list[tuple[event, event_data, event_data_stream, event_tag]]):
+              group of event, event_data, event_data_stream and event_tag objects
+              with identical timestamps, attributes and values.
+
+        Returns:
+          str: string representation of the MACB group.
+        """
+        field_values = self.GetFieldValuesOfMACBGroup(output_mediator, macb_group)
+        return self.field_delimiter.join(field_values.values())
 
 
 class L2TCSVFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
@@ -359,8 +424,13 @@ class L2TCSVOutputModule(text_file.SortedTextFileOutputModule):
           field_values (dict[str, str]): output field values per name.
 
         Returns:
-          tuple[str, str]: date and time sort key, or None if time is not set.
+          object: canonical event timestamp, or date and time sort key if not
+              available, or None if neither is set.
         """
+        timestamp = getattr(field_values, "timestamp", None)
+        if timestamp is not None:
+            return timestamp
+
         time_value = field_values.get("time")
         if time_value is None:
             return None
@@ -392,11 +462,13 @@ class L2TCSVOutputModule(text_file.SortedTextFileOutputModule):
               group of event, event_data, event_data_stream and event_tag objects
               with identical timestamps, attributes and values.
         """
-        self._FlushSortedStringsHeap()
-        output_text = self._event_formatting_helper.GetFormattedMACBGroup(
+        if not macb_group:
+            return
+
+        field_values = self._event_formatting_helper.GetFieldValuesOfMACBGroup(
             output_mediator, macb_group
         )
-        self.WriteLine(output_text)
+        self.WriteFieldValues(output_mediator, field_values)
 
     def WriteHeader(self, output_mediator):
         """Writes the header to the output.

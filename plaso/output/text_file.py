@@ -53,7 +53,7 @@ class SortedStringHeap:
         """Pushes a string onto the heap.
 
         Args:
-          sort_key (str): key for the sort order.
+          sort_key (object): key for the sort order.
           string (str): string.
         """
         heapq.heappush(self._heap, (sort_key, string))
@@ -163,11 +163,36 @@ class SortedTextFileOutputModule(TextFileOutputModule):
         self._sorted_strings_heap = SortedStringHeap()
 
     def _FlushSortedStringsHeap(self):
-        """Flushed the sorted strings heap."""
+        """Flushes the sorted strings heap."""
         for output_text in self._sorted_strings_heap.PopStrings():
             self.WriteText(output_text)
 
         self._last_primary_sort_key = None
+
+    def _GetPrimarySortKey(self, field_values):
+        """Retrieves the primary sort key for flushing the sorted strings heap.
+
+        Args:
+          field_values (dict[str, str]): output field values per name.
+
+        Returns:
+          object: primary sort key or None if not available.
+        """
+        return field_values.get(self._SORT_KEY_FIELD_NAMES[0])
+
+    def _GetSortKey(self, field_values):
+        """Retrieves the sort key for ordering strings within the heap.
+
+        Args:
+          field_values (dict[str, str]): output field values per name.
+
+        Returns:
+          tuple[str, ...]: sort key values.
+        """
+        return tuple(
+            field_values.get(field_name) or ""
+            for field_name in self._SORT_KEY_FIELD_NAMES
+        )
 
     @abc.abstractmethod
     def _GetString(self, output_mediator, field_values):
@@ -208,17 +233,6 @@ class SortedTextFileOutputModule(TextFileOutputModule):
             output_mediator, event, event_data, event_data_stream, event_tag
         )
 
-    def _GetPrimarySortKey(self, field_values):
-        """Retrieves the primary sort key for flushing the sorted strings heap.
-
-        Args:
-          field_values (dict[str, str]): output field values per name.
-
-        Returns:
-          object: primary sort key or None if not available.
-        """
-        return field_values.get(self._SORT_KEY_FIELD_NAMES[0])
-
     def WriteFieldValues(self, output_mediator, field_values):
         """Writes field values to the output.
 
@@ -235,24 +249,16 @@ class SortedTextFileOutputModule(TextFileOutputModule):
                 self.WriteText(output_text)
             return
 
-        if self._last_primary_sort_key is None:
-            self._last_primary_sort_key = primary_sort_key
-
         if (
-            primary_sort_key != self._last_primary_sort_key
-            or self._sorted_strings_heap.IsFull()
-        ):
+            self._last_primary_sort_key is not None
+            and primary_sort_key != self._last_primary_sort_key
+        ) or self._sorted_strings_heap.IsFull():
             self._FlushSortedStringsHeap()
-            self._last_primary_sort_key = primary_sort_key
 
         output_text = self._GetString(output_mediator, field_values)
         if output_text:
-            sort_key = " ".join(
-                [
-                    field_values.get(field_name) or ""
-                    for field_name in self._SORT_KEY_FIELD_NAMES
-                ]
-            )
+            self._last_primary_sort_key = primary_sort_key
+            sort_key = self._GetSortKey(field_values)
             self._sorted_strings_heap.PushString(sort_key, output_text)
 
     def WriteFooter(self):
