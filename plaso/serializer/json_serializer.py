@@ -136,6 +136,31 @@ class JSONAttributeContainerSerializer(
         return json_dict
 
     @classmethod
+    def _ConvertDictToJSON(cls, dict_value):
+        """Converts a dictionary value into a JSON dictionary.
+
+        A dictionary value that contains a '__type__' key is stored as the values of
+        another dictionary, so that it is not mistaken for a serialized object. The
+        resulting dictionary of the JSON serialized objects consists of:
+        {
+            '__type__': 'dict'
+            'values': the dictionary value.
+        }
+
+        Any other dictionary value is preserved as-is.
+
+        Args:
+          dict_value (dict[str, object]): a dictionary value.
+
+        Returns:
+          dict[str, object]: JSON serialized objects.
+        """
+        if "__type__" not in dict_value:
+            return dict_value
+
+        return {"__type__": "dict", "values": dict_value}
+
+    @classmethod
     def _ConvertJSONToAttributeContainer(cls, json_dict):
         """Converts a JSON dictionary into an attribute container.
 
@@ -262,6 +287,24 @@ class JSONAttributeContainerSerializer(
         return collections_counter
 
     @classmethod
+    def _ConvertJSONToDict(cls, json_dict):
+        """Converts a JSON dictionary into a dictionary value.
+
+        The dictionary of the JSON serialized objects consists of:
+        {
+            '__type__': 'dict'
+            'values': the dictionary value.
+        }
+
+        Args:
+          json_dict (dict[str, object]): JSON serialized objects.
+
+        Returns:
+          dict[str, object]: a dictionary value.
+        """
+        return json_dict["values"]
+
+    @classmethod
     def _ConvertJSONToTuple(cls, json_dict):
         """Converts a JSON dictionary into a tuple value.
 
@@ -316,6 +359,7 @@ class JSONAttributeContainerSerializer(
                 "DateTimeValues": (
                     dfdatetime_serializer.Serializer.ConvertJSONToDateTimeValues
                 ),
+                "dict": cls._ConvertJSONToDict,
                 "PathSpec": cls._ConvertJSONToPathSpec,
                 "tuple": cls._ConvertJSONToTuple,
             }
@@ -509,6 +553,10 @@ class JSONAttributeContainerSerializer(
 
         elif isinstance(attribute_value, collections.Counter):
             convert_function = cls._ConvertCollectionsCounterToJSON
+
+        # Note that collections.Counter is a subclass of dict.
+        elif isinstance(attribute_value, dict):
+            convert_function = cls._ConvertDictToJSON
 
         elif isinstance(attribute_value, dfdatetime_interface.DateTimeValues):
             convert_function = (

@@ -262,6 +262,33 @@ class JSONAttributeContainerSerializerTest(JSONSerializerTestCase):
         self.assertTrue(event_data._corrupted)
         self.assertTrue(event_data._recovered)
 
+    def testReadAndWriteSerializedEventDataWithDict(self):
+        """Test ReadSerialized and WriteSerialized of dictionaries in a list."""
+        expected_list = [
+            {"name": "value"},
+            {"__type__": "unknown", "name": "value"},
+            {"__type__": "tuple", "values": [1, 2]},
+            {"__type__": "dict", "values": {"name": "value"}},
+            {"__type__": None},
+            [{"__type__": "bytes"}],
+            {"nested": {"__type__": "unknown"}},
+        ]
+        expected_event_data = events.EventData(data_type="test:event")
+        expected_event_data.my_list = expected_list
+        expected_event_data.a_tuple = ({"__type__": "unknown"}, 1)
+
+        json_string = json_serializer.JSONAttributeContainerSerializer.WriteSerialized(
+            expected_event_data
+        )
+        self.assertIsNotNone(json_string)
+
+        event_data = json_serializer.JSONAttributeContainerSerializer.ReadSerialized(
+            json_string
+        )
+        self.assertIsInstance(event_data, events.EventData)
+        self.assertEqual(event_data.my_list, expected_list)
+        self.assertEqual(event_data.a_tuple, ({"__type__": "unknown"}, 1))
+
     def testReadAndWriteSerializedEventDataStream(self):
         """Test ReadSerialized and WriteSerialized of EventDataStream."""
         expected_event_data_stream = self.CreateTestEventDataStream()
