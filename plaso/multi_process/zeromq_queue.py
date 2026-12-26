@@ -528,7 +528,7 @@ class ZeroMQRequestQueue(ZeroMQQueue):
 
         # Once the REQ frame is sent, keep polling until a reply arrives or
         # the queue is terminated; aborting early breaks REQ/REP lockstep and
-        # causes the server's next reply (e.g. a task) to be lost.
+        # causes the server's next reply (for example a task) to be lost.
         while not self._terminate_event.is_set():
             try:
                 return self._ReceiveItemOnActivity(self._zmq_socket)

@@ -539,8 +539,8 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
                 self._ParseRoleIDsTable(
                     parser_mediator,
                     database=database,
-                    table=role_ids_table,
                     role_mappings=role_mappings,
+                    table=role_ids_table,
                 )
 
             system_identity_table = database.GetTableByName("SYSTEM_IDENTITY")
@@ -561,8 +561,8 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
         self,
         parser_mediator,
         database=None,
-        table=None,
         role_mappings=None,
+        table=None,
         **unused_kwargs,
     ):
         """Parses a SystemIdentity.mdb ROLE_IDS table.
@@ -571,9 +571,9 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           database (Optional[ESEDatabase]): ESE database.
-          table (Optional[pyesedb.table]): table.
           role_mappings (Optional[dict[str, str]]): mapping of role GUIDs to role
               names to populate.
+          table (Optional[pyesedb.table]): table.
 
         Raises:
           ValueError: if the database or table value is missing.

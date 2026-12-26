@@ -172,8 +172,9 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
 
             if alias_data is not None:
                 if not isinstance(alias_data, bytes):
+                    alias_data_type = type(alias_data).__name__
                     parser_mediator.ProduceWarning(
-                        f"unsupported alias data type: {type(alias_data).__name__:s}"
+                        f"unsupported alias data type: {alias_data_type:s}"
                     )
                     corrupted = True
                 else:

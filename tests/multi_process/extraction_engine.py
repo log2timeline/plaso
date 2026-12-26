@@ -1749,6 +1749,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
     def testMergeHelperFailureSetsFullyMergedAndOpenFileEntryHandlesErrors(self):
         """Tests corrupt task merge sets fully_merged and open errors warn."""
+
         # pylint: disable=protected-access
 
         class _FailingTaskStorageReader:

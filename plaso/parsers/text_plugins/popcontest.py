@@ -54,7 +54,7 @@ The popularity-contest output looks like this:
 
     <atime> and <ctime> are the access time and creation time of the
     <mru-program> on your disk, respectively, represented as the number of
-    seconds since midnight GMT on January 1, 1970 (i.e. in Unix time_t format).
+    seconds since midnight GMT on January 1, 1970 (that is, in Unix time_t format).
     Linux updates <atime> whenever you open the file; <ctime> was set when you
     first installed the package.
 

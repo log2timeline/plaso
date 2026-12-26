@@ -14,7 +14,7 @@ class WindowsResourceFileHelper:
 
     # Single-pass replacement for escaped percent ("%%"), white space ("%b",
     # "\r", "\n"), text ("% ", "%.", "%!", "%n", "%r", "%t"), and variable
-    # place holders (e.g. %1, %1!s!, or %12).
+    # place holders (for example %1, %1!s!, or %12).
     _SPECIFIER_RE = re.compile(r"(%%)|(?:%b|[\r\n])|%([ .!nrt])|%([1-9][0-9]?)(?:!s!)?")
 
     @classmethod

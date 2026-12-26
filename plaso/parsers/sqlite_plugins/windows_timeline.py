@@ -261,9 +261,8 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
                 elif isinstance(payload_value, (bytes, bytearray, memoryview)):
                     payload_json_string = bytes(payload_value).decode("utf-8")
                 else:
-                    raise TypeError(
-                        f"unsupported Payload type: {type(payload_value).__name__:s}"
-                    )
+                    payload_type = type(payload_value).__name__
+                    raise TypeError(f"unsupported Payload type: {payload_type:s}")
                 parsed_payload = json.loads(payload_json_string)
                 if isinstance(parsed_payload, dict):
                     payload = parsed_payload
@@ -352,9 +351,8 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
                 elif isinstance(payload_value, (bytes, bytearray, memoryview)):
                     payload_json_string = bytes(payload_value).decode("utf-8")
                 else:
-                    raise TypeError(
-                        f"unsupported Payload type: {type(payload_value).__name__:s}"
-                    )
+                    payload_type = type(payload_value).__name__
+                    raise TypeError(f"unsupported Payload type: {payload_type:s}")
                 parsed_payload = json.loads(payload_json_string)
                 if isinstance(parsed_payload, dict):
                     payload = parsed_payload

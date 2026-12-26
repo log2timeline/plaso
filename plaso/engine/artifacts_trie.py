@@ -306,7 +306,7 @@ class ArtifactsTrie:
 
             # Construct the next path segment.
             if current_path == child_node.path_separator:
-                # Means it is the root folder, i.e. `/`
+                # Means it is the root folder, that is, `/`
                 next_path = current_path + segment
             else:
                 next_path = current_path + child_node.path_separator + segment

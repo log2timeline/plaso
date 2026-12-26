@@ -3610,10 +3610,11 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 )
             )
 
-        if firehose_header.public_data_size > len(chunk_data):
+        chunk_data_size = len(chunk_data)
+        if firehose_header.public_data_size > chunk_data_size:
             raise errors.ParseError(
                 f"Firehose public data size: {firehose_header.public_data_size:d} "
-                f"exceeds chunk data size: {len(chunk_data):d}"
+                f"exceeds chunk data size: {chunk_data_size:d}"
             )
 
         chunk_data_offset = 32
@@ -4208,10 +4209,11 @@ class TraceV3File(BaseUnifiedLoggingFile):
         if not trace.number_of_values:
             return []
 
-        if trace.number_of_values >= len(values_data):
+        values_data_size = len(values_data)
+        if trace.number_of_values >= values_data_size:
             raise errors.ParseError(
                 f"Number of trace values: {trace.number_of_values:d} exceeds "
-                f"values data size: {len(values_data):d}"
+                f"values data size: {values_data_size:d}"
             )
 
         values = []

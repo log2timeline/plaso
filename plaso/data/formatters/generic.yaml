@@ -1035,6 +1035,15 @@ short_source: 'LOG'
 source: 'Cron log'
 ---
 type: 'conditional'
+data_type: 'syslog:comment'
+message:
+- '{message_body}'
+short_message:
+- '{message_body}'
+short_source: 'LOG'
+source: 'Log File'
+---
+type: 'conditional'
 data_type: 'syslog:cron:entry'
 message:
 - 'Cron {event_type}'
@@ -1056,15 +1065,6 @@ short_message:
 - '{message_body}'
 short_source: 'LOG'
 source: 'Cron log'
----
-type: 'conditional'
-data_type: 'syslog:comment'
-message:
-- '{message_body}'
-short_message:
-- '{message_body}'
-short_source: 'LOG'
-source: 'Log File'
 ---
 type: 'conditional'
 data_type: 'syslog:cron:task_run'

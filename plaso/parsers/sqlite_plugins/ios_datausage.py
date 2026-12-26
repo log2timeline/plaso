@@ -101,8 +101,8 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
 
     REQUIRES_SCHEMA_MATCH = False
 
-    @staticmethod
-    def _ParseByteCount(value):
+    @classmethod
+    def _ParseByteCount(cls, value):
         """Converts a numeric byte count value to an integer.
 
         Args:

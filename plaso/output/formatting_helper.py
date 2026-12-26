@@ -670,7 +670,8 @@ class FieldFormattingHelper:
                 if data is None or data in ("", b""):
                     data_string = "(empty)"
                 elif isinstance(data, bytes):
-                    data_string = f"({len(data):d} bytes)"
+                    data_size = len(data)
+                    data_string = f"({data_size:d} bytes)"
                 else:
                     data_string = f"{data!s}"
 
