@@ -88,7 +88,7 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
 
                 try:
                     message_string = message_string_template.format(*string_values)
-                except (IndexError, TypeError) as exception:
+                except (IndexError, KeyError, TypeError, ValueError) as exception:
                     provider_identifier = provider_identifier or ""
                     strings = ", ".join(string_values)
                     logger.error(

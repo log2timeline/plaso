@@ -191,22 +191,33 @@ class USBStorPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabricHel
             event_data.device_display_name = self._GetValueFromKey(
                 device_instance_key, "FriendlyName"
             )
-            event_data.device_last_arrival_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000066", None
-            )
-            event_data.device_last_removal_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000067", None
-            )
+            for attribute_name, property_key_name in (
+                (
+                    "device_last_arrival_time",
+                    "{83da6326-97a6-4088-9453-a1923f573b29}:00000066",
+                ),
+                (
+                    "device_last_removal_time",
+                    "{83da6326-97a6-4088-9453-a1923f573b29}:00000067",
+                ),
+                (
+                    "driver_first_installation_time",
+                    "{83da6326-97a6-4088-9453-a1923f573b29}:00000064",
+                ),
+                (
+                    "driver_last_installation_time",
+                    "{83da6326-97a6-4088-9453-a1923f573b29}:00000065",
+                ),
+                (
+                    "firmware_time",
+                    "{540b947e-8b40-45bc-a8a2-6a0b894cbda2}:00000011",
+                ),
+            ):
+                property_value = properties.get(property_key_name)
+                if isinstance(property_value, dfdatetime_filetime.Filetime):
+                    setattr(event_data, attribute_name, property_value)
+
             event_data.device_type = device_type
-            event_data.driver_first_installation_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000064", None
-            )
-            event_data.driver_last_installation_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000065", None
-            )
-            event_data.firmware_time = properties.get(
-                "{540b947e-8b40-45bc-a8a2-6a0b894cbda2}:00000011", None
-            )
             event_data.key_path = device_instance_key.path
             event_data.product = product
             event_data.revision = revision

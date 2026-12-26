@@ -103,7 +103,7 @@ class DockerContainerLogJSONLPlugin(interface.JSONLPlugin):
         stream = json_dict.get("stream") or None
         time = json_dict.get("time") or None
 
-        if None in (log, stream, time):
+        if None in (log, stream, time) or not isinstance(time, str):
             return False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()

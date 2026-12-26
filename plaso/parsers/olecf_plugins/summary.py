@@ -168,7 +168,12 @@ class OLECFPropertySetStream:
         self._properties = {}
 
         if olecf_item:
-            self._ReadPropertySet(olecf_item.set)
+            try:
+                property_set = olecf_item.set
+            except OSError:
+                property_set = None
+            if property_set:
+                self._ReadPropertySet(property_set)
 
     def _GetValueAsObject(self, property_value):
         """Retrieves the property value as a Python object.
@@ -179,28 +184,26 @@ class OLECFPropertySetStream:
         Returns:
           object: property value as a Python object.
         """
-        if property_value.type == pyolecf.value_types.BOOLEAN:
-            return property_value.data_as_boolean
-
-        if property_value.type == pyolecf.value_types.FILETIME:
-            filetime = property_value.data_as_integer
-            if not filetime:
-                return None
-
-            return dfdatetime_filetime.Filetime(timestamp=filetime)
-
-        if property_value.type in self._INTEGER_TYPES:
-            return property_value.data_as_integer
-
-        if property_value.type in self._STRING_TYPES:
-            return property_value.data_as_string
-
         try:
-            data = property_value.data
-        except OSError:
-            data = None
+            if property_value.type == pyolecf.value_types.BOOLEAN:
+                return property_value.data_as_boolean
 
-        return data
+            if property_value.type == pyolecf.value_types.FILETIME:
+                filetime = property_value.data_as_integer
+                if not filetime:
+                    return None
+
+                return dfdatetime_filetime.Filetime(timestamp=filetime)
+
+            if property_value.type in self._INTEGER_TYPES:
+                return property_value.data_as_integer
+
+            if property_value.type in self._STRING_TYPES:
+                return property_value.data_as_string
+
+            return property_value.data
+        except (OSError, OverflowError, UnicodeDecodeError, ValueError):
+            return None
 
     def _ReadPropertySet(self, property_set):
         """Reads properties from a property set.

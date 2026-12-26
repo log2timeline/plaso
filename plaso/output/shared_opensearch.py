@@ -575,4 +575,4 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
           url_prefix (str): URL prefix.
         """
         self._url_prefix = url_prefix
-        logger.debug("OpenSearch URL prefix: {0!s}")
+        logger.debug(f"OpenSearch URL prefix: {url_prefix!s}")

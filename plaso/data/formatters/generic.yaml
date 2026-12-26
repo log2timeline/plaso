@@ -1058,6 +1058,15 @@ short_source: 'LOG'
 source: 'Cron log'
 ---
 type: 'conditional'
+data_type: 'syslog:comment'
+message:
+- '{message_body}'
+short_message:
+- '{message_body}'
+short_source: 'LOG'
+source: 'Log File'
+---
+type: 'conditional'
 data_type: 'syslog:cron:task_run'
 message:
 - 'Cron ran: {command}'
@@ -1238,7 +1247,7 @@ enumeration_helpers:
     6: 'INFO'
     7: 'DEBUG'
 message:
-- '{severity_string}'
+- '{severity_string} '
 - '{hostname} '
 - '['
 - '{reporter}'
@@ -1246,7 +1255,7 @@ message:
 - '] {message_body}'
 separator: ''
 short_message:
-- '{severity_string}'
+- '{severity_string} '
 - '{hostname} '
 - '['
 - '{reporter}'

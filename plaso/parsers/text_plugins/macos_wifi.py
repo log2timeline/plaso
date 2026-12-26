@@ -82,7 +82,7 @@ class MacOSWiFiLogTextPlugin(
     _AGENT = (
         pyparsing.Literal("<")
         + pyparsing.Combine(
-            pyparsing.Literal("airportd") + pyparsing.CharsNotIn(">"),
+            pyparsing.Literal("airportd") + pyparsing.CharsNotIn(">\n"),
             joinString="",
             adjacent=True,
         ).set_results_name("agent")

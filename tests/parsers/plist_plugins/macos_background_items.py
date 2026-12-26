@@ -135,13 +135,6 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ParseBookmarkData(bad_toc, event_data)
 
-        # Test _ParseIntegersArray with two int32 records.
-        records_stream = struct.pack("<IIi", 4, 0x00000303, 42) + struct.pack(
-            "<IIi", 4, 0x00000303, 99
-        )
-        integers = plugin._ParseIntegersArray(records_stream, 0, [0, 12])
-        self.assertEqual(integers, [42, 99])
-
     def testParsePlistVariantsAndErrors(self):
         """Tests _ParsePlist for unsupported encoding, missing items, and v4+."""
         plugin = macos_background_items.MacOSBackgroundItemsPlistPlugin()

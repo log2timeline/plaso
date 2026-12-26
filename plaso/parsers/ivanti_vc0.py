@@ -87,7 +87,9 @@ class IvantiVC0Parser(interface.FileObjectParser):
     _MAXIMUM_BODY_VALUES = 8
     _MAXIMUM_RECORD_SIZE = 16 * 1024 * 1024
 
-    _LOG_FILENAME_RE = re.compile(r"^.*[.](?P<log_type>.+?)[.]vc0(?:[.]old)?$")
+    _LOG_FILENAME_RE = re.compile(
+        r"^.*[.](?P<log_type>.+?)[.]vc0(?:[.]old)?$", flags=re.IGNORECASE
+    )
     _MESSAGE_CODE_RE = re.compile(r"^[A-Z]{3}\d{5}$")
 
     _RECORD_SEPARATOR_RE = re.compile(b"\\x05")

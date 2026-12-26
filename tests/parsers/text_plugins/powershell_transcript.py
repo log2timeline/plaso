@@ -90,13 +90,10 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
             ["powershell_transcript_ger.txt"], plugin
         )
 
-        # actually 3 Events, but as per l.297 (powershell_transcript.py)
-        # currently only the first 2 will be parsed correctly
-
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 2)
+        self.assertEqual(number_of_event_data, 3)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"

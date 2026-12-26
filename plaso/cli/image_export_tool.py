@@ -343,7 +343,9 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             return
 
         try:
-            self._WriteFileEntry(file_entry, data_stream_name, target_path)
+            was_written = self._WriteFileEntry(
+                file_entry, data_stream_name, target_path
+            )
         except (OSError, dfvfs_errors.BackEndError) as exception:
             logger.error(
                 f"[skipping] unable to export contents of file entry: "
@@ -353,6 +355,9 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 os.remove(target_path)
             except OSError:
                 pass
+            return
+
+        if not was_written:
             return
 
         # Generate a map between artifacts and extracted paths.
@@ -720,10 +725,13 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
           data_stream_name (str): name of the data stream whose content is to be
               written.
           destination_file (str): path of the destination file.
+
+        Returns:
+          bool: True if the file was written, False otherwise.
         """
         source_file_object = file_entry.GetFileObject(data_stream_name=data_stream_name)
         if not source_file_object:
-            return
+            return False
 
         try:
             destination_file_descriptor = os.open(
@@ -738,7 +746,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 f"[skipping] unable to create destination file: "
                 f"{destination_file:s} with error: {exception!s}"
             )
-            return
+            return False
 
         with os.fdopen(destination_file_descriptor, "wb") as destination_file_object:
             source_file_object.seek(0, os.SEEK_SET)
@@ -747,6 +755,8 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             while data:
                 destination_file_object.write(data)
                 data = source_file_object.read(self._COPY_BUFFER_SIZE)
+
+        return True
 
     def AddFilterOptions(self, argument_group):
         """Adds the filter options to the argument group.

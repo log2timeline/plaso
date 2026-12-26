@@ -165,7 +165,11 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
                 f"{registry_key.path:s} {registry_value.name:s}"
             )
             shell_items_parser.ParseByteStream(
-                parser_mediator, value_data[value_data_offset:], codepage=code_page
+                parser_mediator,
+                value_data[
+                    value_data_offset : value_data_offset + entry_header.data_size
+                ],
+                codepage=code_page,
             )
 
             link_target = shell_items_parser.CopyToPath()
@@ -188,7 +192,7 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
                     f"unable to parse entry footer at offset: "
                     f"0x{value_data_offset:08x} with error: {exception!s}"
                 )
-                return
+                break
 
             value_data_offset += context.byte_size
 

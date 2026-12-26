@@ -184,8 +184,8 @@ class OneDriveTest(test_lib.ParserTestCase):
         self.assertEqual(result[0], non_b64_token)
         self.assertEqual(result[1], bad_pad_len_token)
         self.assertEqual(result[2], non_aes_block_token)
-        self.assertEqual(result[3], f"{bad_pad_token:s}==")
-        self.assertEqual(result[4], f"{bad_utf16_token:s}==")
+        self.assertEqual(result[3], bad_pad_token)
+        self.assertEqual(result[4], bad_utf16_token)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -211,15 +211,19 @@ class OneDriveTest(test_lib.ParserTestCase):
 
         header = b"EBFGONED" + (b"\x00" * 248)
 
-        # Corrupted compressed stream -> ParseError.
+        # Corrupted compressed stream -> extraction warning.
         bad_gzip = header + parser.COMPRESSED_BLOCK_SIGNATURE + b"\xff\xff\xff"
-        with self.assertRaises(errors.ParseError):
-            parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_gzip))
+        parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_gzip))
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
-        # Invalid data block signature -> ParseError.
+        # Invalid data block signature -> extraction warning.
         bad_sig = header + (b"\x00" * 16)
-        with self.assertRaises(errors.ParseError):
-            parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_sig))
+        parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_sig))
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
         # Valid uncompressed block + trailing corrupt block header + keystore.
         code_filename = b"test.cpp"
@@ -280,7 +284,7 @@ class OneDriveTest(test_lib.ParserTestCase):
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 2)
+        self.assertEqual(number_of_warnings, 4)
 
     def testParse(self):
         """Tests the Parse function."""

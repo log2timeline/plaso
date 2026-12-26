@@ -161,7 +161,10 @@ class OutputModuleOptions:
                     f"Output file already exists: {self._output_filename:s}"
                 )
 
-        helpers_manager.ArgumentHelperManager.ParseOptions(options, output_module)
+        output_helper_names = [self._output_format.lower()]
+        helpers_manager.ArgumentHelperManager.ParseOptions(
+            options, output_module, names=output_helper_names
+        )
 
         # Check if there are parameters that have not been defined and need to
         # in order for the output module to continue. Prompt user to supply
@@ -178,7 +181,9 @@ class OutputModuleOptions:
             self._PromptUserForMissingOutputModuleParameters(
                 options, missing_parameters
             )
-            helpers_manager.ArgumentHelperManager.ParseOptions(options, output_module)
+            helpers_manager.ArgumentHelperManager.ParseOptions(
+                options, output_module, names=output_helper_names
+            )
             missing_parameters = output_module.GetMissingArguments()
 
         if output_module.SUPPORTS_ADDITIONAL_FIELDS:

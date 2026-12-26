@@ -361,7 +361,7 @@ class BodyfileParser(interface.FileObjectParser):
                 )
                 first_line = False
 
-            file_offset = file_object.tell()
+            file_offset = line_reader.get_offset()
             line_number += 1
 
             try:

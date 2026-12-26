@@ -42,6 +42,17 @@ class IOSCarPlayPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+        # Non-numeric CARRecentAppHistory values must not allocate or crash.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        # pylint: disable=protected-access
+        plugin._ParsePlist(
+            parser_mediator, match={"CARRecentAppHistory": {"com.example.app": "x"}}
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.last_run_time)
+
 
 if __name__ == "__main__":
     unittest.main()

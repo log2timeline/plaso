@@ -235,6 +235,12 @@ class AutomaticDestinationsOLECFPlugin(
             raise ValueError("Root item not set.")
 
         for item in root_item.sub_items:
+            if parser_mediator.abort:
+                break
+
+            if not item.name:
+                continue
+
             if item.name == "DestList":
                 self.ParseDestList(parser_mediator, item)
 

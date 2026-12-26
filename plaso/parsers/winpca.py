@@ -66,7 +66,7 @@ class WindowsPCABaseParser(dsv_parser.DSVParser):
 
         try:
             date_time.CopyFromDateTimeString(date_time_string)
-        except ValueError:
+        except (TypeError, ValueError):
             raise errors.ParseError(
                 f"Unsupported date and time string: {date_time_string!s}"
             )

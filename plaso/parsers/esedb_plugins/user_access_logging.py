@@ -177,8 +177,10 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           value (bytes): DNS address.
 
         Returns:
-          str: string representation of the DNS address.
+          str: string representation of the DNS address or None if not available.
         """
+        if not value:
+            return None
         return value.replace(b"\x00", b"").decode("utf-8")
 
     def _ConvertGUIDToString(self, value):
@@ -188,8 +190,10 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           value (bytes): a little-endian GUID value.
 
         Returns:
-          str: string representation of the GUID.
+          str: string representation of the GUID or None if not available.
         """
+        if not value:
+            return None
         guid_value = uuid.UUID(bytes_le=value)
         return f"{{{guid_value!s}}}".lower()
 
@@ -200,8 +204,10 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
          value (bytes): IP address.
 
         Returns:
-          str: string representation of the IP address.
+          str: string representation of the IP address or None if not available.
         """
+        if not value:
+            return None
         return str(ipaddress.ip_address(value))
 
     def _GetRoleMappings(self, parser_mediator, cache):
@@ -460,9 +466,17 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
           dfvfs.FileEntry: a file entry or None if the database cannot be located.
         """
         file_entry = parser_mediator.GetFileEntry()
+        if not file_entry or not file_entry.path_spec:
+            return None
+
+        location = getattr(file_entry.path_spec, "location", None)
+        if not location:
+            return None
+
         file_system = file_entry.GetFileSystem()
-        path_segments = file_system.SplitPath(file_entry.path_spec.location)
-        path_segments.pop()
+        path_segments = file_system.SplitPath(location)
+        if path_segments:
+            path_segments.pop()
         path_segments.append("SystemIdentity.mdb")
 
         kwargs = {}
@@ -478,7 +492,7 @@ class UserAccessLoggingESEDBPlugin(interface.ESEDBPlugin):
                 system_identity_file_path_spec,
                 resolver_context=parser_mediator.resolver_context,
             )
-        except RuntimeError as exception:
+        except (OSError, RuntimeError, ValueError) as exception:
             warning_message = (
                 f'Unable to open SystemIdentity.mdb file: {kwargs["location"]:s} '
                 f"with error: {exception!s}"

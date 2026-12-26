@@ -2,6 +2,7 @@
 
 import re
 import zipfile
+import zlib
 
 from xml.parsers import expat
 
@@ -181,9 +182,12 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
             if not xml_element.text:
                 continue
 
-            # The property name is formatted as: {URL}name
+            # The property name is formatted as: {URL}name or name
             # For example: {http://purl.org/dc/terms/}modified
-            _, _, name = xml_element.tag.partition("}")
+            if "}" in xml_element.tag:
+                _, _, name = xml_element.tag.partition("}")
+            else:
+                name = xml_element.tag
 
             # Do not including the 'lpstr' attribute because it is very verbose.
             if name == "lpstr":
@@ -321,12 +325,15 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
             IndexError,
             KeyError,
             LookupError,
+            NotImplementedError,
             OSError,
             OverflowError,
+            RuntimeError,
             ValueError,
             ElementTree.ParseError,
             expat.ExpatError,
             zipfile.BadZipfile,
+            zlib.error,
         ) as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to parse relationships XML file: _rels/.rels with error: "
@@ -347,12 +354,15 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
                 IndexError,
                 KeyError,
                 LookupError,
+                NotImplementedError,
                 OSError,
                 OverflowError,
+                RuntimeError,
                 ValueError,
                 ElementTree.ParseError,
                 expat.ExpatError,
                 zipfile.BadZipfile,
+                zlib.error,
             ) as exception:
                 parser_mediator.ProduceWarning(
                     f"Unable to parse properties XML file: {path:s} with error: "

@@ -1,5 +1,6 @@
 """Plist parser plugin for MacOS TimeMachine plist files."""
 
+import datetime
 import os
 
 import pytz
@@ -74,12 +75,19 @@ class MacOSTimeMachinePlistPlugin(
               other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        for destination in match.get("Destinations") or []:
+        destinations = match.get("Destinations")
+        if not isinstance(destinations, list):
+            return
+
+        for destination in destinations:
+            if not isinstance(destination, dict):
+                continue
+
             backup_alias_string = None
             snapshot_times = []
 
             backup_alias_data = destination.get("BackupAlias")
-            if backup_alias_data:
+            if isinstance(backup_alias_data, bytes) and backup_alias_data:
                 try:
                     backup_alias = self._ReadStructureFromByteStream(
                         backup_alias_data, 0, self._backup_alias_map
@@ -91,13 +99,17 @@ class MacOSTimeMachinePlistPlugin(
                         f"unable to parse backup alias value with error: {exception!s}"
                     )
 
-            for datetime_value in destination.get("SnapshotDates", []):
-                # dfDateTime relies on the time zone but plistlib does not set one.
-                datetime_value = datetime_value.replace(tzinfo=pytz.UTC)
+            snapshot_dates = destination.get("SnapshotDates")
+            if isinstance(snapshot_dates, list):
+                for datetime_value in snapshot_dates:
+                    if not isinstance(datetime_value, datetime.datetime):
+                        continue
+                    # dfDateTime relies on the time zone but plistlib does not set one.
+                    datetime_value = datetime_value.replace(tzinfo=pytz.UTC)
 
-                date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
-                date_time.CopyFromDatetime(datetime_value)
-                snapshot_times.append(date_time)
+                    date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
+                    date_time.CopyFromDatetime(datetime_value)
+                    snapshot_times.append(date_time)
 
             event_data = MacOSTimeMachineBackupEventData()
             event_data.backup_alias = backup_alias_string

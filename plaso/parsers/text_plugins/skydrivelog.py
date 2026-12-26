@@ -79,7 +79,7 @@ class SkyDriveLog1TextPlugin(interface.TextPlugin):
     ).set_results_name("date_time")
 
     _SOURCE_CODE = pyparsing.Combine(
-        pyparsing.CharsNotIn(":")
+        pyparsing.CharsNotIn(":\n")
         + pyparsing.Literal(":")
         + _INTEGER
         + pyparsing.Literal("!")
@@ -342,15 +342,15 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
         + pyparsing.Suppress(",")
         + pyparsing.Word(pyparsing.hexnums)
         + pyparsing.Suppress(",")
-        + pyparsing.CharsNotIn(",").set_results_name("module")
+        + pyparsing.CharsNotIn(",\n").set_results_name("module")
         + pyparsing.Suppress(",")
-        + pyparsing.CharsNotIn(",").set_results_name("source_code")
-        + pyparsing.Suppress(",")
-        + pyparsing.Word(pyparsing.hexnums)
+        + pyparsing.CharsNotIn(",\n").set_results_name("source_code")
         + pyparsing.Suppress(",")
         + pyparsing.Word(pyparsing.hexnums)
         + pyparsing.Suppress(",")
-        + pyparsing.CharsNotIn(",").set_results_name("log_level")
+        + pyparsing.Word(pyparsing.hexnums)
+        + pyparsing.Suppress(",")
+        + pyparsing.CharsNotIn(",\n").set_results_name("log_level")
         + pyparsing.Suppress(",")
     )
 

@@ -14,6 +14,8 @@ class TrieNode:
     Attributes:
       artifacts_names (list[str]): Names of artifacts associated with this node.
       children (dict[str, TrieNode]): Child nodes, keyed by path segment.
+      directory_artifacts_names (set[str]): Names of directory-prefix artifacts
+          associated with this node (added with a trailing path separator).
       is_root (bool): True if this is the root node.
       path_separator (str): Path separator used in the Trie, default is '/'.
     """
@@ -29,6 +31,7 @@ class TrieNode:
         super().__init__()
         self.artifacts_names = []
         self.children = {}
+        self.directory_artifacts_names = set()
         self.is_root = is_root
         self.path_separator = path_separator
 
@@ -74,6 +77,7 @@ class ArtifactsTrie:
         # Handle the case when the input path is equal to the path separator.
         if path == path_separator:
             current_node.artifacts_names.append(artifact_name)
+            current_node.directory_artifacts_names.add(artifact_name)
             return
 
         path_segments = path.strip(path_separator).split(path_separator)
@@ -88,6 +92,8 @@ class ArtifactsTrie:
                 )
             current_node = current_node.children[path_segment]
         current_node.artifacts_names.append(artifact_name)
+        if path.endswith(path_separator):
+            current_node.directory_artifacts_names.add(artifact_name)
 
     def GetMatchingArtifacts(self, path, path_separator):
         """Retrieves the artifact names that match the given path.
@@ -138,12 +144,17 @@ class ArtifactsTrie:
         """
         if node.artifacts_names:
             for artifact_name in node.artifacts_names:
+                if segments and artifact_name not in node.directory_artifacts_names:
+                    continue
                 for artifact_path in self.artifacts_paths.get(artifact_name, []):
-                    # Note that the sanitized path is used here to ensure consistency
-                    # with the exported path.
+                    # Note that the sanitized path is used here to ensure
+                    # consistency with the exported path.
                     # TODO: consider moving path sanitation out of engine.
                     if self._ComparePathIfSanitized(
-                        current_path, path_separator, artifact_path, node.path_separator
+                        current_path,
+                        path_separator,
+                        artifact_path,
+                        node.path_separator,
                     ):
                         matching_artifacts.add(artifact_name)
                     elif glob.has_magic(artifact_path):

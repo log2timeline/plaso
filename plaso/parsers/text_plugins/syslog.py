@@ -1110,7 +1110,9 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
     # https://datatracker.ietf.org/doc/html/draft-ietf-syslog-protocol-23#section-6.3
     _RSYSLOG_PROTOCOL_23_LINE = (
         pyparsing.Suppress("<")
-        + _ONE_OR_TWO_DIGITS.set_results_name("priority")
+        + pyparsing.Word(pyparsing.nums, max=3)
+        .set_parse_action(lambda tokens: int(tokens[0], 10))
+        .set_results_name("priority")
         + pyparsing.Suppress(">")
         + pyparsing.Suppress(pyparsing.Word(pyparsing.nums, max=1))
         + _DATE_TIME_RFC3339.set_results_name("date_time")
@@ -1286,7 +1288,10 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         Returns:
           str: the value from _SYSLOG_FACILITY corresponding to facility value.
         """
-        return self._SYSLOG_FACILITY[priority >> 3]
+        facility = priority >> 3
+        if facility < len(self._SYSLOG_FACILITY):
+            return self._SYSLOG_FACILITY[facility]
+        return None
 
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the parser.

@@ -467,9 +467,9 @@ class TextPlugin(plugins.BasePlugin):
 
             try:
                 self._ParseHeader(parser_mediator, text_reader)
-            except UnicodeDecodeError as exception:
+            except (UnicodeDecodeError, errors.ParseError) as exception:
                 parser_mediator.ProduceWarning(
-                    f"unable to parser header with error: {exception!s}"
+                    f"unable to parse header with error: {exception!s}"
                 )
                 return
 

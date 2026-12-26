@@ -117,7 +117,7 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -135,7 +135,7 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
           dfdatetime.WebKitTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_webkit_time.WebKitTime(timestamp=timestamp)
@@ -167,7 +167,8 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
         if not reference_url:
             return ""
 
-        return f"{reference_url:s} ({reference_title:s})"
+        reference_title = reference_title or ""
+        return f"{reference_url!s} ({reference_title!s})"
 
     def _GetVisitSource(self, visit_identifier, cache, database):
         """Retrieves a visit source type based on the identifier.
@@ -184,11 +185,14 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
               identifier.
         """
         sync_cache_results = cache.GetResults("sync")
-        if not sync_cache_results:
-            result_set = database.Query(self._SYNC_CACHE_QUERY)
-
-            cache.CacheQueryResults(result_set, "sync", "id", ("source",))
-            sync_cache_results = cache.GetResults("sync")
+        if sync_cache_results is None:
+            if "visit_source" in database.tables:
+                result_set = database.Query(self._SYNC_CACHE_QUERY)
+                cache.CacheQueryResults(result_set, "sync", "id", ("source",))
+                sync_cache_results = cache.GetResults("sync")
+            if sync_cache_results is None:
+                sync_cache_results = {}
+                cache.SetResults("sync", sync_cache_results)
 
         if sync_cache_results and visit_identifier:
             results = sync_cache_results.get(visit_identifier)

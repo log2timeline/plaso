@@ -98,9 +98,9 @@ class MacOSAppFirewallTextPlugin(
     _LOG_LINE = (
         _LOG_LINE_START
         + pyparsing.Suppress("<")
-        + pyparsing.CharsNotIn(">").set_results_name("status")
+        + pyparsing.CharsNotIn(">\n").set_results_name("status")
         + pyparsing.Suppress(">:")
-        + pyparsing.CharsNotIn(":").set_results_name("process_name")
+        + pyparsing.CharsNotIn(":\n").set_results_name("process_name")
         + pyparsing.Suppress(": ")
         + pyparsing.restOfLine().set_results_name("action")
         + _END_OF_LINE

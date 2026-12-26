@@ -3,6 +3,7 @@
 import os
 
 from dfdatetime import webkit_time as dfdatetime_webkit_time
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
 
@@ -449,9 +450,10 @@ class ChromeCacheParser(interface.FileEntryParser):
                 )
                 try:
                     data_block_file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-                        data_block_file_path_spec
+                        data_block_file_path_spec,
+                        resolver_context=parser_mediator.resolver_context,
                     )
-                except RuntimeError as exception:
+                except (dfvfs_errors.BackEndError, RuntimeError) as exception:
                     location = kwargs["location"] or "N/A"
                     parser_mediator.ProduceWarning(
                         f"Unable to open data block file: {location!s} with error: "
@@ -467,20 +469,19 @@ class ChromeCacheParser(interface.FileEntryParser):
 
                 else:
                     data_block_file_object = data_block_file_entry.GetFileObject()
-
-                    try:
-                        self._data_block_file_parser.ParseFileObject(
-                            parser_mediator, data_block_file_object
-                        )
-                    except (OSError, errors.ParseError) as exception:
-                        message = (
-                            f"Unable to parse data block file: "
-                            f"{cache_address.filename!s} with error: {exception!s}"
-                        )
-                        parser_mediator.ProduceWarning(message)
-                        if data_block_file_object:
+                    if data_block_file_object:
+                        try:
+                            self._data_block_file_parser.ParseFileObject(
+                                parser_mediator, data_block_file_object
+                            )
+                        except (OSError, errors.ParseError) as exception:
+                            message = (
+                                f"Unable to parse data block file: "
+                                f"{cache_address.filename!s} with error: {exception!s}"
+                            )
+                            parser_mediator.ProduceWarning(message)
                             data_block_file_object.close()
-                        data_block_file_object = None
+                            data_block_file_object = None
 
                 data_block_files[cache_address.filename] = data_block_file_object
 

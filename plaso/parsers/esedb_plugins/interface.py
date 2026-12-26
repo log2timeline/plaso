@@ -150,7 +150,7 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
           dfdatetime.Filetime: date and time or None if not set.
         """
         filetime = record_values.get(value_name)
-        if not filetime:
+        if not isinstance(filetime, int) or isinstance(filetime, bool) or not filetime:
             return None
 
         return dfdatetime_filetime.Filetime(timestamp=filetime)

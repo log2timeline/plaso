@@ -242,25 +242,40 @@ class GoogleLogTextPlugin(
               the time elements.
         """
         try:
-            month, day_of_month, hours, minutes, seconds, microseconds = (
-                time_elements_structure
-            )
-            self._UpdateYear(month)
+            if len(time_elements_structure) == 5:
+                month, day_of_month, hours, minutes, seconds = time_elements_structure
+                self._UpdateYear(month)
+                relative_year = self._GetRelativeYear()
+                time_elements_tuple = (
+                    relative_year,
+                    month,
+                    day_of_month,
+                    hours,
+                    minutes,
+                    seconds,
+                )
+                date_time = dfdatetime_time_elements.TimeElements(
+                    is_delta=True, time_elements_tuple=time_elements_tuple
+                )
+            else:
+                month, day_of_month, hours, minutes, seconds, microseconds = (
+                    time_elements_structure
+                )
+                self._UpdateYear(month)
+                relative_year = self._GetRelativeYear()
+                time_elements_tuple = (
+                    relative_year,
+                    month,
+                    day_of_month,
+                    hours,
+                    minutes,
+                    seconds,
+                    microseconds,
+                )
+                date_time = dfdatetime_time_elements.TimeElementsInMicroseconds(
+                    is_delta=True, time_elements_tuple=time_elements_tuple
+                )
 
-            relative_year = self._GetRelativeYear()
-
-            time_elements_tuple = (
-                relative_year,
-                month,
-                day_of_month,
-                hours,
-                minutes,
-                seconds,
-                microseconds,
-            )
-            date_time = dfdatetime_time_elements.TimeElementsInMicroseconds(
-                is_delta=True, time_elements_tuple=time_elements_tuple
-            )
             date_time.is_local_time = True
 
             return date_time

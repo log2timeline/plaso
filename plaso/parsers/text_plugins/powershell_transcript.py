@@ -224,6 +224,22 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
 
         text_reader.SkipAhead(end)
 
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._in_command_history and self._event_data and self._command_history:
+            event_data = copy.deepcopy(self._event_data)
+            event_data.commands = "; ".join(self._command_history)
+            parser_mediator.ProduceEventData(event_data)
+
+        self._command_history = []
+        self._event_data = None
+        self._in_command_history = False
+
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 

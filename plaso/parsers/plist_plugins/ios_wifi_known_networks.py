@@ -57,21 +57,24 @@ class IOSWiFiKnownNetworksPlistPlugin(interface.PlistPlugin):
             if not isinstance(network_values, dict):
                 continue
 
-            event_data = IOSWiFiKnownNetworksEventData()
-            event_data.added_time = self._GetDateTimeValueFromPlistKey(
-                network_values, "AddedAt"
-            )
+            added_time = self._GetDateTimeValueFromPlistKey(network_values, "AddedAt")
             # TODO: add support for JoinedByUserAt
             # TODO: add support for JoinedBySystemAt
             # TODO: add support for UpdatedAt
             ssid = network_values.get("SSID")
             if isinstance(ssid, bytes):
                 ssid = ssid.decode("utf-8", errors="backslashreplace")
-            event_data.ssid = ssid
 
-            for bssid_data in network_values.get("BSSList") or []:
+            bss_list = network_values.get("BSSList")
+            if not isinstance(bss_list, list):
+                continue
+
+            for bssid_data in bss_list:
                 if not isinstance(bssid_data, dict):
                     continue
+                event_data = IOSWiFiKnownNetworksEventData()
+                event_data.added_time = added_time
+                event_data.ssid = ssid
                 event_data.bssid = bssid_data.get("BSSID")
                 event_data.channel = bssid_data.get("Channel")
                 event_data.last_associated_time = self._GetDateTimeValueFromPlistKey(

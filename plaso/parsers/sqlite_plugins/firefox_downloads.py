@@ -285,7 +285,7 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
         event_data.download_state = content_data.get("state")
 
         end_time = content_data.get("endTime")
-        if end_time is not None:
+        if isinstance(end_time, int) and not isinstance(end_time, bool):
             event_data.end_time = dfdatetime_posix_time.PosixTimeInMilliseconds(
                 timestamp=end_time
             )

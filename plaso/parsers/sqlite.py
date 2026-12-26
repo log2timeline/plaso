@@ -452,11 +452,16 @@ class SQLiteParser(interface.FileEntryParser):
 
             try:
                 for plugin in self._plugins_per_name.values():
+                    if parser_mediator.abort:
+                        break
                     self._ParseFileEntryWithPlugin(
                         parser_mediator, plugin, database, display_name, cache
                     )
             finally:
                 database.Close()
+
+            if parser_mediator.abort:
+                return
 
             database_wal, wal_file_entry = self._OpenDatabaseWithWAL(
                 parser_mediator, file_entry, file_object, filename
@@ -468,24 +473,27 @@ class SQLiteParser(interface.FileEntryParser):
             # the parser mediator.
             parser_mediator.SetFileEntry(wal_file_entry)
 
-            event_data_stream = events.EventDataStream()
-            event_data_stream.path_spec = wal_file_entry.path_spec
-
-            parser_mediator.ProduceEventDataStream(event_data_stream)
-
-            # Clear cached query results so lookup tables refresh against the
-            # WAL database while preserving row caches to avoid duplicate rows.
-            cache.ClearQueryResults()
-
-            display_name = parser_mediator.GetDisplayName(file_entry=wal_file_entry)
-
             try:
+                event_data_stream = events.EventDataStream()
+                event_data_stream.path_spec = wal_file_entry.path_spec
+
+                parser_mediator.ProduceEventDataStream(event_data_stream)
+
+                # Clear cached query results so lookup tables refresh against the
+                # WAL database while preserving row caches to avoid duplicate rows.
+                cache.ClearQueryResults()
+
+                display_name = parser_mediator.GetDisplayName(file_entry=wal_file_entry)
+
                 for plugin in self._plugins_per_name.values():
+                    if parser_mediator.abort:
+                        break
                     self._ParseFileEntryWithPlugin(
                         parser_mediator, plugin, database_wal, display_name, cache
                     )
             finally:
                 database_wal.Close()
+                parser_mediator.SetFileEntry(file_entry)
         finally:
             file_object.close()
 

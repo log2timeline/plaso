@@ -859,7 +859,7 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         }
     ]
 
-    REQUIRE_SCHEMA_MATCH = False
+    REQUIRES_SCHEMA_MATCH = False
 
     # TODO: consider adding output formatters for
     # * distance conversion: miles = km * 0.621371
@@ -882,6 +882,11 @@ class IOSHealthPlugin(interface.SQLitePlugin):
           dict[str, object]: object values.
         """
         object_values = {}
+        if not isinstance(object_identifier, int) or isinstance(
+            object_identifier, bool
+        ):
+            return object_values
+
         for row in database.Query(self._OBJECT_VALUE_QUERY.format(object_identifier)):
             key = row["key"]
             value_type = row["value_type"]

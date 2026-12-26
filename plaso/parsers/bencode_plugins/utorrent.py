@@ -67,6 +67,9 @@ class UTorrentBencodePlugin(interface.BencodePlugin):
         root_values = bencode_file.GetValues()
 
         for key, value in root_values.GetValues():
+            if parser_mediator.abort:
+                break
+
             if ".torrent" not in key or not isinstance(value, dict):
                 continue
 

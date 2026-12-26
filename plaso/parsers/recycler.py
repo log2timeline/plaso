@@ -250,7 +250,7 @@ class WinRecyclerInfo2Parser(
         # TODO: Rethink this and potentially make a better test.
         filename = parser_mediator.GetFilename()
         if not filename.startswith("INFO2"):
-            return
+            raise errors.WrongParser("Filename must start with INFO2.")
 
         file_header_map = self._GetDataTypeMap("recycler_info2_file_header")
 

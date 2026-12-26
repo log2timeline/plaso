@@ -167,17 +167,20 @@ class MacKeeperCachePlugin(interface.SQLitePlugin):
         if value is None:
             return None, False
 
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             date_time = dfdatetime_java_time.JavaTime(timestamp=value)
-        else:
+        elif isinstance(value, str):
             date_time = dfdatetime_time_elements.TimeElements()
             try:
                 date_time.CopyFromDateTimeString(value)
             except ValueError as exception:
                 parser_mediator.ProduceWarning(
-                    f"Unable to parse time string: {value:s} with error: {exception!s}"
+                    f"Unable to parse time string: {value!s} with error: {exception!s}"
                 )
                 return None, True
+        else:
+            parser_mediator.ProduceWarning(f"Unable to parse time value: {value!s}")
+            return None, True
 
         return date_time, False
 
@@ -193,13 +196,14 @@ class MacKeeperCachePlugin(interface.SQLitePlugin):
         data_store = {}
 
         if "body" in data:
-            body_value = data.get("body") or ""
-            body = body_value.replace("\n", " ")
+            body_value = data.get("body")
+            body = body_value.replace("\n", " ") if isinstance(body_value, str) else ""
             if body.startswith("//") and "{" in body:
                 body_dict = self._ExtractJQuery(body)
-                title, _, _ = body.partition("{")
-                body_values = self._DictToListOfStrings(body_dict)
-                body = f"{title[2:]:s} <{body_values!s}>"
+                if isinstance(body_dict, dict):
+                    title, _, _ = body.partition("{")
+                    body_values = self._DictToListOfStrings(body_dict)
+                    body = f"{title[2:]:s} <{body_values!s}>"
         else:
             body = "No text."
 
@@ -270,7 +274,7 @@ class MacKeeperCachePlugin(interface.SQLitePlugin):
                     )
                     jquery = jquery.decode("utf-8", errors="backslashreplace")
                     corrupted = True
-            elif jquery is None:
+            elif not isinstance(jquery, str):
                 jquery = ""
 
             data_dict = self._ExtractJQuery(jquery)

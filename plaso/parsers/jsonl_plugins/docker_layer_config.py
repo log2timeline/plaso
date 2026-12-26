@@ -64,13 +64,14 @@ class DockerLayerConfigurationJSONLPlugin(interface.JSONLPlugin):
         """
         command = None
         container_configuration = self._GetJSONValue(json_dict, "container_config")
-        if container_configuration:
+        if isinstance(container_configuration, dict):
             command_arguments = self._GetJSONValue(container_configuration, "Cmd")
-            if command_arguments:
+            if isinstance(command_arguments, list):
                 command = " ".join(
                     [
                         command_argument.replace("\t", "").strip()
                         for command_argument in command_arguments
+                        if isinstance(command_argument, str)
                     ]
                 )
 

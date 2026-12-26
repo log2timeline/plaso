@@ -109,6 +109,8 @@ class NSKeyedArchiverDecoder:
             raise RuntimeError(f"Missing NS.objects in {class_name:s}")
 
         ns_objects_property = plist_property["NS.objects"]
+        if not isinstance(ns_objects_property, (list, tuple)):
+            raise RuntimeError(f"Unsupported NS.objects type in {class_name:s}.")
 
         ns_array = []
 
@@ -211,6 +213,13 @@ class NSKeyedArchiverDecoder:
 
         ns_keys_property = plist_property["NS.keys"]
         ns_objects_property = plist_property["NS.objects"]
+
+        if not isinstance(ns_keys_property, (list, tuple)) or not isinstance(
+            ns_objects_property, (list, tuple)
+        ):
+            raise RuntimeError(
+                f"Unsupported NS.keys or NS.objects type in {class_name:s}."
+            )
 
         if len(ns_keys_property) != len(ns_objects_property):
             raise RuntimeError(
@@ -363,25 +372,26 @@ class NSKeyedArchiverDecoder:
             raise RuntimeError("Missing UID in $class property of NSObject.")
 
         referenced_property = self._GetReferencedObject(class_plist_uid, objects_array)
-        if not referenced_property:
+        if not isinstance(referenced_property, dict):
             raise RuntimeError(
                 f"Missing NSObject.$class with UID: {class_plist_uid:d}."
             )
 
         class_name = referenced_property.get("$classname")
-        if not class_name:
+        if not isinstance(class_name, str) or not class_name:
             raise RuntimeError(
                 f"$classname property missing in NSObject.$class with UID: "
                 f"{class_plist_uid:d}."
             )
 
         classes = referenced_property.get("$classes")
-        if not classes:
+        if not isinstance(classes, (list, tuple)) or not classes:
             raise RuntimeError(
                 f"$classes property missing in NSObject.$class with UID: "
                 f"{class_plist_uid:d}."
             )
 
+        callback_method = None
         for name in classes:
             callback_method = self._CALLBACKS.get(name)
             if callback_method:
@@ -496,7 +506,7 @@ class NSKeyedArchiverDecoder:
             raise RuntimeError("Missing NS.uuidbytes")
 
         ns_uuidbytes = plist_property["NS.uuidbytes"]
-        if len(ns_uuidbytes) != 16:
+        if not isinstance(ns_uuidbytes, bytes) or len(ns_uuidbytes) != 16:
             raise RuntimeError("Unsupported NS.uuidbytes size")
 
         return str(uuid.UUID(bytes=ns_uuidbytes))
@@ -615,11 +625,11 @@ class NSKeyedArchiverDecoder:
             raise RuntimeError("Missing UID in $class property.")
 
         referenced_property = self._GetReferencedObject(class_plist_uid, objects_array)
-        if not referenced_property:
+        if not isinstance(referenced_property, dict):
             raise RuntimeError(f"Missing class with UID: {class_plist_uid:d}.")
 
         class_name = referenced_property.get("$classname")
-        if not class_name:
+        if not isinstance(class_name, str) or not class_name:
             raise RuntimeError(
                 f"$classname property missing in class with UID: "
                 f"{class_plist_uid:d}."
@@ -673,7 +683,11 @@ class NSKeyedArchiverDecoder:
 
         decoded_object = {}
 
-        objects_array = root_item.get("$objects") or []
+        objects_array = root_item.get("$objects")
+        if objects_array is None:
+            objects_array = []
+        elif not isinstance(objects_array, list):
+            raise RuntimeError("Unsupported $objects type in NSKeyedArchiver plist.")
 
         # Reset the per-plist state used to reuse decoded shared object
         # references so it does not leak between plists decoded by the same
@@ -682,7 +696,11 @@ class NSKeyedArchiverDecoder:
         self._decoded_object_cache = {}
 
         try:
-            top_property = root_item.get("$top") or {}
+            top_property = root_item.get("$top")
+            if top_property is None:
+                top_property = {}
+            elif not isinstance(top_property, dict):
+                raise RuntimeError("Unsupported $top type in NSKeyedArchiver plist.")
             for name, value_property in top_property.items():
                 value_plist_uid = self._GetPlistUID(value_property)
                 if value_plist_uid is None:

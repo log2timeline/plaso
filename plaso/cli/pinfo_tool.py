@@ -831,11 +831,14 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         table_view = views.ViewsFactory.GetTableView(
             self._views_format_type, column_names=column_names, title=title
         )
-        for key, numbers_of_events in sorted(differences.items()):
+        for key, numbers_of_events in sorted(
+            differences.items(), key=lambda item: item[0] or ""
+        ):
             value_string = f"{numbers_of_events[0]:d} ({numbers_of_events[1]:d})"
 
+            key_string = key if key is not None else "N/A"
             # A key, such as a path specification, can consist of multiple lines.
-            lines = [line for line in key.split("\n") if line] or [key]
+            lines = [line for line in key_string.split("\n") if line] or [key_string]
             for line in lines:
                 if reverse:
                     table_view.AddRow([value_string, line])
@@ -1316,7 +1319,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         # TODO: filter user accounts on specific system configuration.
         for user_account in storage_reader.GetAttributeContainers("user_account"):
-            table_view.AddRow([user_account.username, user_account.user_directory])
+            table_view.AddRow(
+                [user_account.username or "N/A", user_account.user_directory]
+            )
 
         table_view.Write(self._output_writer)
 

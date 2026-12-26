@@ -130,7 +130,7 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
         format_version = version_value.GetDataAsObject()
         if format_version not in (3, 5):
             parser_mediator.ProduceWarning(
-                f"unsupported format version: {format_version:d}"
+                f"unsupported format version: {format_version!s}"
             )
             return
 
@@ -162,14 +162,9 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
             if format_version == 3:
                 entry_map = self._GetDataTypeMap("user_assist_entry_v3")
                 entry_data_size = 16
-            elif format_version == 5:
+            else:
                 entry_map = self._GetDataTypeMap("user_assist_entry_v5")
                 entry_data_size = 72
-            else:
-                parser_mediator.ProduceWarning(
-                    f"unsupported format version: {format_version:d}"
-                )
-                continue
 
             if not registry_value.DataIsBinaryData():
                 parser_mediator.ProduceWarning(

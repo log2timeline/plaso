@@ -399,7 +399,6 @@ class ExtractionTool(
             "temporary_directory",
             "vfs_backend",
             "workers",
-            "zeromq",
         ]
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=argument_helper_names
@@ -787,7 +786,6 @@ class ExtractionTool(
             "temporary_directory",
             "vfs_backend",
             "workers",
-            "zeromq",
         ]
         if self._CanEnforceProcessMemoryLimit():
             argument_helper_names.append("process_resources")

@@ -197,7 +197,13 @@ class AndroidCallPlugin(interface.SQLitePlugin):
         date = self._GetRowValue(query_hash, row, "date")
         duration = self._GetRowValue(query_hash, row, "duration")
 
-        if None in (date, duration):
+        if (
+            not isinstance(date, int)
+            or isinstance(date, bool)
+            or not date
+            or not isinstance(duration, int)
+            or isinstance(duration, bool)
+        ):
             return None
 
         # date is in milliseconds and duration in seconds.

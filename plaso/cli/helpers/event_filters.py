@@ -128,6 +128,12 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
         time_slice_duration = getattr(options, "slice_size", 5)
         use_time_slicer = getattr(options, "slicer", False)
 
+        if time_slice_duration is not None and time_slice_duration <= 0:
+            raise errors.BadConfigOption(
+                f"Invalid time slice size: {time_slice_duration:d}, value must be "
+                f"greater than 0."
+            )
+
         # The slice and slicer cannot be set at the same time.
         if time_slice_event_time_string and use_time_slicer:
             raise errors.BadConfigOption(

@@ -46,7 +46,7 @@ class TaggingFile:
 
                 if not line[0].isspace():
                     label_name = line
-                    rules_per_label[label_name] = []
+                    rules_per_label.setdefault(label_name, [])
 
                 elif label_name:
                     rules_per_label[label_name].append(stripped_line)

@@ -269,6 +269,15 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(cached_param, "No network adapters are available.")
 
+        # Lookup via winevtrc_message_string_mapping in winevt-rc.db.
+        mapped_message = test_helper.GetMessageString(
+            "{b98f0db6-26e2-4a66-89fc-32a9a6a9af61}",
+            "Microsoft-Windows-API-Tracing",
+            1,
+            0,
+        )
+        self.assertIsNotNone(mapped_message)
+
     def testCacheEvictionAndVersionLookup(self):
         """Tests cache eviction, event_version keys, and log_source lookup."""
 

@@ -187,7 +187,9 @@ class BitbucketAccessTextPlugin(interface.TextPlugin):
     # gRPC action: "ServiceName/MethodName"
     _GRPC_REQUEST = pyparsing.Group(
         pyparsing.Suppress('"')
-        + pyparsing.SkipTo('"').set_results_name("request_url")
+        + pyparsing.SkipTo('"', fail_on=pyparsing.LineEnd()).set_results_name(
+            "request_url"
+        )
         + pyparsing.Suppress('"')
     ).set_results_name("http_request")
 
@@ -202,12 +204,16 @@ class BitbucketAccessTextPlugin(interface.TextPlugin):
 
     _USER_AGENT = (
         pyparsing.Suppress('"')
-        + pyparsing.SkipTo('"').set_results_name("user_agent")
+        + pyparsing.SkipTo('"', fail_on=pyparsing.LineEnd()).set_results_name(
+            "user_agent"
+        )
         + pyparsing.Suppress('"')
     )
 
     # Labels field: arbitrary text up to the next pipe separator.
-    _LABELS = pyparsing.SkipTo(pyparsing.Literal("|")).set_results_name("labels")
+    _LABELS = pyparsing.SkipTo(
+        pyparsing.Literal("|"), fail_on=pyparsing.LineEnd()
+    ).set_results_name("labels")
 
     # HTTP/SSH access log line:
     # ip_address | protocol | request_identifier | user | timestamp | "request" |

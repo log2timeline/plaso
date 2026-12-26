@@ -65,7 +65,7 @@ class BaseChromeCookiePlugin(
           dfdatetime.WebKitTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_webkit_time.WebKitTime(timestamp=timestamp)
@@ -85,7 +85,9 @@ class BaseChromeCookiePlugin(
         cookie_data = self._GetRowValue(query_hash, row, "value")
 
         hostname = self._GetRowValue(query_hash, row, "host_key")
-        if hostname.startswith("."):
+        if not isinstance(hostname, str):
+            hostname = ""
+        elif hostname.startswith("."):
             hostname = hostname[1:]
 
         httponly = self._GetRowValue(query_hash, row, "httponly")
@@ -98,7 +100,8 @@ class BaseChromeCookiePlugin(
         else:
             scheme = "http"
 
-        url = f"{scheme:s}://{hostname:s}{path:s}"
+        path_string = path if isinstance(path, str) else ""
+        url = f"{scheme:s}://{hostname:s}{path_string:s}"
 
         event_data = ChromeCookieEventData()
         event_data.access_time = self._GetDateTimeRowValue(

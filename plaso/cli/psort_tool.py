@@ -165,7 +165,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         Raises:
           BadConfigOption: if the options are invalid.
         """
-        argument_helper_names = ["process_resources", "temporary_directory", "zeromq"]
+        argument_helper_names = ["process_resources", "temporary_directory"]
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=argument_helper_names
         )
@@ -194,7 +194,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         Args:
           argument_group (argparse._ArgumentGroup): argparse argument group.
         """
-        argument_helper_names = ["temporary_directory", "zeromq"]
+        argument_helper_names = ["temporary_directory"]
         if self._CanEnforceProcessMemoryLimit():
             argument_helper_names.append("process_resources")
         helpers_manager.ArgumentHelperManager.AddCommandLineArguments(

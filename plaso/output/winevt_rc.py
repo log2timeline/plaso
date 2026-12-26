@@ -545,6 +545,30 @@ class WinevtResourcesHelper:
                 )
                 return event_definition.message_identifier
 
+        elif provider_identifier and storage_reader.HasAttributeContainers(
+            "winevtrc_message_string_mapping"
+        ):
+            normalized_provider_identifier = provider_identifier.lower()
+            filter_expression = (
+                f"provider_identifier == {normalized_provider_identifier!r} and "
+                f"event_identifier == {message_identifier:d}"
+            )
+            if event_version is not None:
+                filter_expression = (
+                    f"{filter_expression:s} and event_version == {event_version:d}"
+                )
+
+            for event_definition in storage_reader.GetAttributeContainers(
+                "winevtrc_message_string_mapping",
+                filter_expression=filter_expression,
+            ):
+                logger.debug(
+                    f"Message: 0x{message_identifier:08x} of provider: "
+                    f"{provider_identifier:s} maps to: "
+                    f"0x{event_definition.message_identifier:08x}"
+                )
+                return event_definition.message_identifier
+
         return message_identifier
 
     def _GetMessageStrings(

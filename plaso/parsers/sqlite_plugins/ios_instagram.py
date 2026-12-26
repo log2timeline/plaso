@@ -5,6 +5,7 @@ The iOS Instagram threads database file is typically stored in:
 """
 
 import plistlib
+import struct
 
 from plaso.containers import events
 from plaso.parsers import sqlite
@@ -123,13 +124,13 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         archive = self._GetRowValue(query_hash, row, "archive")
         if not archive:
             parser_mediator.ProduceWarning(
-                f"Message: {message_identifier:s} missing archive value"
+                f"Message: {message_identifier!s} missing archive value"
             )
             return
 
-        if not archive.startswith(b"bplist"):
+        if not isinstance(archive, bytes) or not archive.startswith(b"bplist"):
             parser_mediator.ProduceWarning(
-                f"Message: {message_identifier:s} unsupported archive value - not a "
+                f"Message: {message_identifier!s} unsupported archive value - not a "
                 f"binary plist."
             )
             return
@@ -137,23 +138,37 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         try:
             top_level_object = plistlib.loads(archive)
 
-        except (plistlib.InvalidFileException, ValueError) as exception:
+        except (
+            IndexError,
+            OverflowError,
+            plistlib.InvalidFileException,
+            struct.error,
+            ValueError,
+        ) as exception:
             parser_mediator.ProduceWarning(
-                f"Message: {message_identifier:s} unable to parse archive plist with "
+                f"Message: {message_identifier!s} unable to parse archive plist with "
                 f"error: {exception!s}"
             )
             return
 
         if not self._plist_decoder.IsEncoded(top_level_object):
             parser_mediator.ProduceWarning(
-                f"Message: {message_identifier:s} unsupported archive plist encoding."
+                f"Message: {message_identifier!s} unsupported archive plist encoding."
             )
             return
 
-        decoded_plist = self._plist_decoder.Decode(top_level_object)
+        try:
+            decoded_plist = self._plist_decoder.Decode(top_level_object)
+        except RuntimeError as exception:
+            parser_mediator.ProduceWarning(
+                f"Message: {message_identifier!s} unable to decode archive plist with "
+                f"error: {exception!s}"
+            )
+            return
+
         if not isinstance(decoded_plist, dict):
             parser_mediator.ProduceWarning(
-                f"Message: {message_identifier:s} unsupported archive plist structure."
+                f"Message: {message_identifier!s} unsupported archive plist structure."
             )
             return
 
@@ -198,7 +213,9 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         )
         event_data.video_chat_title = thread_activity.get("NSString*voipTitle")
 
-        if event_data.sender_identifier:
+        if isinstance(event_data.sender_identifier, str) and (
+            event_data.sender_identifier
+        ):
             usernames = cache.GetResults("usernames", default_value={})
             event_data.username = usernames.get(event_data.sender_identifier)
         if (
@@ -230,9 +247,9 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         if not metadata:
             return
 
-        if not metadata.startswith(b"bplist"):
+        if not isinstance(metadata, bytes) or not metadata.startswith(b"bplist"):
             parser_mediator.ProduceWarning(
-                f"Thread: {thread_identifier:s} unsupported metadata - not a binary "
+                f"Thread: {thread_identifier!s} unsupported metadata - not a binary "
                 f"plist."
             )
             return
@@ -240,23 +257,37 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         try:
             top_level_object = plistlib.loads(metadata)
 
-        except (plistlib.InvalidFileException, ValueError) as exception:
+        except (
+            IndexError,
+            OverflowError,
+            plistlib.InvalidFileException,
+            struct.error,
+            ValueError,
+        ) as exception:
             parser_mediator.ProduceWarning(
-                f"Thread: {thread_identifier:s} unable to parse metadata plist with "
+                f"Thread: {thread_identifier!s} unable to parse metadata plist with "
                 f"error: {exception!s}"
             )
             return
 
         if not self._plist_decoder.IsEncoded(top_level_object):
             parser_mediator.ProduceWarning(
-                f"Thread: {thread_identifier:s} unsupported metadata plist encoding."
+                f"Thread: {thread_identifier!s} unsupported metadata plist encoding."
             )
             return
 
-        decoded_plist = self._plist_decoder.Decode(top_level_object)
+        try:
+            decoded_plist = self._plist_decoder.Decode(top_level_object)
+        except RuntimeError as exception:
+            parser_mediator.ProduceWarning(
+                f"Thread: {thread_identifier!s} unable to decode metadata plist with "
+                f"error: {exception!s}"
+            )
+            return
+
         if not isinstance(decoded_plist, dict):
             parser_mediator.ProduceWarning(
-                f"Thread: {thread_identifier:s} unsupported metadata plist structure."
+                f"Thread: {thread_identifier!s} unsupported metadata plist structure."
             )
             return
 
@@ -265,7 +296,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         inviter = decoded_plist.get("IGUser*inviter")
         if isinstance(inviter, dict):
             user_identifier = inviter.get("pk")
-            if user_identifier:
+            if isinstance(user_identifier, str) and user_identifier:
                 usernames[user_identifier] = inviter.get("fullName") or None
 
         users = decoded_plist.get("NSArray<IGUser *>*users")
@@ -274,7 +305,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
                 if not isinstance(user, dict):
                     continue
                 user_identifier = user.get("pk")
-                if user_identifier:
+                if isinstance(user_identifier, str) and user_identifier:
                     usernames[user_identifier] = user.get("fullName") or None
 
         cache.SetResults("usernames", usernames)

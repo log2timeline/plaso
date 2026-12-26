@@ -126,7 +126,9 @@ class SCCMTextPlugin(interface.TextPlugin):
     # so we look for match anywhere in lines.
 
     VERIFICATION_GRAMMAR = (
-        pyparsing.Regex(r".*?<!\[LOG\[.*?]LOG]!><", re.DOTALL) + _DATE_TIME + _COMPONENT
+        pyparsing.Regex(r".*?<!\[LOG\[(?:(?!<!\[LOG\[).)*?]LOG]!><", re.DOTALL)
+        + _DATE_TIME
+        + _COMPONENT
     )
 
     VERIFICATION_LITERALS = ["<![LOG[", ']LOG]!><time="']

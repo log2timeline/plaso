@@ -121,6 +121,7 @@ class AtlassianConfluenceTextPlugin(interface.TextPlugin):
         + _CONFLUENCE_LOGGER
         + _CONFLUENCE_LOGGER_METHOD
         + _CONFLUENCE_LOG_MESSAGE
+        + pyparsing.Suppress(pyparsing.LineEnd())
     )
 
     _LINE_STRUCTURES = [("log_entry", _CONFLUENCE_LOG_LINE)]

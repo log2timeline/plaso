@@ -19,17 +19,6 @@ class OpenSearchOutputArgumentsHelper(interface.ArgumentsHelper):
     CATEGORY = "output"
     DESCRIPTION = "Argument helper for the OpenSearch output modules."
 
-    _DEFAULT_FIELDS = [
-        "datetime",
-        "display_name",
-        "message",
-        "source_long",
-        "source_short",
-        "tag",
-        "timestamp",
-        "timestamp_desc",
-    ]
-
     _DEFAULT_FLUSH_INTERVAL = 1000
     _DEFAULT_INDEX_NAME = uuid.uuid4().hex
     _DEFAULT_PORT = 9200

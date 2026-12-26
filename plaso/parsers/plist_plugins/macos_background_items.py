@@ -192,38 +192,6 @@ class MacOSBackgroundItemsPlistPlugin(
         if relative_target_path:
             event_data.target_path = relative_target_path
 
-    def _ParseIntegersArray(self, bookmark_data, data_area_offset, data_record_offsets):
-        """Parses an integers array.
-
-        Args:
-          bookmark_data (bytes): bookmark data.
-          data_area_offset (int): offset of the data area relative to the start of
-              the file.
-          data_record_offsets (list[int]): offsets of the entry data records.
-
-        Returns:
-          list[int]: integers.
-
-        Raises:
-          ParseError: if an entry data record does not contain an integer.
-        """
-        data_type_map = self._GetDataTypeMap("bookmark_data_record")
-
-        integers_array = []
-
-        for data_record_offset in data_record_offsets:
-            data_record_offset += data_area_offset
-            data_record = self._ReadStructureFromByteStream(
-                bookmark_data[data_record_offset:], data_record_offset, data_type_map
-            )
-            if not hasattr(data_record, "integer"):
-                raise errors.ParseError(
-                    "Missing integer attribute in bookmark data record."
-                )
-            integers_array.append(data_record.integer)
-
-        return integers_array
-
     def _ParseStringsArray(self, bookmark_data, data_area_offset, data_record_offsets):
         """Parses a strings array.
 
@@ -271,13 +239,29 @@ class MacOSBackgroundItemsPlistPlugin(
             )
             return
 
-        decoded_plist = self._decoder.Decode(top_level)
+        try:
+            decoded_plist = self._decoder.Decode(top_level)
+        except RuntimeError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to decode background items plist with error: {exception!s}"
+            )
+            return
+
+        if not isinstance(decoded_plist, dict):
+            parser_mediator.ProduceWarning(
+                "unsupported background items plist - unexpected structure."
+            )
+            return
 
         # Format version 2 is known to use the "backgroundItems" property.
         background_items = decoded_plist.get("backgroundItems")
+        if not isinstance(background_items, dict):
+            background_items = None
 
         # Format version 4, 7 and 8 are known to use the "store" property.
         store = decoded_plist.get("store")
+        if not isinstance(store, dict):
+            store = None
 
         if not background_items and not store:
             parser_mediator.ProduceWarning(
@@ -286,10 +270,18 @@ class MacOSBackgroundItemsPlistPlugin(
             return
 
         if background_items:
-            for container in background_items.get("allContainers") or []:
-                bookmark = container.get("bookmark") or {}
-                bookmark_data = bookmark.get("data")
-                if bookmark_data:
+            all_containers = background_items.get("allContainers")
+            if not isinstance(all_containers, list):
+                return
+
+            for container in all_containers:
+                if not isinstance(container, dict):
+                    continue
+                bookmark = container.get("bookmark")
+                bookmark_data = (
+                    bookmark.get("data") if isinstance(bookmark, dict) else None
+                )
+                if isinstance(bookmark_data, bytes) and bookmark_data:
                     corrupted = False
                     event_data = MacOSBackgroundItemEventData()
 
@@ -308,10 +300,16 @@ class MacOSBackgroundItemsPlistPlugin(
                 corrupted = False
                 event_data = MacOSBackgroundItemEventData()
 
-                internal_items = container.get("internalItems") or {}
-                bookmark = internal_items.get("bookmark") or {}
-                bookmark_data = bookmark.get("data")
-                if bookmark_data:
+                internal_items = container.get("internalItems")
+                bookmark = (
+                    internal_items.get("bookmark")
+                    if isinstance(internal_items, dict)
+                    else None
+                )
+                bookmark_data = (
+                    bookmark.get("data") if isinstance(bookmark, dict) else None
+                )
+                if isinstance(bookmark_data, bytes) and bookmark_data:
                     try:
                         self._ParseBookmarkData(bookmark_data, event_data)
                     except errors.ParseError as exception:
@@ -324,14 +322,21 @@ class MacOSBackgroundItemsPlistPlugin(
                 parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
         else:
-            items_by_user_identifier = store.get("itemsByUserIdentifier") or {}
+            items_by_user_identifier = store.get("itemsByUserIdentifier")
+            if not isinstance(items_by_user_identifier, dict):
+                return
+
             for container in items_by_user_identifier.values():
+                if not isinstance(container, list):
+                    continue
                 for internal_item in container:
+                    if not isinstance(internal_item, dict):
+                        continue
                     corrupted = False
                     event_data = MacOSBackgroundItemEventData()
 
                     bookmark_data = internal_item.get("bookmark")
-                    if bookmark_data:
+                    if isinstance(bookmark_data, bytes) and bookmark_data:
                         try:
                             self._ParseBookmarkData(bookmark_data, event_data)
                         except errors.ParseError as exception:

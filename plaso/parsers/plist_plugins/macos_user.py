@@ -120,12 +120,19 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
-        if not match.get("name") or not match.get("uid"):
+        name_values = match.get("name")
+        uid_values = match.get("uid")
+        if (
+            not isinstance(name_values, (list, tuple))
+            or not name_values
+            or not isinstance(uid_values, (list, tuple))
+            or not uid_values
+        ):
             return
 
         password_hash = None
-        user_identifier = match["uid"][0]
-        username = match["name"][0]
+        user_identifier = uid_values[0]
+        username = name_values[0]
 
         shadow_hash_data = match.get("ShadowHashData")
         if isinstance(shadow_hash_data, (list, tuple)) and shadow_hash_data:
@@ -163,16 +170,31 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
                         f"{entropy_string:s}"
                     )
 
-        realname_values = top_level.get("realname") or []
-        home_values = top_level.get("home") or []
+        realname_values = top_level.get("realname")
+        if not isinstance(realname_values, (list, tuple)):
+            realname_values = []
+        home_values = top_level.get("home")
+        if not isinstance(home_values, (list, tuple)):
+            home_values = []
 
-        for policy in match.get("passwordpolicyoptions") or []:
+        password_policy_options = match.get("passwordpolicyoptions")
+        if not isinstance(password_policy_options, (list, tuple)):
+            password_policy_options = []
+
+        for policy in password_policy_options:
+            if not isinstance(policy, (str, bytes)):
+                continue
             try:
                 xml_policy = ElementTree.fromstring(policy)
-            except (LookupError, ElementTree.ParseError, expat.ExpatError) as exception:
+            except (
+                LookupError,
+                TypeError,
+                ElementTree.ParseError,
+                expat.ExpatError,
+            ) as exception:
                 logger.error(
                     f"Unable to parse XML structure for an user policy, username: "
-                    f"{username:s} and UID: {user_identifier!s}, with error: "
+                    f"{username!s} and UID: {user_identifier!s}, with error: "
                     f"{exception!s}"
                 )
                 continue

@@ -147,6 +147,8 @@ class ESXiLogTextPlugin(interface.TextPluginWithLineContinuation):
         if self._event_data:
             self._event_data.message_body = "\n".join(self._message_body_lines)
             parser_mediator.ProduceEventData(self._event_data)
+            self._event_data = None
+            self._message_body_lines = None
 
         date_time_string = self._GetValueFromStructure(structure, "date_time")
         date_time = time_elements.TimeElementsInMicroseconds()

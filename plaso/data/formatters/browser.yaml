@@ -361,7 +361,7 @@ short_message:
 - '{hostname}'
 - '({cookie_name})'
 short_source: 'WEBHIST'
-source: 'Firefox Cache'
+source: 'Firefox Cookies'
 ---
 type: 'basic'
 data_type: 'firefox:downloads:download'

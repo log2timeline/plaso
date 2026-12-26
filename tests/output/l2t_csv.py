@@ -340,6 +340,34 @@ class L2TCSVTest(test_lib.OutputModuleTestCase):
         header = test_file_object.getvalue()
         self.assertEqual(header, expected_header)
 
+    def testWriteFieldValuesPreservesDateOrder(self):
+        """Tests that events on different dates sharing HH:MM:SS stay ordered."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        output_module = l2t_csv.L2TCSVOutputModule()
+        output_module._file_object = test_file_object
+
+        day1 = {
+            "date": "01/01/2020",
+            "time": "12:00:00",
+            "filename": "z.txt",
+            "inode": "-",
+        }
+        day2 = {
+            "date": "01/02/2020",
+            "time": "12:00:00",
+            "filename": "a.txt",
+            "inode": "-",
+        }
+        output_module.WriteFieldValues(output_mediator, day1)
+        output_module.WriteFieldValues(output_mediator, day2)
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("01/01/2020,"))
+        self.assertTrue(lines[1].startswith("01/02/2020,"))
+
 
 if __name__ == "__main__":
     unittest.main()

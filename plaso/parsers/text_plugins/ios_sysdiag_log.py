@@ -90,10 +90,10 @@ class IOSSysdiagLogTextPlugin(interface.TextPluginWithLineContinuation):
         pyparsing.Optional(
             pyparsing.Word("+-", exact=1)
             + pyparsing.Literal("[")
-            + pyparsing.CharsNotIn("]")
+            + pyparsing.CharsNotIn("]\n")
             + pyparsing.Literal("]")
         )
-        + pyparsing.Optional(pyparsing.CharsNotIn(":"))
+        + pyparsing.Optional(pyparsing.CharsNotIn(":\n"))
     )
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
@@ -189,6 +189,8 @@ class IOSSysdiagLogTextPlugin(interface.TextPluginWithLineContinuation):
                 self._event_data.message_body = " ".join(self._body_lines)
 
                 parser_mediator.ProduceEventData(self._event_data)
+                self._event_data = None
+                self._body_lines = None
 
             self._ParseLogline(structure)
 

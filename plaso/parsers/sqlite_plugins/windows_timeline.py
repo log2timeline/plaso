@@ -258,8 +258,12 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
             try:
                 if isinstance(payload_value, str):
                     payload_json_string = payload_value
-                else:
+                elif isinstance(payload_value, (bytes, bytearray, memoryview)):
                     payload_json_string = bytes(payload_value).decode("utf-8")
+                else:
+                    raise TypeError(
+                        f"unsupported Payload type: {type(payload_value).__name__:s}"
+                    )
                 parsed_payload = json.loads(payload_json_string)
                 if isinstance(parsed_payload, dict):
                     payload = parsed_payload
@@ -345,8 +349,12 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
             try:
                 if isinstance(payload_value, str):
                     payload_json_string = payload_value
-                else:
+                elif isinstance(payload_value, (bytes, bytearray, memoryview)):
                     payload_json_string = bytes(payload_value).decode("utf-8")
+                else:
+                    raise TypeError(
+                        f"unsupported Payload type: {type(payload_value).__name__:s}"
+                    )
                 parsed_payload = json.loads(payload_json_string)
                 if isinstance(parsed_payload, dict):
                     payload = parsed_payload

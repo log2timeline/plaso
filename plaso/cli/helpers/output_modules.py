@@ -66,7 +66,7 @@ class OutputModulesArgumentsHelper(interface.ArgumentsHelper):
         # unsupported output format is reported by ParseOptions.
         if output_manager.OutputManager.HasOutputClass(output_format):
             manager.ArgumentHelperManager.AddCommandLineArguments(
-                argument_group, category="output", names=[output_format]
+                argument_group, category="output", names=[output_format.lower()]
             )
 
     @classmethod

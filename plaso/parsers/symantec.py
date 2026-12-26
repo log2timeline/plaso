@@ -304,7 +304,8 @@ class SymantecParser(dsv_parser.DSVParser):
         event_data.domain_name = self._GetRowValue(row, "domain_name")
         event_data.error_code = self._GetRowValue(row, "error_code")
         event_data.event_code = self._GetRowValue(row, "event_code")
-        event_data.event_fields = row["event_fields"].split("\t") or None
+        event_fields = self._GetRowValue(row, "event_fields")
+        event_data.event_fields = event_fields.split("\t") if event_fields else None
         event_data.extra = self._GetRowValue(row, "extra")
         event_data.file_path = self._GetRowValue(row, "file_path")
         event_data.flags = self._GetRowValue(row, "flags")

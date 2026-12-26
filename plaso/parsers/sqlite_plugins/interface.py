@@ -59,11 +59,14 @@ class SQLitePlugin(plugins.BasePlugin):
           dfdatetime.TimeElements: date and time value or None if not available.
         """
         date_time_string = self._GetRowValue(query_hash, row, value_name)
-        if date_time_string in (None, ""):
+        if not isinstance(date_time_string, str) or not date_time_string:
             return None
 
         date_time = dfdatetime_time_elements.TimeElements()
-        date_time.CopyFromDateTimeString(date_time_string)
+        try:
+            date_time.CopyFromDateTimeString(date_time_string)
+        except ValueError:
+            return None
         return date_time
 
     def _GetCocoaTimeRowValue(self, query_hash, row, value_name):
@@ -81,7 +84,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_cocoa_time.CocoaTime(timestamp=timestamp)
@@ -101,7 +104,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -124,7 +127,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -147,7 +150,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -169,7 +172,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:

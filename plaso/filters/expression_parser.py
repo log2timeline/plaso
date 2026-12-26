@@ -619,6 +619,7 @@ class EventFilterExpressionParser:
         """Resets the parser."""
         self._buffer = ""
         self._current_expression = expressions.EventExpression()
+        self._datetime_value = None
         self._error = 0
         self._flags = 0
         self._have_negate_keyword = False

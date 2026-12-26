@@ -294,8 +294,6 @@ class WinRegistryParser(interface.FileObjectParser):
                     )
                 else:
                     win_registry.MapFile(key_path_prefix, registry_file)
-                    # Note that win_registry will close the mapped registry_file.
-                    registry_file = None
 
                     self._ParseKeysFromFindSpecs(
                         parser_mediator,

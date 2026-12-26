@@ -183,15 +183,19 @@ class ChromePreferencesParser(interface.FileObjectParser):
                 # If secondary_url is '*', the permission applies to primary_url.
                 # If secondary_url is a valid URL, the permission applies to
                 # elements loaded from secondary_url being embedded in primary_url.
-                primary_url, _, secondary_url = urls.partition(",")
+                primary_url, separator, secondary_url = urls.partition(",")
 
                 event_data = ChromeContentSettingsExceptionsEventData()
                 event_data.last_visited_time = (
                     dfdatetime_posix_time.PosixTimeInMicroseconds(timestamp=timestamp)
                 )
                 event_data.permission = permission
-                event_data.primary_url = primary_url or None
-                event_data.secondary_url = secondary_url or None
+                event_data.primary_url = (
+                    primary_url if separator else primary_url or None
+                )
+                event_data.secondary_url = (
+                    secondary_url if separator else secondary_url or None
+                )
 
                 parser_mediator.ProduceEventData(event_data)
 

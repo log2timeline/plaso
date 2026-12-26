@@ -120,6 +120,7 @@ class AtlassianJiraTextPlugin(interface.TextPlugin):
         + _JIRA_LOGGER
         + _JIRA_LOGGER_METHOD
         + _JIRA_LOG_MESSAGE
+        + pyparsing.Suppress(pyparsing.LineEnd())
     )
 
     _LINE_STRUCTURES = [("log_entry", _JIRA_LOG_LINE)]

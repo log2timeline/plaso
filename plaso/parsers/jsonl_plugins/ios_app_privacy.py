@@ -112,7 +112,7 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
             return
 
         if event_type not in ("access", "networkActivity"):
-            parser_mediator.ProduceWarning(f"Unsupported event type: {event_type:s}.")
+            parser_mediator.ProduceWarning(f"Unsupported event type: {event_type!s}.")
             return
 
         date_time, corrupted = self._ParseISO8601DateTimeString(
@@ -139,7 +139,9 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
         event_timestamp = self._GetJSONValue(json_dict, "timeStamp")
         event_type = self._GetJSONValue(json_dict, "type")
 
-        if None in (event_timestamp, event_type):
+        if None in (event_timestamp, event_type) or not isinstance(
+            event_timestamp, str
+        ):
             return False
 
         if event_type not in ("access", "networkActivity"):

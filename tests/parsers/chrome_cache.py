@@ -250,7 +250,7 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
         def _FakeNewPathSpec(*unused_args, **unused_kwargs):
             return types.SimpleNamespace()
 
-        def _FakeOpenFileEntry(unused_path_spec):
+        def _FakeOpenFileEntry(unused_path_spec, **unused_kwargs):
             result = next(open_results)
             if isinstance(result, Exception):
                 raise result

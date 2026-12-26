@@ -148,7 +148,9 @@ class AtlassianBitbucketTextPlugin(interface.TextPlugin):
     # value is unchanged.
     _REQUEST_CONTEXT_TEXT = pyparsing.original_text_for(
         pyparsing.ZeroOrMore(
-            pyparsing.NotAny(_BITBUCKET_LOGGER) + pyparsing.Regex(r"\S+")
+            pyparsing.NotAny(pyparsing.LineEnd())
+            + pyparsing.NotAny(_BITBUCKET_LOGGER)
+            + pyparsing.Regex(r"\S+").set_whitespace_chars(" \t")
         )
     ).set_results_name("request_context_text")
 
@@ -169,6 +171,7 @@ class AtlassianBitbucketTextPlugin(interface.TextPlugin):
         + _REQUEST_CONTEXT_TEXT
         + _BITBUCKET_LOGGER
         + _BITBUCKET_LOG_MESSAGE
+        + pyparsing.Suppress(pyparsing.LineEnd())
     )
 
     # Sub-patterns for parsing the raw request context string.

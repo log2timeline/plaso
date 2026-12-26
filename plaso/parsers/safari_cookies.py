@@ -260,7 +260,8 @@ class BinaryCookieParser(
                 parser_mediator.ProduceWarning(
                     f"unable to parse page: {page_number:d} with error: {exception!s}"
                 )
-                break
+                file_offset += page_size
+                continue
 
             file_offset += page_size
 

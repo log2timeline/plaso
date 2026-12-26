@@ -148,6 +148,8 @@ class IOSLockdowndLogTextPlugin(interface.TextPluginWithLineContinuation):
                 self._event_data.message_body = " ".join(self._body_lines)
 
                 parser_mediator.ProduceEventData(self._event_data)
+                self._event_data = None
+                self._body_lines = None
 
             self._ParseLogline(structure)
 

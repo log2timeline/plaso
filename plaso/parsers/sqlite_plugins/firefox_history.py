@@ -343,19 +343,24 @@ class FirefoxHistoryPlugin(interface.SQLitePlugin):
           str: URL and hostname.
         """
         url_cache_results = cache.GetResults("url")
-        if not url_cache_results:
+        if url_cache_results is None:
             result_set = database.Query(self.URL_CACHE_QUERY)
 
             cache.CacheQueryResults(result_set, "url", "id", ("url", "rev_host"))
             url_cache_results = cache.GetResults("url")
+            if url_cache_results is None:
+                url_cache_results = {}
+                cache.SetResults("url", url_cache_results)
 
         url, reversed_hostname = url_cache_results.get(url_id, ["", ""])
 
         if not url:
             return ""
 
-        hostname = self._ReverseHostname(reversed_hostname)
-        return f"{url:s} ({hostname:s})"
+        hostname = self._ReverseHostname(
+            reversed_hostname if isinstance(reversed_hostname, str) else ""
+        )
+        return f"{url!s} ({hostname:s})"
 
     def _ReverseHostname(self, reversed_hostname):
         """Reverses the hostname and strips the leading dot.

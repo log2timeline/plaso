@@ -159,9 +159,47 @@ class SIMATICLogParser(interface.FileObjectParser):
                 f"unable to read line: {line_number:d} with error: {exception!s}"
             )
 
+        pending_header_lines = []
+
         while line:
             values = line.split(self.DELIMITER)
-            self._ParseValues(parser_mediator, line_number, values)
+            if line_number < 3:
+                if len(values) < 2:
+                    raise errors.WrongParser(
+                        f"Expected at least two values on line {line_number:d}"
+                    )
+                if line_number == 0 and not values[1].endswith(
+                    self._EXPECTED_FIRST_LINE_STRING
+                ):
+                    raise errors.WrongParser(
+                        f"Expected first line to end with: "
+                        f'"{self._EXPECTED_FIRST_LINE_STRING:s}"'
+                    )
+                if (
+                    line_number == 1
+                    and values[1].find(self._EXPECTED_SECOND_LINE_STRING) < 0
+                ):
+                    raise errors.WrongParser(
+                        f"Expected second line to contain: "
+                        f'"{self._EXPECTED_SECOND_LINE_STRING:s}"'
+                    )
+                if (
+                    line_number == 2
+                    and values[1].find(self._EXPECTED_THIRD_LINE_STRING) < 0
+                ):
+                    raise errors.WrongParser(
+                        f"Expected third line to contain: "
+                        f'"{self._EXPECTED_THIRD_LINE_STRING:s}"'
+                    )
+                pending_header_lines.append((line_number, values))
+                if line_number == 2:
+                    for header_line_number, header_values in pending_header_lines:
+                        self._ParseValues(
+                            parser_mediator, header_line_number, header_values
+                        )
+                    pending_header_lines = []
+            else:
+                self._ParseValues(parser_mediator, line_number, values)
 
             try:
                 line_number += 1
@@ -171,6 +209,9 @@ class SIMATICLogParser(interface.FileObjectParser):
                     f"unable to read line: {line_number:d} with error: {exception!s}"
                 )
                 break
+
+        if pending_header_lines:
+            raise errors.WrongParser("Incomplete SIMATIC log file header.")
 
 
 class WinCCSysLogParser(interface.FileObjectParser):

@@ -36,7 +36,11 @@ class BencodeValues:
           dfdatetime.PosixTime: date and time or None if not available.
         """
         timestamp = self.GetDecodedValue(name)
-        if not timestamp:
+        if (
+            not isinstance(timestamp, int)
+            or isinstance(timestamp, bool)
+            or not timestamp
+        ):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -166,6 +170,12 @@ class BencodeParser(interface.FileObjectParser):
         Raises:
           WrongParser: when the file cannot be parsed.
         """
+        file_size = file_object.get_size()
+        if file_size > self._MAXIMUM_FILE_SIZE:
+            raise errors.WrongParser(
+                f"Bencoded file size: {file_size:d} exceeds maximum."
+            )
+
         header_data = file_object.read(2)
         if not self._BENCODE_RE.match(header_data):
             raise errors.WrongParser("Not a valid Bencoded file.")

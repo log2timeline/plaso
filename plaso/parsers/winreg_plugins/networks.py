@@ -74,10 +74,8 @@ class NetworksWindowsRegistryPlugin(
         network_info = {}
         for category in signatures_key.GetSubkeys():
             for signature in category.GetSubkeys():
-                profile_guid_value = signature.GetValueByName("ProfileGuid")
-                if profile_guid_value:
-                    profile_guid = profile_guid_value.GetDataAsObject()
-                else:
+                profile_guid = self._GetValueFromKey(signature, "ProfileGuid")
+                if not isinstance(profile_guid, str) or not profile_guid:
                     continue
 
                 registry_value = signature.GetValueByName("DefaultGatewayMac")
@@ -88,11 +86,7 @@ class NetworksWindowsRegistryPlugin(
                 else:
                     default_gateway_mac_address = None
 
-                registry_value = signature.GetValueByName("DnsSuffix")
-                if registry_value:
-                    dns_suffix = registry_value.GetDataAsObject()
-                else:
-                    dns_suffix = None
+                dns_suffix = self._GetValueFromKey(signature, "DnsSuffix")
 
                 network_info[profile_guid] = (default_gateway_mac_address, dns_suffix)
 

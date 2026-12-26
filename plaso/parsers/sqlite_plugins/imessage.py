@@ -130,7 +130,7 @@ class IMessagePlugin(interface.SQLitePlugin):
           dfdatetime.CocoaTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
             return None
 
         precision = dfdatetime_definitions.PRECISION_1_SECOND

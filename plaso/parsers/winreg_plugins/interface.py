@@ -243,7 +243,10 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
         if not registry_value:
             return None
 
-        return registry_value.GetDataAsObject()
+        try:
+            return registry_value.GetDataAsObject()
+        except dfwinreg_errors.WinRegistryValueError:
+            return None
 
     def _GetValuesFromKey(self, parser_mediator, registry_key, names_to_skip=None):
         """Retrieves the values from a Windows Registry key.

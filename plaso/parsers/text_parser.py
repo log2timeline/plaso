@@ -142,7 +142,6 @@ class TextLogParser(interface.FileObjectParser):
             "\x19",
             "\x1a",
             "\x1c",
-            "\x1d",
             "\x1e",
             "\x1f",
             "\x7f",
