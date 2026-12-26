@@ -348,8 +348,9 @@ class PstealTool(
 
         Raises:
           BadConfigOption: when a configuration parameter fails validation or the
-              storage file cannot be opened with read access.
-          RuntimeError: if a non-recoverable situation is encountered.
+              storage file format is not supported.
+          OSError: if the storage file cannot be read or its format version is
+              not supported.
         """
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
             self._storage_file_path
