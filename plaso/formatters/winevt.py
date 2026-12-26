@@ -15,16 +15,14 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
     # Specifiers that expand to a parameter place holder (e.g. %%1053)
     _PARAMETER_REGEX = re.compile(r"(%%[1-9][0-9]*)")
 
-    def __init__(self):
-        """Initializes a Windows EventLog message formatter helper."""
-        super().__init__()
-        self._output_mediator = None
-        self._winevt_resources_helper = None
-
-    def _FormatStringValue(self, provider_identifier, source_name, string_value):
+    def _FormatStringValue(
+        self, winevt_resources_helper, provider_identifier, source_name, string_value
+    ):
         """Formats a (insertion) string value.
 
         Args:
+          winevt_resources_helper (WinevtResourcesHelper): Windows EventLog
+              resources helper.
           provider_identifier (str): EventLog provider identifier.
           source_name (str): EventLog source, such as "Application Error".
           string_value (str): string value.
@@ -40,7 +38,7 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
             if string_part.startswith("%%"):
                 try:
                     parameter_identifier = int(string_part[2:], 10)
-                    parameter_string = self._winevt_resources_helper.GetParameterString(
+                    parameter_string = winevt_resources_helper.GetParameterString(
                         provider_identifier,
                         source_name,
                         parameter_identifier,
@@ -62,12 +60,7 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
           output_mediator (OutputMediator): output mediator.
           event_values (dict[str, object]): event values.
         """
-        if (
-            not self._winevt_resources_helper
-            or output_mediator is not self._output_mediator
-        ):
-            self._output_mediator = output_mediator
-            self._winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
+        winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
 
         message_string = None
         provider_identifier = event_values.get("provider_identifier")
@@ -75,14 +68,17 @@ class WindowsEventLogMessageFormatterHelper(interface.CustomEventFormatterHelper
         message_identifier = event_values.get("message_identifier")
         event_version = event_values.get("event_version")
         if (provider_identifier or source_name) and message_identifier is not None:
-            message_string_template = self._winevt_resources_helper.GetMessageString(
+            message_string_template = winevt_resources_helper.GetMessageString(
                 provider_identifier, source_name, message_identifier, event_version
             )
             if message_string_template:
                 string_values = []
                 for string_value in event_values.get("strings", []):
                     string_value = self._FormatStringValue(
-                        provider_identifier, source_name, string_value
+                        winevt_resources_helper,
+                        provider_identifier,
+                        source_name,
+                        string_value,
                     )
                     string_values.append(string_value)
 

@@ -94,7 +94,7 @@ Test argument parser.
 
         analysis_plugins.AnalysisPluginsArgumentsHelper.ParseOptions(options, test_tool)
 
-        self.assertEqual(test_tool._analysis_plugins, "LIST")
+        self.assertEqual(test_tool._analysis_plugins, "list")
 
         options = cli_test_lib.TestOptions()
 

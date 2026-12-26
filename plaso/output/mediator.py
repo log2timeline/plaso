@@ -64,6 +64,8 @@ class OutputMediator:
         self._time_zone = None
         self._use_fallback_hostname = use_fallback_hostname
         self._username_by_identifier = {}
+        self._winevt_resources_helper = None
+        self._winevt_resources_helper_lcid = None
 
         self.data_location = data_location
         self.use_fallback_path_spec = use_fallback_path_spec
@@ -386,9 +388,16 @@ class OutputMediator:
         if not lcid:
             lcid = self._DEFAULT_LCID
 
-        return winevt_rc.WinevtResourcesHelper(
-            self._storage_reader, self.data_location, lcid
-        )
+        if (
+            self._winevt_resources_helper is None
+            or self._winevt_resources_helper_lcid != lcid
+        ):
+            self._winevt_resources_helper = winevt_rc.WinevtResourcesHelper(
+                self._storage_reader, self.data_location, lcid
+            )
+            self._winevt_resources_helper_lcid = lcid
+
+        return self._winevt_resources_helper
 
     def ReadMessageFormattersFromDirectory(self, path):
         """Reads message formatters from a directory.

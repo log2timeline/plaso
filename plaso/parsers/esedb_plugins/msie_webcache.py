@@ -237,7 +237,7 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
           dfdatetime.DateTimeValues: date and time or None if not set.
         """
         filetime = record_values.get(value_name)
-        if not filetime:
+        if not isinstance(filetime, int) or isinstance(filetime, bool) or not filetime:
             return None
 
         # TODO: add support for filetime == 1 and other edge cases.

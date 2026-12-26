@@ -10,7 +10,6 @@ import pyfsntfs
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
-from plaso.lib import errors
 from plaso.parsers import ntfs
 
 from tests.parsers import test_lib
@@ -485,15 +484,9 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         # Empty journal handle returns immediately.
         parser._ParseUSNChangeJournal(parser_mediator, None)
 
-        # Truncated USN record raises ParseError.
-        bad_journal = types.SimpleNamespace(
-            read_usn_record=lambda: b"short",
-            get_offset=lambda: 0,
-        )
-        with self.assertRaises(errors.ParseError):
-            parser._ParseUSNChangeJournal(parser_mediator, bad_journal)
-
-        # Valid USN record v2 with invalid UTF-16-LE filename and 0 timestamp.
+        # Truncated USN record and unsupported V3 record produce warnings and
+        # continue to subsequent valid V2 records.
+        usn_v3_record = struct.pack("<IHH", 76, 3, 0) + b"\x00" * 68
         usn_record_data = (
             struct.pack(
                 "<IHHQQQQIIIIHH",
@@ -513,12 +506,13 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
             )
             + b"\x00\xd8"
         )
-        usn_records = iter([usn_record_data, b""])
-        corrupt_name_journal = types.SimpleNamespace(
+        usn_records = iter([b"short", usn_v3_record, usn_record_data, b""])
+        offsets = iter([5, 81, 143])
+        mixed_journal = types.SimpleNamespace(
             read_usn_record=lambda: next(usn_records),
-            get_offset=lambda: 62,
+            get_offset=lambda: next(offsets),
         )
-        parser._ParseUSNChangeJournal(parser_mediator, corrupt_name_journal)
+        parser._ParseUSNChangeJournal(parser_mediator, mixed_journal)
 
         # ParseFileObject with invalid volume produces warning.
         parser.ParseFileObject(
@@ -530,10 +524,14 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_event_data, 1)
 
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        # Offset must point to the start of the 62-byte record (143 - 62 = 81).
+        self.assertEqual(event_data.offset, 81)
+
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 2)
+        self.assertEqual(number_of_warnings, 4)
 
 
 if __name__ == "__main__":

@@ -87,7 +87,7 @@ class BackgroundActivityModeratorWindowsRegistryPlugin(
         """
         for sid_key in registry_key.GetSubkeys():
             for value in sid_key.GetValues():
-                if value.name in ("SequenceNumber", "Version"):
+                if not value.name or value.name in ("SequenceNumber", "Version"):
                     continue
 
                 if not value.data:

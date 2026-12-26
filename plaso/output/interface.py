@@ -30,12 +30,13 @@ class OutputModule:
         """
         event_identifier = event.GetIdentifier()
         event_identifier_string = event_identifier.CopyToString()
+        data_type = getattr(event_data, "data_type", None) or "N/A"
         display_name = getattr(event_data, "display_name", None) or "N/A"
         parser_chain = getattr(event_data, "_parser_chain", None) or "N/A"
 
         error_message = (
             f"Event: {event_identifier_string!s} data type: "
-            f"{event_data.data_type:s} display name: {display_name:s} parser "
+            f"{data_type:s} display name: {display_name:s} parser "
             f"chain: {parser_chain:s} with error: {error_message:s}"
         )
         logger.error(error_message)

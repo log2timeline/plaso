@@ -1018,6 +1018,17 @@ class TestPlistPlugin(test_lib.PlistPluginTestCase):
         result = list(plugin._RecurseKey([{"KeyA": 1}, {"KeyB": 2}], depth=3))
         self.assertEqual(result, [("", "KeyA", 1), ("", "KeyB", 2)])
 
+        # Non-string dict keys in binary plists do not raise TypeError.
+        result = list(plugin._RecurseKey({1: {"nested": 2}}, depth=3))
+        self.assertEqual(result, [("", 1, {"nested": 2}), ("/1", "nested", 2)])
+
+        # NSKeyedArchiverDecoder rejects non-int / bool CF$UID with RuntimeError.
+        decoder = interface.NSKeyedArchiverDecoder()
+        with self.assertRaises(RuntimeError):
+            decoder._GetPlistUID({"CF$UID": []})
+        with self.assertRaises(RuntimeError):
+            decoder._GetPlistUID({"CF$UID": True})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2014,8 +2014,14 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     f"Output file: {self._output_filename:s} already exists."
                 )
 
-            # pylint: disable=consider-using-with
-            self._output_file_object = open(self._output_filename, "wb")
+            try:
+                # pylint: disable=consider-using-with
+                self._output_file_object = open(self._output_filename, "wb")
+            except OSError as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to open output file: {self._output_filename:s} with "
+                    f"error: {exception!s}"
+                )
             self._output_writer = tools.FileObjectOutputWriter(self._output_file_object)
 
         self._EnforceProcessMemoryLimit(self._process_memory_limit)

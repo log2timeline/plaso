@@ -20,10 +20,9 @@ class WindowsEventLogMessageFormatterHelperTest(test_lib.EventFormatterTestCase)
 
         output_mediator = self._CreateOutputMediator()
         formatter_helper = winevt.WindowsEventLogMessageFormatterHelper()
-        formatter_helper._winevt_resources_helper = (
-            output_mediator.GetWinevtResourcesHelper()
-        )
+        winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
         string = formatter_helper._FormatStringValue(
+            winevt_resources_helper,
             "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
             "Microsoft-Windows-Dhcp-Client",
             "%%5906",
@@ -31,6 +30,7 @@ class WindowsEventLogMessageFormatterHelperTest(test_lib.EventFormatterTestCase)
         self.assertEqual(string, "No network adapters are available.")
 
         string = formatter_helper._FormatStringValue(
+            winevt_resources_helper,
             "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
             "Microsoft-Windows-Dhcp-Client",
             "%%640 %%641",
@@ -89,8 +89,8 @@ class WindowsEventLogMessageFormatterHelperTest(test_lib.EventFormatterTestCase)
                 )
                 return "Event zero: {0:s}"
 
-        formatter_helper._output_mediator = output_mediator
-        formatter_helper._winevt_resources_helper = _RecordingHelper()
+        output_mediator._winevt_resources_helper = _RecordingHelper()
+        output_mediator._winevt_resources_helper_lcid = output_mediator._DEFAULT_LCID
         zero_values = {
             "event_version": 0,
             "message_identifier": 0,

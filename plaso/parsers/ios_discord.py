@@ -148,7 +148,7 @@ class IOSDiscordParser(interface.FileObjectParser):
         # Second verify it is valid JSON.
         try:
             json_dict = json.loads(file_content)
-        except ValueError as exception:
+        except (RecursionError, ValueError) as exception:
             display_name = parser_mediator.GetDisplayName()
             raise errors.WrongParser(
                 f"[{self.NAME!s}] {display_name!s} is not a valid Discord messages "

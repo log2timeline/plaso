@@ -63,6 +63,7 @@ class SQLiteCache(plugins.BasePluginCache):
         """
         row = sql_results.fetchone()
         if not row:
+            setattr(self, attribute_name, {})
             return
 
         # Note that pysqlite does not accept a Unicode string in row['string'] and

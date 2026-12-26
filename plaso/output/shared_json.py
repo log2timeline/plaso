@@ -2,6 +2,7 @@
 
 import abc
 import base64
+import math
 
 from acstore.containers import interface as containers_interface
 
@@ -46,7 +47,9 @@ class JSONFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
             "windows:registry:service",
         ):
             values = []
-            for name, data_type, data in sorted(event_data.values):
+            for name, data_type, data in sorted(
+                event_data.values, key=lambda item: (item[0] or "", item[1] or "")
+            ):
                 if isinstance(data, bytes):
                     byte_stream = base64.urlsafe_b64encode(data)
                     data = {
@@ -135,14 +138,23 @@ class SharedJSONOutputModule(text_file.TextFileOutputModule):
         Returns:
           object: JSON-serializable field value.
         """
-        if isinstance(value, bytes):
-            return value.decode("utf-8", "backslashreplace")
-        if isinstance(value, list):
-            return [self._SanitizeFieldValue(item) for item in value]
-        if isinstance(value, tuple):
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).decode("utf-8", "backslashreplace")
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if isinstance(value, (list, set, tuple)):
             return [self._SanitizeFieldValue(item) for item in value]
         if isinstance(value, dict):
-            return {key: self._SanitizeFieldValue(item) for key, item in value.items()}
+            sanitized_dict = {}
+            for key, item in value.items():
+                if isinstance(key, (bytes, bytearray)):
+                    sanitized_key = bytes(key).decode("utf-8", "backslashreplace")
+                elif not isinstance(key, str):
+                    sanitized_key = str(key)
+                else:
+                    sanitized_key = key
+                sanitized_dict[sanitized_key] = self._SanitizeFieldValue(item)
+            return sanitized_dict
         return value
 
     def GetFieldValues(

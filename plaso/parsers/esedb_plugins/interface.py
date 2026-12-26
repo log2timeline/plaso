@@ -264,7 +264,12 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
 
             if value_callback:
                 try:
-                    value_data = record.get_value_data(value_entry)
+                    is_long_value = getattr(record, "is_long_value", None)
+                    if is_long_value and is_long_value(value_entry):
+                        long_value = record.get_value_data_as_long_value(value_entry)
+                        value_data = long_value.get_data() if long_value else None
+                    else:
+                        value_data = record.get_value_data(value_entry)
                     value = value_callback(value_data)
 
                 except Exception as exception:  # pylint: disable=broad-except

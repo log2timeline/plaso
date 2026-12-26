@@ -310,14 +310,20 @@ class SharedJSONOutputModuleTest(test_lib.OutputModuleTestCase):
                 },
             )
 
-            # Bytes values on event_data attributes are sanitized for JSON output.
+            # Bytes, non-finite floats, sets, and non-string dict keys are sanitized.
             event_data.raw_payload = b"hello\xff"
-            event_data.nested_payload = [b"nested\xfe"]
+            event_data.nested_payload = [b"nested\xfe", bytearray(b"arr")]
+            event_data.nan_value = float("nan")
+            event_data.inf_value = float("inf")
+            event_data.mixed_dict = {b"k": 1, 2: "v"}
             field_values = output_module.GetFieldValues(
                 output_mediator, event, event_data, event_data_stream, event_tag
             )
             self.assertEqual(field_values["raw_payload"], "hello\\xff")
-            self.assertEqual(field_values["nested_payload"], ["nested\\xfe"])
+            self.assertEqual(field_values["nested_payload"], ["nested\\xfe", "arr"])
+            self.assertIsNone(field_values["nan_value"])
+            self.assertIsNone(field_values["inf_value"])
+            self.assertEqual(field_values["mixed_dict"], {"k": 1, "2": "v"})
 
         finally:
             storage_writer.Close()

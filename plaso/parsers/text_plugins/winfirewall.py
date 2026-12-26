@@ -171,7 +171,10 @@ class WinFirewallLogTextPlugin(interface.TextPlugin):
 
     _HEADER_GRAMMAR = pyparsing.OneOrMore(_COMMENT_LOG_LINE)
 
-    _LINE_STRUCTURES = [("log_line", _LOG_LINE_1_5)]
+    _LINE_STRUCTURES = [
+        ("comment_line", _COMMENT_LOG_LINE),
+        ("log_line", _LOG_LINE_1_5),
+    ]
 
     VERIFICATION_GRAMMAR = (
         pyparsing.ZeroOrMore(
@@ -213,7 +216,12 @@ class WinFirewallLogTextPlugin(interface.TextPlugin):
 
         log_line_structure += self._END_OF_LINE
 
-        self._SetLineStructures([("log_line", log_line_structure)])
+        self._SetLineStructures(
+            [
+                ("comment_line", self._COMMENT_LOG_LINE),
+                ("log_line", log_line_structure),
+            ]
+        )
 
     def _ParseHeader(self, parser_mediator, text_reader):
         """Parses a text-log file header.
@@ -300,6 +308,19 @@ class WinFirewallLogTextPlugin(interface.TextPlugin):
         Raises:
           ParseError: if the structure cannot be parsed.
         """
+        if key == "comment_line":
+            fields = self._GetValueFromStructure(structure, "fields", default_value="")
+            fields = fields.strip()
+            if fields:
+                self._ParseFieldsMetadata(parser_mediator, fields)
+
+            time_format = self._GetValueFromStructure(
+                structure, "time_format", default_value=""
+            )
+            if time_format:
+                self._use_local_time = time_format.strip().lower() == "local"
+            return
+
         self._ParseLogLine(parser_mediator, structure)
 
     def _ParseTimeElements(self, structure):

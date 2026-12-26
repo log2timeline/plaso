@@ -1755,6 +1755,20 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertFalse(test_plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
+    def testProcessRFC3339HourOnlyOffset(self):
+        """Tests RFC-3339 syslog lines with +HH offsets do not merge."""
+        plugin = syslog.SyslogTextPlugin()
+        data = (
+            b"2020-05-31T00:00:45.698463+00 myhost app: first\n"
+            b"2020-05-31T00:00:46.698463+00 myhost app: second\n"
+        )
+        storage_writer = self._ProcessByteStream(plugin, data)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        first_event = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        second_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(first_event.message_body, "first")
+        self.assertEqual(second_event.message_body, "second")
+
 
 if __name__ == "__main__":
     unittest.main()

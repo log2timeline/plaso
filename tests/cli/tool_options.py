@@ -405,6 +405,15 @@ Test argument parser.
             test_tool._ParseOutputOptions(options)
             self.assertEqual(test_tool._output_custom_formatters_path, formatter_path)
 
+            bad_formatter_path = os.path.join(temp_directory, "bad_formatters.yaml")
+            with open(bad_formatter_path, "wt", encoding="utf-8") as file_object:
+                file_object.write("type: bogus\ndata_type: test:bad\n")
+
+            bad_options = test_lib.TestOptions()
+            bad_options.custom_formatter_definitions_path = bad_formatter_path
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ParseOutputOptions(bad_options)
+
     def testAddOutputOptions(self):
         """Tests the AddOutputOptions function."""
         argument_parser = self._GetTestArgumentParser("tool_options.py")

@@ -221,6 +221,18 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         output_module._client.indices.exists.side_effect = None
         output_module._client.indices.exists.return_value = False
 
+        # ConnectionError during index existence check raises RuntimeError.
+        output_module._client.indices.exists.side_effect = (
+            shared_opensearch.opensearchpy.exceptions.ConnectionError(
+                "N/A", "connection failed", Exception("failed")
+            )
+        )
+        with self.assertRaises(RuntimeError):
+            output_module._CreateIndexIfNotExists("new_index", {})
+
+        output_module._client.indices.exists.side_effect = None
+        output_module._client.indices.exists.return_value = False
+
         # ConnectionError during index creation raises RuntimeError.
         output_module._client.indices.create.side_effect = (
             shared_opensearch.opensearchpy.exceptions.ConnectionError(

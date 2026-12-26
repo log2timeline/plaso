@@ -278,11 +278,12 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
                 continue
 
             data_type_string = registry_value.data_type_string
-
-            if registry_value.data is None:
-                value_string = None
-            else:
-                try:
+            value_data = None
+            try:
+                value_data = registry_value.data
+                if value_data is None:
+                    value_string = None
+                else:
                     value_object = registry_value.GetDataAsObject()
 
                     if registry_value.DataIsMultiString():
@@ -295,26 +296,53 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
                         value_string = str(value_object)
 
                     elif parser_mediator.extract_winreg_binary_values:
-                        value_string = registry_value.data
+                        value_string = value_data
 
                     else:
                         # Add a place holder for remaining types such as REG_BINARY and
                         # REG_RESOURCE_REQUIREMENT_LIST.
-                        value_data_size = len(value_object)
+                        value_data_size = len(value_object or b"")
                         value_string = f"({value_data_size:d} bytes)"
 
-                except dfwinreg_errors.WinRegistryValueError as exception:
-                    parser_mediator.ProduceWarning(
-                        f"Unable to retrieve value data of type: {data_type_string:s} "
-                        f"as object from value: {value_name:s} in key: "
-                        f"{registry_key.path:s} with error: {exception!s}"
-                    )
-                    value_data_size = len(registry_value.data)
+            except dfwinreg_errors.WinRegistryValueError as exception:
+                parser_mediator.ProduceWarning(
+                    f"Unable to retrieve value data of type: {data_type_string:s} "
+                    f"as object from value: {value_name:s} in key: "
+                    f"{registry_key.path:s} with error: {exception!s}"
+                )
+                if value_data is None:
+                    value_string = None
+                else:
+                    value_data_size = len(value_data)
                     value_string = f"({value_data_size:d} bytes)"
 
             value_tuples.append((value_name, data_type_string, value_string))
 
         return value_tuples or None
+
+    def _GetValueAsObject(self, parser_mediator, registry_key, registry_value):
+        """Retrieves a Windows Registry value data as a Python object.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+
+        Returns:
+          object: value data as a Python object or None if not available.
+        """
+        try:
+            return registry_value.GetDataAsObject()
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            value_name = registry_value.name or ""
+            key_path = registry_key.path if registry_key else "N/A"
+            parser_mediator.ProduceWarning(
+                f"Unable to retrieve value data as object from value: "
+                f"{value_name:s} in key: {key_path:s} with error: "
+                f"{exception!s}"
+            )
+            return None
 
     def _ProduceDefaultWindowsRegistryEvent(
         self, parser_mediator, registry_key, names_to_skip=None

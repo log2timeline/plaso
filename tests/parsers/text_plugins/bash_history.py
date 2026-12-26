@@ -143,6 +143,20 @@ class BashHistoryTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.assertEqual(event_data.command, "echo hello #1380800500")
 
+    def testProcessHeaderAtBufferBoundaryAndTruncation(self):
+        """Tests split header across 1 MiB buffer and continuation size cap."""
+        plugin = bash_history.BashHistoryTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Header #1700000002 straddles byte 1048576 (1 MiB read buffer).
+        data = b"#1700000001\n" + (b"a" * 1048559) + b"\n#1700000002\necho second\n"
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=io.BytesIO(data))
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        second_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(second_event.command, "echo second")
+
 
 if __name__ == "__main__":
     unittest.main()

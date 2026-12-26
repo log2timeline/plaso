@@ -3,6 +3,7 @@
 import os
 
 import pytz
+import yaml
 
 from plaso.analysis import manager as analysis_manager
 from plaso.analyzers.hashers import manager as hashers_manager
@@ -261,7 +262,13 @@ class OutputModuleOptions:
 
         if custom_formatters_path:
             message_formatters_file = yaml_formatters_file.YAMLFormattersFile()
-            message_formatters_file.ReadFromFile(custom_formatters_path)
+            try:
+                list(message_formatters_file.ReadFromFile(custom_formatters_path))
+            except (OSError, errors.ParseError, yaml.YAMLError) as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to read custom formatter definitions from file: "
+                    f"{custom_formatters_path:s} with error: {exception!s}"
+                )
 
         self._output_custom_formatters_path = custom_formatters_path
 

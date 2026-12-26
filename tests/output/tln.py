@@ -267,6 +267,38 @@ class TLNOutputModuleTest(test_lib.OutputModuleTestCase):
         time_values = [line.split("|")[0] for line in event_body.splitlines()]
         self.assertEqual(time_values, ["8", "9", "10", "11"])
 
+    def testWriteFieldValuesOrdersSubsecondEvents(self):
+        """Tests sub-second events in the same second stay in UTC order."""
+        test_file_object = io.StringIO()
+        output_mediator = self._CreateOutputMediator()
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = tln.TLNOutputModule()
+        output_module._file_object = test_file_object
+
+        for timestamp, text in (
+            ("2012-06-27 18:17:01.100000", "z first"),
+            ("2012-06-27 18:17:01.900000", "a second"),
+        ):
+            event_values = dict(self._TEST_EVENTS[0])
+            event_values["timestamp"] = timestamp
+            event_values["text"] = text
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(event_values)
+            )
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_module.WriteFooter()
+
+        lines = test_file_object.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("z first", lines[0])
+        self.assertIn("a second", lines[1])
+
 
 class L2TTLNOutputModuleTest(test_lib.OutputModuleTestCase):
     """Tests for the log2timeline TLN output module."""

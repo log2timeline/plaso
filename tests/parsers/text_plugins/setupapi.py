@@ -115,6 +115,27 @@ class SetupAPILogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 15)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessUnclosedAndNestedSections(self):
+        """Tests unclosed and nested SetupAPI sections are flushed, not dropped."""
+        plugin = setupapi.SetupAPILogTextPlugin()
+        log_data = (
+            b"[Device Install Log]\n"
+            b"     OS Version = 10.0.19041\n"
+            b"[BeginLog]\n"
+            b">>>  [Device Install - First]\n"
+            b">>>  Section start 2024/01/01 12:00:00.000\n"
+            b">>>  [Device Install - Second]\n"
+            b">>>  Section start 2024/01/01 12:01:00.000\n"
+        )
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=io.BytesIO(log_data))
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        first_event = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        second_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(first_event.entry_type, "Device Install - First")
+        self.assertEqual(second_event.entry_type, "Device Install - Second")
+
 
 if __name__ == "__main__":
     unittest.main()
