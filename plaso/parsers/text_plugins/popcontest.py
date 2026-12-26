@@ -248,6 +248,17 @@ class PopularityContestTextPlugin(interface.TextPlugin):
 
         parser_mediator.ProduceEventData(event_data)
 
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+        """
+        if self._session_event_data:
+            parser_mediator.ProduceEventData(self._session_event_data)
+            self._session_event_data = None
+
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 
@@ -269,6 +280,8 @@ class PopularityContestTextPlugin(interface.TextPlugin):
             session = self._GetValueFromStructure(structure, "session")
 
             if key == "header_line":
+                if self._session_event_data:
+                    parser_mediator.ProduceEventData(self._session_event_data)
                 self._session_event_data = PopularityContestSessionEventData()
                 self._session_event_data.session = session
                 self._session_event_data.start_time = date_time

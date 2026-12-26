@@ -51,9 +51,18 @@ class TaggingFile:
                 elif label_name:
                     rules_per_label[label_name].append(stripped_line)
 
+        event_tag = events.EventTag()
         filter_objects_per_label = {}
 
         for label_name, rules in rules_per_label.items():
+            if not rules:
+                raise errors.TaggingFileError(f"Label without rules: {label_name:s}")
+
+            try:
+                event_tag.AddLabel(label_name)
+            except ValueError as exception:
+                raise errors.TaggingFileError(str(exception))
+
             filter_object = event_filter.EventObjectFilter()
 
             try:

@@ -5,7 +5,6 @@ annotation and visualization within Internet-based, two-dimensional maps and thr
 dimensional Earth browsers.
 """
 
-import codecs
 import re
 
 from xml.etree import ElementTree
@@ -57,12 +56,13 @@ class KMLOutputModule(rawpy.NativePythonOutputModule):
         coordinates_xml_element = ElementTree.SubElement(
             point_xml_element, "coordinates"
         )
-        coordinates_xml_element.text = f"{longitude!s},{latitude!s}"
+        coordinates_text = self._ILLEGAL_XML_RE.sub(
+            "\ufffd", f"{longitude!s},{latitude!s}"
+        )
+        coordinates_xml_element.text = coordinates_text
 
         # Note that ElementTree.tostring() will appropriately escape the input data.
-        output_text = ElementTree.tostring(placemark_xml_element)
-
-        output_text = codecs.decode(output_text, output_mediator.encoding)
+        output_text = ElementTree.tostring(placemark_xml_element, encoding="unicode")
 
         self.WriteText(output_text)
 
@@ -78,7 +78,7 @@ class KMLOutputModule(rawpy.NativePythonOutputModule):
               modules and other components, such as storage and dfVFS.
         """
         self.WriteText(
-            f'<?xml version="1.0" encoding="{output_mediator.encoding:s}"?>'
+            f'<?xml version="1.0" encoding="{self._ENCODING:s}"?>'
             f'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
         )
 

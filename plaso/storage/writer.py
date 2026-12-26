@@ -6,25 +6,17 @@ import collections
 from plaso.containers import counts
 from plaso.containers import event_sources
 from plaso.containers import events
-from plaso.containers import reports
-from plaso.containers import warnings
 from plaso.lib import definitions
+from plaso.storage import logger
 from plaso.storage import reader
 
 
 class StorageWriter(reader.StorageReader):
     """Storage writer interface."""
 
-    _CONTAINER_TYPE_ANALYSIS_REPORT = reports.AnalysisReport.CONTAINER_TYPE
-    _CONTAINER_TYPE_ANALYSIS_WARNING = warnings.AnalysisWarning.CONTAINER_TYPE
-    _CONTAINER_TYPE_EVENT = events.EventObject.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
-    _CONTAINER_TYPE_EVENT_DATA_STREAM = events.EventDataStream.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_SOURCE = event_sources.EventSource.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
-    _CONTAINER_TYPE_EXTRACTION_WARNING = warnings.ExtractionWarning.CONTAINER_TYPE
-    _CONTAINER_TYPE_PREPROCESSING_WARNING = warnings.PreprocessingWarning.CONTAINER_TYPE
-    _CONTAINER_TYPE_RECOVERY_WARNING = warnings.RecoveryWarning.CONTAINER_TYPE
 
     # The maximum number of cached event tags
     _MAXIMUM_CACHED_EVENT_TAGS = 32 * 1024
@@ -86,7 +78,10 @@ class StorageWriter(reader.StorageReader):
             )
 
             existing_event_tags = list(generator)
-            if len(existing_event_tags) == 1:
+            if existing_event_tags:
+                if len(existing_event_tags) > 1:
+                    logger.warning("More than 1 event tag returned.")
+
                 event_tag = existing_event_tags[0]
 
                 if len(self._event_tag_per_event_identifier) >= (

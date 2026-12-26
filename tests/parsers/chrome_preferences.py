@@ -210,6 +210,31 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 7
         )
 
+        # Non-finite float (NaN/Infinity) and boolean last_used values must be
+        # ignored instead of raising ValueError/OverflowError.
+        before_count = storage_writer.GetNumberOfAttributeContainers("event_data")
+        non_finite_prefs = (
+            b'{"browser": {}, "extensions": {"settings": {"dummy": {}}}, '
+            b'"profile": {"content_settings": {"exceptions": {'
+            b'"notifications": {'
+            b'"https://nan.example,*": {"last_used": NaN},'
+            b'"https://inf.example,*": {"last_used": Infinity},'
+            b'"https://bool.example,*": {"last_used": true}'
+            b"}}}}}"
+        )
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("Preferences", non_finite_prefs)
+        )
+        exception_events = [
+            event_data
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+            if event_data.data_type == "chrome:preferences:content_settings:exceptions"
+        ]
+        self.assertEqual(len(exception_events), 0)
+        self.assertGreaterEqual(
+            storage_writer.GetNumberOfAttributeContainers("event_data"), before_count
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,18 +26,21 @@ class AnalysisMediator:
       number_of_produced_event_tags (int): number of produced event tags.
     """
 
-    def __init__(self, data_location=None, user_accounts=None):
+    def __init__(
+        self, data_location=None, event_filter_expression=None, user_accounts=None
+    ):
         """Initializes an analysis plugin mediator.
 
         Args:
           data_location (Optional[str]): location of data files used during
               analysis.
+          event_filter_expression (Optional[str]): event filter expression.
           user_accounts (Optional[list[UserAccountArtifact]]): user accounts.
         """
         super().__init__()
         self._abort = False
         self._data_location = data_location
-        self._event_filter_expression = None
+        self._event_filter_expression = event_filter_expression
         self._storage_writer = None
         self._user_accounts = user_accounts
 

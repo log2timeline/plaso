@@ -248,6 +248,13 @@ class BinaryLineReaderTest(shared_test_lib.BaseTestCase):
         self.assertEqual(lines, [b"abcde\r\n", b"ghij"])
         self.assertEqual(line_reader.tell(), 11)
 
+        # Split CRLF directly across the 8-byte read boundary with size=None.
+        line_reader = self._CreateLineReader(
+            b"1234567\r\nabc\r\n", end_of_line=b"\r\n", small_read_buffer=True
+        )
+        self.assertEqual(line_reader.readlines(), [b"1234567\r\n", b"abc\r\n"])
+        self.assertEqual(line_reader.tell(), 14)
+
         # Split CRLF directly across the 8-byte read boundary (CR at byte 7, LF at 8).
         line_reader = self._CreateLineReader(
             b"1234567\r\nabc\r\n", end_of_line=b"\r\n", small_read_buffer=True
@@ -288,6 +295,24 @@ class BinaryDSVReaderTest(shared_test_lib.BaseTestCase):
         self.assertEqual(rows[2], [b"alarm system", b"-", b"1234"])
         self.assertEqual(rows[3], [b"treasure chest", b"-", b"1111"])
         self.assertEqual(rows[4], [b"uber secret laire", b"admin", b"admin"])
+
+        # BinaryDSVReader removes only a single trailing end_of_line suffix.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/crlf.csv", b"a,\rvalue\r\r\n")
+        crlf_file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            "/crlf.csv"
+        )
+        crlf_file_object = crlf_file_entry.GetFileObject()
+        try:
+            crlf_reader = line_reader_file.BinaryLineReader(
+                crlf_file_object, end_of_line=b"\r\n"
+            )
+            dsv_rows = list(
+                line_reader_file.BinaryDSVReader(crlf_reader, delimiter=b",")
+            )
+        finally:
+            crlf_file_object.close()
+        self.assertEqual(dsv_rows, [[b"a", b"\rvalue\r"]])
 
 
 if __name__ == "__main__":

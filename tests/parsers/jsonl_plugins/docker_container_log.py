@@ -53,6 +53,44 @@ class DockerContainerLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testGetContainerIdentifierFromParentPathSpec(self):
+        """Tests _GetContainerIdentifierFromPath on a parent-only path spec."""
+        plugin = docker_container_log.DockerContainerLogJSONLPlugin()
+
+        class _ParentPathSpec:
+            """Fake parent path spec with a location."""
+
+            location = "/var/lib/docker/containers/abc123/abc123-json.log.1.gz"
+
+        class _GzipPathSpec:
+            """Fake gzip path spec without a location attribute."""
+
+            parent = _ParentPathSpec()
+
+        class _FakeFileSystem:
+            """Fake file system splitting POSIX paths."""
+
+            def SplitPath(self, path):
+                """Splits a POSIX path into segments."""
+                return [segment for segment in path.split("/") if segment]
+
+        class _FakeFileEntry:
+            """Fake file entry backed by a parent-only path spec."""
+
+            path_spec = _GzipPathSpec()
+
+            def GetFileSystem(self):
+                """Returns a fake file system."""
+                return _FakeFileSystem()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=_FakeFileEntry()
+        )
+        # pylint: disable=protected-access
+        identifier = plugin._GetContainerIdentifierFromPath(parser_mediator)
+        self.assertEqual(identifier, "abc123")
+
 
 if __name__ == "__main__":
     unittest.main()

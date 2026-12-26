@@ -1,6 +1,9 @@
 """The processing engine."""
 
 import os
+import re
+
+import yaml
 
 from artifacts import errors as artifacts_errors
 from artifacts import reader as artifacts_reader
@@ -233,7 +236,7 @@ class BaseEngine:
                     environment_variables=environment_variables,
                     user_accounts=user_accounts,
                     enable_artifacts_map=enable_artifacts_map,
-                    original_registry_artifact_filter_names=(
+                    original_registry_artifact_filter_names=set(
                         filters_helper.registry_find_specs_artifact_names
                     ),
                 )
@@ -260,12 +263,27 @@ class BaseEngine:
             )
 
             filter_file_object = yaml_filter_file.YAMLFilterFile()
-            filter_file_path_filters = filter_file_object.ReadFromFile(filter_file_path)
-
             filters_helper = path_filters.PathCollectionFiltersHelper()
-            filters_helper.BuildFindSpecs(
-                filter_file_path_filters, environment_variables=environment_variables
-            )
+            try:
+                filter_file_path_filters = filter_file_object.ReadFromFile(
+                    filter_file_path
+                )
+                filters_helper.BuildFindSpecs(
+                    filter_file_path_filters,
+                    environment_variables=environment_variables,
+                )
+            except (
+                OSError,
+                UnicodeDecodeError,
+                ValueError,
+                errors.ParseError,
+                re.error,
+                yaml.YAMLError,
+            ) as exception:
+                raise errors.InvalidFilter(
+                    f"Unable to build find specifications from filter file: "
+                    f"{filter_file_path:s} with error: {exception!s}"
+                )
 
             if (
                 not filters_helper.excluded_file_system_find_specs

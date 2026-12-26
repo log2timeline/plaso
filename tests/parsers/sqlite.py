@@ -107,10 +107,10 @@ class SQLiteCacheTest(test_lib.ParserTestCase):
         cursor = connection.cursor()
         cursor.execute("CREATE TABLE test (key TEXT, val1 TEXT, val2 INTEGER)")
 
-        # Empty result set.
+        # Empty result set caches an empty mapping so callers do not re-query.
         cursor.execute("SELECT key, val1, val2 FROM test")
         cache.CacheQueryResults(cursor, "empty_results", "key", ["val1", "val2"])
-        self.assertFalse(hasattr(cache, "empty_results"))
+        self.assertEqual(cache.GetResults("empty_results"), {})
 
         # Populated result set.
         cursor.execute("INSERT INTO test VALUES ('k1', 'a', 1), ('k2', 'b', 2)")

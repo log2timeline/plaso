@@ -242,7 +242,10 @@ class WinIISTextPlugin(interface.TextPlugin):
 
     _HEADER_GRAMMAR = pyparsing.OneOrMore(_COMMENT_LOG_LINE)
 
-    _LINE_STRUCTURES = [("log_line", _IIS_6_0_LOG_LINE)]
+    _LINE_STRUCTURES = [
+        ("comment_line", _COMMENT_LOG_LINE),
+        ("log_line", _IIS_6_0_LOG_LINE),
+    ]
 
     _COMMENT_SOFTWARE_LINE = (
         pyparsing.Regex(
@@ -291,7 +294,12 @@ class WinIISTextPlugin(interface.TextPlugin):
 
         log_line_structure += self._END_OF_LINE
 
-        self._SetLineStructures([("log_line", log_line_structure)])
+        self._SetLineStructures(
+            [
+                ("comment_line", self._COMMENT_LOG_LINE),
+                ("log_line", log_line_structure),
+            ]
+        )
 
     def _ParseHeader(self, parser_mediator, text_reader):
         """Parses a text-log file header.
@@ -385,6 +393,17 @@ class WinIISTextPlugin(interface.TextPlugin):
         Raises:
           ParseError: if the structure cannot be parsed.
         """
+        if key == "comment_line":
+            date_elements_tuple = self._GetValueFromStructure(structure, "date")
+            if date_elements_tuple:
+                self._year, self._month, self._day_of_month = date_elements_tuple
+
+            fields = self._GetValueFromStructure(structure, "fields", default_value="")
+            fields = fields.strip()
+            if fields:
+                self._ParseFieldsMetadata(parser_mediator, fields)
+            return
+
         self._ParseLogLine(parser_mediator, structure)
 
     def _ParseTimeElements(self, structure):

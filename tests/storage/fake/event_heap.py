@@ -76,8 +76,19 @@ class EventHeapTest(test_lib.StorageTestCase):
 
         test_events = list(test_heap.PopEvents())
         self.assertEqual(len(test_events), 2)
+        self.assertEqual(
+            [event.timestamp for event in test_events], [2345871286, 5134324321]
+        )
 
         self.assertEqual(len(test_heap._heap), 0)
+
+        # Same-timestamp events where one has timestamp_desc=None must not raise.
+        event1, _, _ = containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        event2, _, _ = containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        event1.timestamp_desc = None
+        test_heap.PushEvent(event1, 0)
+        test_heap.PushEvent(event2, 1)
+        self.assertEqual(len(list(test_heap.PopEvents())), 2)
 
     def testPushEvent(self):
         """Tests the PushEvent function."""

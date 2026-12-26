@@ -288,9 +288,17 @@ class MRUListShellItemListWindowsRegistryPlugin(BaseMRUListWindowsRegistryPlugin
             )
         elif value.data:
             shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
-            shell_items_parser.ParseByteStream(
-                parser_mediator, value.data, codepage=codepage
-            )
+            try:
+                shell_items_parser.ParseByteStream(
+                    parser_mediator, value.data, codepage=codepage
+                )
+            except OSError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse shell item list for MRUList value: "
+                    f"{entry_letter:s} in key: {registry_key.path:s} with error: "
+                    f"{exception!s}"
+                )
+                return value_string
             shell_item_path = shell_items_parser.CopyToPath() or "N/A"
             value_string = f"Shell item path: {shell_item_path:s}"
 

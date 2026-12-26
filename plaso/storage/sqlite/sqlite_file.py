@@ -562,6 +562,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         Returns:
           generator(EventObject): event generator.
         """
+        self._RaiseIfNotReadable()
+
         schema = self._GetAttributeContainerSchema(self._CONTAINER_TYPE_EVENT)
         column_names = sorted(schema.keys())
 

@@ -319,6 +319,24 @@ class OXMLTest(test_lib.CompoundZIPPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
         )
 
+    def testParseRelationshipsNormalizesLeadingSlashAndDeduplicates(self):
+        """Tests _ParseRelationshipsXMLFile normalizes leading / and dedupes."""
+        plugin = oxml.OpenXMLPlugin()
+        relationships_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Relationships xmlns="http://schemas.openxmlformats.org/package/'
+            b'2006/relationships">'
+            b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
+            b'package/2006/relationships/metadata/core-properties" '
+            b'Target="/docProps/core.xml"/>'
+            b'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/'
+            b'package/2006/relationships/metadata/core-properties" '
+            b'Target="docProps/core.xml"/>'
+            b"</Relationships>"
+        )
+        property_files = plugin._ParseRelationshipsXMLFile(relationships_xml)
+        self.assertEqual(property_files, ["docProps/core.xml"])
+
 
 if __name__ == "__main__":
     unittest.main()

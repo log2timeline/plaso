@@ -232,7 +232,7 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
         event_data.query = query
         event_data.page_transition_type = (
             transition & self._PAGE_TRANSITION_CORE_MASK
-            if transition is not None
+            if isinstance(transition, int) and not isinstance(transition, bool)
             else None
         )
         event_data.title = self._GetRowValue(query_hash, row, "title")

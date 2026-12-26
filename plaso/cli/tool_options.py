@@ -3,6 +3,7 @@
 import os
 
 import pytz
+import yaml
 
 from plaso.analysis import manager as analysis_manager
 from plaso.analyzers.hashers import manager as hashers_manager
@@ -261,7 +262,13 @@ class OutputModuleOptions:
 
         if custom_formatters_path:
             message_formatters_file = yaml_formatters_file.YAMLFormattersFile()
-            message_formatters_file.ReadFromFile(custom_formatters_path)
+            try:
+                list(message_formatters_file.ReadFromFile(custom_formatters_path))
+            except (OSError, errors.ParseError, yaml.YAMLError) as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to read custom formatter definitions from file: "
+                    f"{custom_formatters_path:s} with error: {exception!s}"
+                )
 
         self._output_custom_formatters_path = custom_formatters_path
 
@@ -292,13 +299,22 @@ class OutputModuleOptions:
         Args:
           options (argparse.Namespace): command line arguments.
           missing_parameters (list[str]): names of missing output module parameters.
+
+        Raises:
+          UserAbort: if input reaches end of file before a value is provided.
         """
         for parameter in missing_parameters:
             value = None
             while not value:
-                value = self._PromptUserForInput(
+                raw_value = self._PromptUserForInput(
                     f"Please provide a value for {parameter:s}"
                 )
+                if not raw_value:
+                    raise errors.UserAbort(
+                        f"Missing required value for output module parameter: "
+                        f"{parameter:s}."
+                    )
+                value = raw_value.strip()
 
             setattr(options, parameter, value)
 

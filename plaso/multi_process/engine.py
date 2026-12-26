@@ -423,6 +423,7 @@ class MultiProcessEngine(engine.BaseEngine):
 
         self._TerminateProcess(process)
         self._StopMonitoringProcess(process)
+        del self._processes_per_pid[pid]
 
     def _TerminateProcess(self, process):
         """Terminate a process.

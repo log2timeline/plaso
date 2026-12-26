@@ -2,6 +2,7 @@
 
 import abc
 import base64
+import math
 
 from acstore.containers import interface as containers_interface
 
@@ -46,7 +47,9 @@ class JSONFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
             "windows:registry:service",
         ):
             values = []
-            for name, data_type, data in sorted(event_data.values):
+            for name, data_type, data in sorted(
+                event_data.values, key=lambda item: (item[0] or "", item[1] or "")
+            ):
                 if isinstance(data, bytes):
                     byte_stream = base64.urlsafe_b64encode(data)
                     data = {
@@ -91,6 +94,14 @@ class JSONFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
         if field_name in self._event_tag_field_names:
             return self._FormatTag(output_mediator, event_tag)
 
+        field_values = None
+        if field_name in self._event_data_field_names:
+            field_values = self._formatted_field_values_cache.GetFieldValues(
+                output_mediator, event_data
+            )
+            if field_values is not None and field_name in field_values:
+                return field_values[field_name]
+
         callback_function = self._callback_functions.get(field_name)
         if callback_function:
             output_value = callback_function(
@@ -100,6 +111,9 @@ class JSONFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
             output_value = getattr(event_data_stream, field_name, None)
         else:
             output_value = getattr(event_data, field_name, None)
+
+        if field_values is not None:
+            field_values[field_name] = output_value
 
         return output_value
 
@@ -114,6 +128,34 @@ class SharedJSONOutputModule(text_file.TextFileOutputModule):
         super().__init__()
         self._field_formatting_helper = JSONFieldFormattingHelper()
         self._generated_field_values = None
+
+    def _SanitizeFieldValue(self, value):
+        """Sanitizes a field value so it can be serialized to JSON.
+
+        Args:
+          value (object): field value.
+
+        Returns:
+          object: JSON-serializable field value.
+        """
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).decode("utf-8", "backslashreplace")
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if isinstance(value, (list, set, tuple)):
+            return [self._SanitizeFieldValue(item) for item in value]
+        if isinstance(value, dict):
+            sanitized_dict = {}
+            for key, item in value.items():
+                if isinstance(key, (bytes, bytearray)):
+                    sanitized_key = bytes(key).decode("utf-8", "backslashreplace")
+                elif not isinstance(key, str):
+                    sanitized_key = str(key)
+                else:
+                    sanitized_key = key
+                sanitized_dict[sanitized_key] = self._SanitizeFieldValue(item)
+            return sanitized_dict
+        return value
 
     def GetFieldValues(
         self, output_mediator, event, event_data, event_data_stream, event_tag
@@ -175,7 +217,7 @@ class SharedJSONOutputModule(text_file.TextFileOutputModule):
                 if attribute_name == "_parser_chain":
                     attribute_name = "parser"
 
-                field_values[attribute_name] = field_value
+                field_values[attribute_name] = self._SanitizeFieldValue(field_value)
 
         if event_data_stream:
             for attribute_name, attribute_value in event_data_stream.GetAttributes():
@@ -186,7 +228,7 @@ class SharedJSONOutputModule(text_file.TextFileOutputModule):
                         attribute_value
                     )
 
-                field_values[attribute_name] = attribute_value
+                field_values[attribute_name] = self._SanitizeFieldValue(attribute_value)
 
         if event:
             for attribute_name, attribute_value in event.GetAttributes():

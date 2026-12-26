@@ -129,7 +129,8 @@ class AndroidWebViewPlugin(
         else:
             scheme = "http"
 
-        url = f"{scheme:s}://{hostname:s}{path or '':s}"
+        path_string = path if isinstance(path, str) else ""
+        url = f"{scheme:s}://{hostname:s}{path_string:s}"
 
         event_data = AndroidWebViewCookieEventData()
         event_data.cookie_name = cookie_name

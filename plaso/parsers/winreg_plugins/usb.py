@@ -5,7 +5,6 @@ Also see:
 """
 
 from plaso.containers import events
-from plaso.parsers import logger
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
 
@@ -63,18 +62,10 @@ class USBPlugin(interface.WindowsRegistryPlugin):
             vendor_identification = None
             product_identification = None
 
-            try:
-                subkey_name_parts = subkey.name.split("&")
-                if len(subkey_name_parts) >= 2:
-                    vendor_identification = subkey_name_parts[0]
-                    product_identification = subkey_name_parts[1]
-            except ValueError as exception:
-                logger.warning(
-                    (
-                        f"Unable to split string: {subkey.name:s} with error: "
-                        f"{exception!s}"
-                    )
-                )
+            subkey_name_parts = subkey.name.split("&")
+            if len(subkey_name_parts) >= 2:
+                vendor_identification = subkey_name_parts[0]
+                product_identification = subkey_name_parts[1]
 
             for devicekey in subkey.GetSubkeys():
                 # The last written time of the Registry key relates to the last time

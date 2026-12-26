@@ -164,15 +164,22 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
             shell_items_parser = shell_items.ShellItemsParser(
                 f"{registry_key.path:s} {registry_value.name:s}"
             )
-            shell_items_parser.ParseByteStream(
-                parser_mediator,
-                value_data[
-                    value_data_offset : value_data_offset + entry_header.data_size
-                ],
-                codepage=code_page,
-            )
+            link_target = None
+            try:
+                shell_items_parser.ParseByteStream(
+                    parser_mediator,
+                    value_data[
+                        value_data_offset : value_data_offset + entry_header.data_size
+                    ],
+                    codepage=code_page,
+                )
+                link_target = shell_items_parser.CopyToPath()
+            except OSError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse shell item list at offset: "
+                    f"0x{value_data_offset:08x} with error: {exception!s}"
+                )
 
-            link_target = shell_items_parser.CopyToPath()
             if link_target:
                 link_targets.append(link_target)
 

@@ -19,9 +19,7 @@ from tests.analysis import test_lib
 class _MockNsrlsvrSocket:
     """Mock socket object for testing."""
 
-    _EXPECTED_DATA = (
-        b"QUERY 2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff" b"\n"
-    )
+    _EXPECTED_DATA = b"QUERY d41d8cd98f00b204e9800998ecf8427e\n"
 
     def __init__(self):
         """Initializes a mock socket."""
@@ -55,9 +53,11 @@ class _MockNsrlsvrSocket:
 class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
     """Tests for the nsrlsvr analysis plugin."""
 
-    _EVENT_1_HASH = "2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff"
+    # pylint: disable=protected-access
 
-    _EVENT_2_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    _EVENT_1_HASH = "d41d8cd98f00b204e9800998ecf8427e"
+
+    _EVENT_2_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
     _TEST_EVENTS = [
         {
@@ -66,7 +66,7 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
             "path_spec": fake_path_spec.FakePathSpec(
                 location="C:\\WINDOWS\\system32\\good.exe"
             ),
-            "sha256_hash": _EVENT_1_HASH,
+            "md5_hash": _EVENT_1_HASH,
             "timestamp": "2015-01-01 17:00:00",
             "timestamp_desc": definitions.TIME_DESCRIPTION_CREATION,
         },
@@ -76,7 +76,7 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
             "path_spec": fake_path_spec.FakePathSpec(
                 location="C:\\WINDOWS\\system32\\evil.exe"
             ),
-            "sha256_hash": _EVENT_2_HASH,
+            "md5_hash": _EVENT_2_HASH,
             "timestamp": "2016-01-01 17:00:00",
             "timestamp_desc": definitions.TIME_DESCRIPTION_CREATION,
         },
@@ -145,6 +145,35 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
 
         expected_labels = ["nsrl_present"]
         self.assertEqual(labels, expected_labels)
+
+    def testQueryHashEdgeCasesAndTestConnection(self):
+        """Tests _QueryHash protocol errors, injection guard, and TestConnection."""
+        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+        plugin.SetHost("localhost")
+        plugin.SetPort(9120)
+        self.assertTrue(plugin.TestConnection())
+
+        plugin.SetLookupHash("sha1")
+        self.assertEqual(plugin._lookup_hash, "sha1")
+
+        # Reject whitespace/newline protocol injection in digest.
+        mock_socket = _MockNsrlsvrSocket()
+        with self.assertLogs("analysis", level="ERROR"):
+            self.assertIsNone(plugin._QueryHash(mock_socket, "abc\nQUERY def"))
+
+        # Unexpected server response returns None instead of False.
+        class _ErrorSocket(_MockNsrlsvrSocket):
+            """Socket returning a protocol error."""
+
+            # pylint: disable=invalid-name
+            def recv(self, buffer_size):
+                """Returns NOT OK."""
+                return b"NOT OK\n"
+
+        with self.assertLogs("analysis", level="ERROR"):
+            self.assertIsNone(
+                plugin._QueryHash(_ErrorSocket(), "d41d8cd98f00b204e9800998ecf8427e")
+            )
 
 
 if __name__ == "__main__":

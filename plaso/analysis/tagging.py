@@ -13,7 +13,7 @@ class TaggingAnalysisPlugin(interface.AnalysisPlugin):
     def __init__(self):
         """Initializes a tagging analysis plugin."""
         super().__init__()
-        self._tagging_rules = None
+        self._tagging_rules = {}
 
     def ExamineEvent(self, analysis_mediator, event, event_data, event_data_stream):
         """Labels events according to the rules in a tagging file.

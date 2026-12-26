@@ -253,6 +253,24 @@ class EventTagTest(shared_test_lib.BaseTestCase):
 
         attribute_container.SetEventIdentifier(None)
 
+    def testAddLabelAndAddLabelsValidation(self):
+        """Tests AddLabel and AddLabels reject trailing newlines and non-strings."""
+        event_tag = events.EventTag()
+        event_tag.AddLabel("valid_label")
+        self.assertEqual(event_tag.labels, ["valid_label"])
+
+        with self.assertRaises(ValueError):
+            event_tag.AddLabel("malware\n")
+
+        with self.assertRaises(TypeError):
+            event_tag.AddLabel(123)
+
+        with self.assertRaises(ValueError):
+            event_tag.AddLabels(["ok", "bad\n"])
+
+        with self.assertRaises(TypeError):
+            event_tag.AddLabels([None])
+
 
 if __name__ == "__main__":
     unittest.main()

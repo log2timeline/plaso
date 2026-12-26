@@ -57,11 +57,11 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         "threads": frozenset(["thread_id", "metadata"]),
     }
 
-    # Note that the threads table is processed first to determine the usernames.
     QUERIES = [
-        (("SELECT thread_id, metadata FROM threads"), "_ParseThreadsRow"),
         (("SELECT message_id, archive FROM messages"), "_ParseMessagesRow"),
     ]
+
+    _THREADS_QUERY = "SELECT thread_id, metadata FROM threads"
 
     SCHEMAS = [
         {
@@ -105,8 +105,36 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         super().__init__()
         self._plist_decoder = plist_interface.NSKeyedArchiverDecoder()
 
+    def _GetUsernames(self, parser_mediator, cache, database):
+        """Retrieves the usernames cached from the threads table.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          cache (SQLiteCache): cache which contains cached user information.
+          database (SQLiteDatabase): database.
+
+        Returns:
+          dict[str, str]: full names per user identifier.
+        """
+        usernames = cache.GetResults("usernames") if cache else None
+        if usernames is not None:
+            return usernames
+
+        usernames = {}
+        if database:
+            for row in database.Query(self._THREADS_QUERY):
+                self._ParseThreadsRow(
+                    parser_mediator, self._THREADS_QUERY, row, usernames=usernames
+                )
+
+        if cache:
+            cache.SetResults("usernames", usernames)
+
+        return usernames
+
     def _ParseMessagesRow(
-        self, parser_mediator, query, row, cache=None, **unused_kwargs
+        self, parser_mediator, query, row, cache=None, database=None, **unused_kwargs
     ):
         """Parses a row in the messages table.
 
@@ -115,7 +143,8 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
               other components, such as storage and dfVFS.
           query (str): query that created the row.
           row (sqlite3.Row): row.
-          cache (Optional[SQLiteCache): cache which contains cached user information.
+          cache (Optional[SQLiteCache]): cache which contains cached user information.
+          database (Optional[SQLiteDatabase]): database.
         """
         query_hash = hash(query)
 
@@ -216,7 +245,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         if isinstance(event_data.sender_identifier, str) and (
             event_data.sender_identifier
         ):
-            usernames = cache.GetResults("usernames", default_value={})
+            usernames = self._GetUsernames(parser_mediator, cache, database)
             event_data.username = usernames.get(event_data.sender_identifier)
         if (
             isinstance(image_versions, list)
@@ -228,7 +257,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         parser_mediator.ProduceEventData(event_data)
 
     def _ParseThreadsRow(
-        self, parser_mediator, query, row, cache=None, **unused_kwargs
+        self, parser_mediator, query, row, cache=None, usernames=None, **unused_kwargs
     ):
         """Parses a row in the threads table.
 
@@ -237,7 +266,9 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
               other components, such as storage and dfVFS.
           query (str): query that created the row.
           row (sqlite3.Row): row.
-          cache (Optional[SQLiteCache): cache which contains cached user information.
+          cache (Optional[SQLiteCache]): cache which contains cached user information.
+          usernames (Optional[dict[str, str]]): mapping of user identifiers to full
+              names to populate.
         """
         query_hash = hash(query)
 
@@ -291,7 +322,8 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
             )
             return
 
-        usernames = cache.GetResults("usernames", default_value={})
+        if usernames is None:
+            usernames = cache.GetResults("usernames", default_value={}) if cache else {}
 
         inviter = decoded_plist.get("IGUser*inviter")
         if isinstance(inviter, dict):
@@ -308,7 +340,8 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
                 if isinstance(user_identifier, str) and user_identifier:
                     usernames[user_identifier] = user.get("fullName") or None
 
-        cache.SetResults("usernames", usernames)
+        if cache is not None:
+            cache.SetResults("usernames", usernames)
 
 
 sqlite.SQLiteParser.RegisterPlugin(IOSInstagramPlugin)

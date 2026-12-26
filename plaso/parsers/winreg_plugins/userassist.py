@@ -127,7 +127,9 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
             parser_mediator.ProduceWarning("unsupported version value data type")
             return
 
-        format_version = version_value.GetDataAsObject()
+        format_version = self._GetValueAsObject(
+            parser_mediator, registry_key, version_value
+        )
         if format_version not in (3, 5):
             parser_mediator.ProduceWarning(
                 f"unsupported format version: {format_version!s}"
@@ -141,6 +143,8 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
         userassist_entry_index = 0
 
         for registry_value in count_subkey.GetValues():
+            if not registry_value.name:
+                continue
             value_name = codecs.decode(registry_value.name, "rot-13")
 
             if format_version == 5:

@@ -302,9 +302,17 @@ class MRUListExShellItemListWindowsRegistryPlugin(BaseMRUListExWindowsRegistryPl
             )
         elif value.data:
             shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
-            shell_items_parser.ParseByteStream(
-                parser_mediator, value.data, codepage=codepage
-            )
+            try:
+                shell_items_parser.ParseByteStream(
+                    parser_mediator, value.data, codepage=codepage
+                )
+            except OSError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse shell item list for MRUListEx value: "
+                    f"{entry_number:d} in key: {registry_key.path:s} with error: "
+                    f"{exception!s}"
+                )
+                return value_string
             shell_item_path = shell_items_parser.CopyToPath() or "N/A"
             value_string = f"Shell item path: {shell_item_path:s}"
 
@@ -320,10 +328,11 @@ class MRUListExShellItemListWindowsRegistryPlugin(BaseMRUListExWindowsRegistryPl
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
           codepage (Optional[str]): extended ASCII string codepage.
         """
-        if registry_key.name != "OpenSavePidlMRU":
+        key_name_lower = (registry_key.name or "").lower()
+        if key_name_lower != "opensavepidlmru":
             self._ParseMRUListExKey(parser_mediator, registry_key, codepage=codepage)
 
-        if registry_key.name == "OpenSavePidlMRU":
+        if key_name_lower == "opensavepidlmru":
             # For the OpenSavePidlMRU MRUListEx we also need to parse its subkeys
             # since the Registry key path does not support wildcards yet.
             for subkey in registry_key.GetSubkeys():
@@ -413,9 +422,18 @@ class MRUListExStringAndShellItemWindowsRegistryPlugin(
 
             else:
                 shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
-                shell_items_parser.ParseByteStream(
-                    parser_mediator, shell_item_data, codepage=codepage
-                )
+                try:
+                    shell_items_parser.ParseByteStream(
+                        parser_mediator, shell_item_data, codepage=codepage
+                    )
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse shell item in MRUListEx value: "
+                        f"{entry_number:d} in key: {registry_key.path:s} with error: "
+                        f"{exception!s}"
+                    )
+                    return f"Path: {path:s}"
+
                 shell_item_path = shell_items_parser.CopyToPath() or "N/A"
                 value_string = f"Path: {path:s}, Shell item: [{shell_item_path:s}]"
 
@@ -433,7 +451,7 @@ class MRUListExStringAndShellItemWindowsRegistryPlugin(
         """
         self._ParseMRUListExKey(parser_mediator, registry_key, codepage=codepage)
 
-        if registry_key.name == "RecentDocs":
+        if (registry_key.name or "").lower() == "recentdocs":
             # For the RecentDocs MRUListEx we also need to parse its subkeys
             # since the Registry key path does not support wildcards yet.
             for subkey in registry_key.GetSubkeys():
@@ -523,9 +541,18 @@ class MRUListExStringAndShellItemListWindowsRegistryPlugin(
 
             else:
                 shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
-                shell_items_parser.ParseByteStream(
-                    parser_mediator, shell_item_list_data, codepage=codepage
-                )
+                try:
+                    shell_items_parser.ParseByteStream(
+                        parser_mediator, shell_item_list_data, codepage=codepage
+                    )
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse shell item list in MRUListEx value: "
+                        f"{entry_number:d} in key: {registry_key.path:s} with error: "
+                        f"{exception!s}"
+                    )
+                    return f"Path: {path:s}"
+
                 shell_item_path = shell_items_parser.CopyToPath() or "N/A"
                 value_string = f"Path: {path:s}, Shell item path: {shell_item_path:s}"
 

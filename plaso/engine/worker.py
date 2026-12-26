@@ -223,23 +223,31 @@ class EventExtractionWorker:
           event_data_stream (EventDataStream): event data stream attribute
                container.
         """
-        maximum_read_size = max(
-            analyzer_object.SIZE_LIMIT for analyzer_object in self._analyzers
-        )
-        hashers_only = True
-        for analyzer_object in self._analyzers:
-            if not isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer):
-                hashers_only = False
-                break
-
         file_size = file_object.get_size()
 
-        if (
-            hashers_only
-            and self._hasher_file_size_limit
-            and file_size > self._hasher_file_size_limit
-        ):
+        active_analyzers = []
+        for analyzer_object in self._analyzers:
+            if (
+                not analyzer_object.INCREMENTAL_ANALYZER
+                and file_size > analyzer_object.SIZE_LIMIT
+            ):
+                continue
+
+            if (
+                isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
+                and self._hasher_file_size_limit
+                and file_size > self._hasher_file_size_limit
+            ):
+                continue
+
+            active_analyzers.append(analyzer_object)
+
+        if not active_analyzers:
             return
+
+        maximum_read_size = max(
+            analyzer_object.SIZE_LIMIT for analyzer_object in active_analyzers
+        )
 
         file_object.seek(0, os.SEEK_SET)
 
@@ -249,22 +257,9 @@ class EventExtractionWorker:
                 if self._abort:
                     break
 
-                for analyzer_object in self._analyzers:
+                for analyzer_object in active_analyzers:
                     if self._abort:
                         break
-
-                    if (
-                        not analyzer_object.INCREMENTAL_ANALYZER
-                        and file_size > analyzer_object.SIZE_LIMIT
-                    ):
-                        continue
-
-                    if (
-                        isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
-                        and self._hasher_file_size_limit
-                        and file_size > self._hasher_file_size_limit
-                    ):
-                        continue
 
                     self.processing_status = analyzer_object.PROCESSING_STATUS_HINT
 
@@ -282,7 +277,7 @@ class EventExtractionWorker:
                 data = file_object.read(maximum_read_size)
 
             if not self._abort:
-                for analyzer_object in self._analyzers:
+                for analyzer_object in active_analyzers:
                     for result in analyzer_object.GetResults():
                         logger.debug(
                             f"[AnalyzeFileObject] attribute {result.attribute_name:s}:"
@@ -321,12 +316,13 @@ class EventExtractionWorker:
 
         return False
 
-    def _CanSkipContentExtraction(self, file_entry):
+    def _CanSkipContentExtraction(self, file_entry, data_stream=None):
         """Determines if content extraction of a file entry can be skipped.
 
         Args:
           file_entry (dfvfs.FileEntry): file entry of which to determine content
               extraction can be skipped.
+          data_stream (Optional[dfvfs.DataStream]): data stream being processed.
 
         Returns:
           bool: True if content extraction can be skipped.
@@ -338,6 +334,9 @@ class EventExtractionWorker:
         # https://github.com/log2timeline/plaso/issues/467
         location = getattr(file_entry.path_spec, "location", None)
         if not location:
+            return False
+
+        if data_stream and not data_stream.IsDefault():
             return False
 
         data_stream_name = getattr(file_entry.path_spec, "data_stream", None)
@@ -803,7 +802,7 @@ class EventExtractionWorker:
             self._ProcessMetadataFile(parser_mediator, file_entry)
 
         else:
-            file_entry_processed = False
+            default_stream_processed = False
             for data_stream in file_entry.data_streams:
                 if self._abort:
                     break
@@ -818,10 +817,12 @@ class EventExtractionWorker:
                 self._ProcessFileEntryDataStream(
                     parser_mediator, file_entry, data_stream
                 )
-                file_entry_processed = True
+                if data_stream.IsDefault():
+                    default_stream_processed = True
 
-            if not file_entry_processed:
-                # For when the file entry does not contain a data stream.
+            if not default_stream_processed and not self._abort:
+                # For when the file entry does not contain a processed default
+                # data stream (for example directories with alternate data streams).
                 self._ProcessFileEntryDataStream(parser_mediator, file_entry, None)
 
         logger.debug(f"[ProcessFileEntry] done processing file entry: {display_name:s}")
@@ -870,17 +871,14 @@ class EventExtractionWorker:
             return
 
         # Determine if the content of the file entry should not be extracted.
-        skip_content_extraction = self._CanSkipContentExtraction(file_entry)
+        skip_content_extraction = self._CanSkipContentExtraction(
+            file_entry, data_stream=data_stream
+        )
         if skip_content_extraction:
             display_name = parser_mediator.GetDisplayName()
             logger.debug(f"Skipping content extraction of: {display_name:s}")
             self.processing_status = definitions.STATUS_INDICATOR_IDLE
             return
-
-        # TODO: merge with previous deepcopy
-        path_spec = copy.deepcopy(file_entry.path_spec)
-        if data_stream and not data_stream.IsDefault():
-            path_spec.data_stream = data_stream.name
 
         compressed_stream_types = []
         if self._process_compressed_streams:
@@ -894,20 +892,23 @@ class EventExtractionWorker:
             )
         else:
             results = []
-            try:
-                file_object = file_entry.GetFileObject(
-                    data_stream_name=data_stream_name
-                )
-                if file_object:
-                    scan_state = pysigscan.scan_state()
-                    self._archive_type_scanner.scan_file_object(scan_state, file_object)
-                    results = [
-                        scan_result.identifier
-                        for scan_result in iter(scan_state.scan_results)
-                    ]
+            if self._archive_types:
+                try:
+                    file_object = file_entry.GetFileObject(
+                        data_stream_name=data_stream_name
+                    )
+                    if file_object:
+                        scan_state = pysigscan.scan_state()
+                        self._archive_type_scanner.scan_file_object(
+                            scan_state, file_object
+                        )
+                        results = [
+                            scan_result.identifier
+                            for scan_result in iter(scan_state.scan_results)
+                        ]
 
-            except OSError:
-                pass
+                except OSError:
+                    pass
 
             if results == ["iso9660"]:
                 self._ProcessStorageMediaImageType(

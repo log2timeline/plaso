@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the CLI tool options mix-ins."""
 
+import io
 import os
 import sys
 import unittest
@@ -404,6 +405,15 @@ Test argument parser.
             test_tool._ParseOutputOptions(options)
             self.assertEqual(test_tool._output_custom_formatters_path, formatter_path)
 
+            bad_formatter_path = os.path.join(temp_directory, "bad_formatters.yaml")
+            with open(bad_formatter_path, "wt", encoding="utf-8") as file_object:
+                file_object.write("type: bogus\ndata_type: test:bad\n")
+
+            bad_options = test_lib.TestOptions()
+            bad_options.custom_formatter_definitions_path = bad_formatter_path
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ParseOutputOptions(bad_options)
+
     def testAddOutputOptions(self):
         """Tests the AddOutputOptions function."""
         argument_parser = self._GetTestArgumentParser("tool_options.py")
@@ -460,6 +470,26 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertIn("Disabled Output Modules", output)
         self.assertIn("fake_disabled : Fake disabled output module.", output)
+
+    def testPromptUserForMissingOutputModuleParametersEOFAndStrip(self):
+        """Tests _PromptUserForMissingOutputModuleParameters EOF and stripping."""
+        eof_reader = tools.FileObjectInputReader(io.BytesIO(b""))
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = TestToolWithOutputModuleOptions(
+            input_reader=eof_reader, output_writer=output_writer
+        )
+        options = test_lib.TestOptions()
+        with self.assertRaises(errors.UserAbort):
+            test_tool._PromptUserForMissingOutputModuleParameters(
+                options, ["index_name"]
+            )
+
+        value_reader = tools.FileObjectInputReader(io.BytesIO(b"  my_index \n"))
+        test_tool = TestToolWithOutputModuleOptions(
+            input_reader=value_reader, output_writer=output_writer
+        )
+        test_tool._PromptUserForMissingOutputModuleParameters(options, ["index_name"])
+        self.assertEqual(getattr(options, "index_name", None), "my_index")
 
 
 class TestToolWithProfilingOptions(tools.CLITool, tool_options.ProfilingOptions):

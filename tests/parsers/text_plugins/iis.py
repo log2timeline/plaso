@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows IIS log text parser plugin."""
 
+import io
 import unittest
 
 from plaso.parsers.text_plugins import iis
@@ -235,6 +236,33 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testProcessMidFileCommentAndFieldsRestart(self):
+        """Tests mid-file IIS #Fields restart blocks do not abort parsing."""
+        plugin = iis.WinIISTextPlugin()
+        log_data = (
+            b"#Software: Microsoft Internet Information Services 10.0\n"
+            b"#Version: 1.0\n"
+            b"#Date: 2024-01-01 00:00:00\n"
+            b"#Fields: date time cs-method cs-uri-stem\n"
+            b"2024-01-01 00:00:01 GET /first\n"
+            b"#Software: Microsoft Internet Information Services 10.0\n"
+            b"#Version: 1.0\n"
+            b"#Date: 2024-01-01 00:01:00\n"
+            b"#Fields: date time cs-method cs-uri-stem sc-status\n"
+            b"2024-01-01 00:01:01 POST /second 201\n"
+        )
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=io.BytesIO(log_data))
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+        second_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(second_event.http_method, "POST")
+        self.assertEqual(second_event.requested_uri_stem, "/second")
+        self.assertEqual(second_event.http_status, 201)
 
 
 if __name__ == "__main__":

@@ -192,6 +192,7 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
     )
 
     REQUIRED_STRUCTURE = {
+        "moz_anno_attributes": frozenset(["id", "name"]),
         "moz_annos": frozenset(
             [
                 "id",
@@ -214,10 +215,17 @@ class Firefox118DownloadsPlugin(interface.SQLitePlugin):
                 "SELECT annos1.content, annos2.flags, annos2.expiration, annos2.type, "
                 "annos2.dateAdded, annos2.lastModified, annos2.content as dest_fpath, "
                 "places.url, places.title, places.last_visit_date "
-                "FROM moz_annos annos1, moz_annos annos2, moz_places places "
-                "WHERE annos1.anno_attribute_id == (annos2.anno_attribute_id + 1) "
-                "AND annos1.place_id == annos2.place_id "
-                "AND annos1.place_id == places.id"
+                "FROM moz_annos annos1 "
+                "JOIN moz_anno_attributes attr1 "
+                "ON annos1.anno_attribute_id = attr1.id "
+                "AND attr1.name = 'downloads/metaData' "
+                "JOIN moz_annos annos2 "
+                "ON annos1.place_id = annos2.place_id "
+                "JOIN moz_anno_attributes attr2 "
+                "ON annos2.anno_attribute_id = attr2.id "
+                "AND attr2.name = 'downloads/destinationFileURI' "
+                "JOIN moz_places places "
+                "ON annos1.place_id = places.id"
             ),
             "ParseDownloadsRow",
         )

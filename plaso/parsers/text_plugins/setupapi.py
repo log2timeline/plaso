@@ -186,6 +186,17 @@ class SetupAPILogTextPlugin(interface.TextPlugin):
 
         text_reader.SkipAhead(end)
 
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+        """
+        if self._event_data:
+            parser_mediator.ProduceEventData(self._event_data)
+            self._ResetState()
+
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 
@@ -199,6 +210,8 @@ class SetupAPILogTextPlugin(interface.TextPlugin):
           ParseError: if the structure cannot be parsed.
         """
         if key == "section_header_line":
+            if self._event_data:
+                parser_mediator.ProduceEventData(self._event_data)
             self._event_data = SetupAPILogEventData()
             self._event_data.entry_type = self._GetValueFromStructure(
                 structure, "entry_type"

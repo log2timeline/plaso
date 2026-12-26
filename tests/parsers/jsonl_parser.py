@@ -2,6 +2,7 @@
 """Tests for the line-based JSON (JSON-L) log format parser."""
 
 import unittest
+from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import jsonl_parser
@@ -232,6 +233,21 @@ class JSONLParserTest(test_lib.ParserTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testParseDeeplyNestedJSONRaisesWrongParser(self):
+        """Tests deeply nested JSON raises WrongParser instead of RecursionError."""
+        parser = jsonl_parser.JSONLParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject("nested.jsonl", b'{"a": 1}\n')
+        with mock.patch.object(
+            jsonl_parser.json,
+            "loads",
+            side_effect=RecursionError("maximum recursion depth exceeded"),
+        ):
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(parser_mediator, file_object)
 
 
 if __name__ == "__main__":

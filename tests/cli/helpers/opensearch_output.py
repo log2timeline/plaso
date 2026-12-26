@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the OpenSearch output module CLI arguments helper."""
 
+import os
 import sys
 import unittest
 
@@ -123,6 +124,29 @@ Test argument parser.
             opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
                 options, None
             )
+
+        # Unattended mode with username and no password must raise BadConfigOption.
+        unattended_options = cli_test_lib.TestOptions()
+        unattended_options._data_location = shared_test_lib.DATA_PATH
+        unattended_options.opensearch_user = "admin"
+        unattended_options.unattended = True
+        with self.assertRaises(errors.BadConfigOption):
+            opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                unattended_options, output_module
+            )
+
+        # Invalid JSON mappings file raises BadConfigOption.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            bad_mappings = os.path.join(temp_directory, "bad_mappings.json")
+            with open(bad_mappings, "w", encoding="utf-8") as file_object:
+                file_object.write("{not valid json")
+
+            bad_options = cli_test_lib.TestOptions()
+            bad_options.opensearch_mappings = bad_mappings
+            with self.assertRaises(errors.BadConfigOption):
+                opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                    bad_options, output_module
+                )
 
 
 if __name__ == "__main__":

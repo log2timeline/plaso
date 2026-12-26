@@ -26,5 +26,9 @@ class SQLiteStorageReader(reader.StorageReader):
           identifiers (list[AttributeContainerIdentifier]): attribute container
               identifiers.
         """
-        indexes = [identifier.sequence_number - 1 for identifier in identifiers]
+        indexes = [
+            identifier.sequence_number - 1
+            for identifier in identifiers
+            if identifier and identifier.sequence_number is not None
+        ]
         self._store.PrefetchAttributeContainers(container_type, indexes)

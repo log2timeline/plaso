@@ -100,14 +100,6 @@ plaso.analysis.tagging module
    :show-inheritance:
    :undoc-members:
 
-plaso.analysis.test\_memory module
-----------------------------------
-
-.. automodule:: plaso.analysis.test_memory
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 plaso.analysis.unique\_domains\_visited module
 ----------------------------------------------
 

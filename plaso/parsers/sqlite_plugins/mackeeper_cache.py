@@ -240,6 +240,8 @@ class MacKeeperCachePlugin(interface.SQLitePlugin):
         corrupted = False
 
         key_url = self._GetRowValue(query_hash, row, "request_key") or ""
+        if not isinstance(key_url, str):
+            key_url = ""
 
         data = {}
         description = "MacKeeper Entry"

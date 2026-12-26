@@ -85,10 +85,7 @@ class WinRegistryParser(interface.FileObjectParser):
                 self._default_plugin = plugin_class()
                 continue
 
-            if (
-                plugin_includes != self.ALL_PLUGINS
-                and plugin_name not in plugin_includes
-            ):
+            if "*" not in plugin_includes and plugin_name not in plugin_includes:
                 continue
 
             plugin_object = plugin_class()

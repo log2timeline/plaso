@@ -130,7 +130,10 @@ class NativePythonOutputModule(text_file.TextFileOutputModule):
         date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
             timestamp=event.timestamp
         )
-        date_time_string = date_time.CopyToDateTimeStringISO8601()
+        date_time_string = (
+            date_time.CopyToDateTimeStringISO8601()
+            or "0000-00-00T00:00:00.000000+00:00"
+        )
 
         field_values = {
             "_event_identifier": event_identifier_string,

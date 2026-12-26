@@ -1,6 +1,7 @@
 """Plist parser plugin for Mac OS background items plist files."""
 
 import os
+import posixpath
 
 from dfdatetime import cocoa_time as dfdatetime_cocoa_time
 
@@ -106,6 +107,8 @@ class MacOSBackgroundItemsPlistPlugin(
             raise errors.ParseError("Unsupported next TOC offset")
 
         relative_target_path = None
+        volume_mount_point = None
+        seen_target_path_tag = False
 
         for tagged_value in table_of_contents.tagged_values:
             data_type_map = self._GetDataTypeMap("bookmark_data_record")
@@ -117,6 +120,11 @@ class MacOSBackgroundItemsPlistPlugin(
                 bookmark_data[data_record_offset:], data_record_offset, data_type_map
             )
             if tagged_value.value_tag == 0x00001004:
+                if seen_target_path_tag:
+                    raise errors.ParseError(
+                        "Duplicate target path tag in bookmark data."
+                    )
+                seen_target_path_tag = True
                 if not hasattr(data_record, "integers"):
                     raise errors.ParseError(
                         "Missing integers attribute in bookmark data record."
@@ -144,11 +152,6 @@ class MacOSBackgroundItemsPlistPlugin(
                         "Missing string attribute in bookmark data record."
                     )
                 volume_mount_point = data_record.string
-                if relative_target_path:
-                    relative_target_path = "".join(
-                        [volume_mount_point, relative_target_path]
-                    )
-
                 event_data.volume_mount_point = volume_mount_point
 
             elif tagged_value.value_tag == 0x00002010:
@@ -190,7 +193,15 @@ class MacOSBackgroundItemsPlistPlugin(
                 event_data.name = data_record.string
 
         if relative_target_path:
-            event_data.target_path = relative_target_path
+            if volume_mount_point:
+                event_data.target_path = posixpath.join(
+                    volume_mount_point, relative_target_path.lstrip("/")
+                )
+            else:
+                event_data.target_path = relative_target_path
+
+    _MAXIMUM_STRINGS_ARRAY_ENTRIES = 1024
+    _MAXIMUM_STRINGS_ARRAY_LENGTH = 65536
 
     def _ParseStringsArray(self, bookmark_data, data_area_offset, data_record_offsets):
         """Parses a strings array.
@@ -205,11 +216,19 @@ class MacOSBackgroundItemsPlistPlugin(
           list[str]: strings.
 
         Raises:
-          ParseError: if an entry data record does not contain a string.
+          ParseError: if an entry data record does not contain a string or the
+              strings array exceeds the supported limits.
         """
+        if len(data_record_offsets) > self._MAXIMUM_STRINGS_ARRAY_ENTRIES:
+            raise errors.ParseError(
+                f"Number of bookmark path segments: {len(data_record_offsets):d} "
+                f"exceeds maximum: {self._MAXIMUM_STRINGS_ARRAY_ENTRIES:d}."
+            )
+
         data_type_map = self._GetDataTypeMap("bookmark_data_record")
 
         strings_array = []
+        total_length = 0
 
         for data_record_offset in data_record_offsets:
             data_record_offset += data_area_offset
@@ -219,6 +238,12 @@ class MacOSBackgroundItemsPlistPlugin(
             if not hasattr(data_record, "string"):
                 raise errors.ParseError(
                     "Missing string attribute in bookmark data record."
+                )
+            total_length += len(data_record.string)
+            if total_length > self._MAXIMUM_STRINGS_ARRAY_LENGTH:
+                raise errors.ParseError(
+                    f"Bookmark path length exceeds maximum: "
+                    f"{self._MAXIMUM_STRINGS_ARRAY_LENGTH:d}."
                 )
             strings_array.append(data_record.string)
 

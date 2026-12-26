@@ -323,6 +323,18 @@ class TextLogParserTest(test_lib.ParserTestCase):
 
             self.assertEqual(TestTextPlugin.checked_lines, [])
 
+            # Valid UTF-8 file where a multi-byte character straddles the 64 KiB
+            # verification read boundary must still be decoded and checked.
+            TestTextPlugin.checked_lines = []
+            utf8_prefix = b"a" * (text_parser.EncodedTextReader.BUFFER_SIZE - 1)
+            utf8_split_data = utf8_prefix + "\u00e9\n".encode("utf-8")
+            file_object = self._CreateFileObject("utf8_split.log", utf8_split_data)
+
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(parser_mediator, file_object)
+
+            self.assertEqual(len(TestTextPlugin.checked_lines), 2)
+
         finally:
             text_parser.TextLogParser.DeregisterPlugin(OtherTestTextPlugin)
             text_parser.TextLogParser.DeregisterPlugin(TestTextPlugin)

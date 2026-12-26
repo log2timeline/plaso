@@ -217,6 +217,39 @@ class StorageWriterTest(test_lib.StorageTestCase):
         finally:
             storage_writer.Close()
 
+    def testAddOrUpdateEventTagWithDuplicateExistingTags(self):
+        """Tests AddOrUpdateEventTag merges when multiple tags already exist."""
+        storage_writer = writer.StorageWriter()
+        storage_writer._store = fake_store.FakeStore()
+        storage_writer._store.Open()
+        try:
+            event_id = events.EventObject()
+            storage_writer.AddAttributeContainer(event_id)
+            identifier = event_id.GetIdentifier()
+
+            tag1 = events.EventTag()
+            tag1.SetEventIdentifier(identifier)
+            tag1.AddLabel("first")
+            storage_writer.AddAttributeContainer(tag1)
+
+            tag2 = events.EventTag()
+            tag2.SetEventIdentifier(identifier)
+            tag2.AddLabel("second")
+            storage_writer.AddAttributeContainer(tag2)
+
+            tag3 = events.EventTag()
+            tag3.SetEventIdentifier(identifier)
+            tag3.AddLabel("third")
+            with self.assertLogs("storage", level="WARNING"):
+                storage_writer.AddOrUpdateEventTag(tag3)
+
+            # Should update existing tag rather than inserting a 3rd duplicate.
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_tag"), 2
+            )
+        finally:
+            storage_writer.Close()
+
 
 if __name__ == "__main__":
     unittest.main()

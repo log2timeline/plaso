@@ -55,9 +55,20 @@ class DockerContainerLogJSONLPlugin(interface.JSONLPlugin):
           str: container identifier.
         """
         file_entry = parser_mediator.GetFileEntry()
-        file_system = file_entry.GetFileSystem()
+        if not file_entry:
+            return None
 
-        path_segments = file_system.SplitPath(file_entry.path_spec.location)
+        path_spec = file_entry.path_spec
+        location = getattr(path_spec, "location", None)
+        while location is None and path_spec is not None:
+            path_spec = getattr(path_spec, "parent", None)
+            location = getattr(path_spec, "location", None)
+
+        if not location:
+            return None
+
+        file_system = file_entry.GetFileSystem()
+        path_segments = file_system.SplitPath(location)
         if len(path_segments) < 2:
             return None
         # TODO: validate format of container identifier.
@@ -116,6 +127,17 @@ class DockerContainerLogJSONLPlugin(interface.JSONLPlugin):
         self._container_identifier = None
 
         return True
+
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Parses a Docker container log file.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          file_object (Optional[dfvfs.FileIO]): file-like object.
+        """
+        self._container_identifier = None
+        super().Process(parser_mediator, file_object=file_object, **kwargs)
 
 
 jsonl_parser.JSONLParser.RegisterPlugin(DockerContainerLogJSONLPlugin)

@@ -363,6 +363,7 @@ class WinevtResourcesHelper:
         self._storage_reader = None
         self._windows_eventlog_message_files = None
         self._windows_eventlog_providers = None
+        self._winevt_database_checked = False
         self._winevt_database_reader = None
 
         if storage_reader and storage_reader.HasAttributeContainers(
@@ -684,7 +685,12 @@ class WinevtResourcesHelper:
           WinevtResourcesAttributeContainerStore: Windows EventLog resource database
               reader or None.
         """
-        if not self._winevt_database_reader and self._data_location:
+        if (
+            not self._winevt_database_reader
+            and not self._winevt_database_checked
+            and self._data_location
+        ):
+            self._winevt_database_checked = True
             logger.warning(
                 f"Falling back to {self._WINEVT_RC_DATABASE:s}. Please make sure "
                 f"the Windows EventLog message strings in the database correspond "
@@ -702,6 +708,12 @@ class WinevtResourcesHelper:
                 self._winevt_database_reader = None
 
         return self._winevt_database_reader
+
+    def Close(self):
+        """Closes the Windows EventLog resource database reader if open."""
+        if self._winevt_database_reader:
+            self._winevt_database_reader.Close()
+            self._winevt_database_reader = None
 
     def _GetWinevtRcDatabaseMessageString(
         self, provider_identifier, log_source, message_identifier, event_version

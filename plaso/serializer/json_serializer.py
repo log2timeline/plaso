@@ -12,8 +12,6 @@ from acstore.helpers import schema as schema_helper
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import serializer as dfdatetime_serializer
 
-from dfvfs.lib import definitions as dfvfs_definitions
-from dfvfs.path import factory as dfvfs_path_spec_factory
 from dfvfs.path import path_spec as dfvfs_path_spec
 
 # The following import is needed to make sure TSKTime is registered with the dfDateTime
@@ -41,6 +39,8 @@ class JSONAttributeContainerSerializer(
     json_serializer.AttributeContainerJSONSerializer
 ):
     """JSON attribute container serializer."""
+
+    _PATH_SPEC_SERIALIZER = serializers.JSONPathSpecAttributeSerializer()
 
     _convert_json_to_value = {}
 
@@ -257,6 +257,8 @@ class JSONAttributeContainerSerializer(
 
         for key, value in json_dict.items():
             if key != "__type__":
+                if isinstance(value, dict):
+                    value = cls._ConvertJSONToValue(value)
                 collections_counter[key] = value
 
         return collections_counter
@@ -352,25 +354,7 @@ class JSONAttributeContainerSerializer(
         Returns:
           dfvfs.PathSpec: path specification.
         """
-        type_indicator = json_dict.get("type_indicator")
-        if type_indicator:
-            del json_dict["type_indicator"]
-
-        if "parent" in json_dict:
-            json_dict["parent"] = cls._ConvertJSONToPathSpec(json_dict["parent"])
-
-        # Remove the class type from the JSON dictionary since we cannot pass it.
-        del json_dict["__type__"]
-
-        path_spec = dfvfs_path_spec_factory.Factory.NewPathSpec(
-            type_indicator, **json_dict
-        )
-        if type_indicator == dfvfs_definitions.TYPE_INDICATOR_OS:
-            # dfvfs.OSPathSpec() will change the location to an absolute path
-            # here we want to preserve the original location.
-            path_spec.location = json_dict.get("location")
-
-        return path_spec
+        return cls._PATH_SPEC_SERIALIZER.DeserializeValue(json_dict)
 
     @classmethod
     def _ConvertListToJSON(cls, value):
@@ -456,21 +440,7 @@ class JSONAttributeContainerSerializer(
         if not isinstance(path_spec_object, dfvfs_path_spec.PathSpec):
             raise TypeError
 
-        json_dict = {"__type__": "PathSpec"}
-        for property_name in dfvfs_path_spec_factory.Factory.PROPERTY_NAMES:
-            property_value = getattr(path_spec_object, property_name, None)
-            if property_value is not None:
-                json_dict[property_name] = property_value
-
-        if path_spec_object.HasParent():
-            json_dict["parent"] = cls._ConvertPathSpecToJSON(path_spec_object.parent)
-
-        json_dict["type_indicator"] = path_spec_object.type_indicator
-        location = getattr(path_spec_object, "location", None)
-        if location:
-            json_dict["location"] = location
-
-        return json_dict
+        return cls._PATH_SPEC_SERIALIZER.SerializeValue(path_spec_object)
 
     # Pylint is confused by the formatting of the return type.
     # pylint: disable=missing-return-type-doc

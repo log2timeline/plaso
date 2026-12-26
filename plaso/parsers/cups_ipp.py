@@ -463,15 +463,21 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         # CUPS IPP version 1.1 date and time values
 
         creation_times = cupp_ipp_values.get("date-time-at-creation")
-        if creation_times:
+        if creation_times and isinstance(
+            creation_times[0], dfdatetime_rfc2579_date_time.RFC2579DateTime
+        ):
             event_data.creation_time = creation_times[0]
 
         end_times = cupp_ipp_values.get("date-time-at-completed")
-        if end_times:
+        if end_times and isinstance(
+            end_times[0], dfdatetime_rfc2579_date_time.RFC2579DateTime
+        ):
             event_data.end_time = end_times[0]
 
         start_times = cupp_ipp_values.get("date-time-at-processing")
-        if start_times:
+        if start_times and isinstance(
+            start_times[0], dfdatetime_rfc2579_date_time.RFC2579DateTime
+        ):
             event_data.start_time = start_times[0]
 
         # CUPS IPP version 1.0 date and time values
