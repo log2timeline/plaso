@@ -529,6 +529,7 @@ class FileStatTest(test_lib.ParserTestCase):
             GetFileSystem=lambda: types.SimpleNamespace(
                 type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS
             ),
+            IsAllocated=lambda: True,
         )
         parser.ParseFileEntry(parser_mediator, file_entry)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
