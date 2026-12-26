@@ -149,6 +149,24 @@ class StorageWriterTest(test_lib.StorageTestCase):
         finally:
             storage_writer.Close()
 
+        with self.assertRaises(OSError):
+            storage_writer.UpdateDataTypesCounter(
+                stored_data_types, collections.Counter({"unsaved": 1})
+            )
+        self.assertNotIn("unsaved", stored_data_types)
+
+        with self.assertRaises(OSError):
+            storage_writer.UpdateEventLabelsCounter(
+                stored_labels, collections.Counter({"unsaved": 1})
+            )
+        self.assertNotIn("unsaved", stored_labels)
+
+        with self.assertRaises(OSError):
+            storage_writer.UpdateParsersCounter(
+                stored_parsers, collections.Counter({"unsaved": 1})
+            )
+        self.assertNotIn("unsaved", stored_parsers)
+
     def testClose(self):
         """Tests the Close function."""
         storage_writer = writer.StorageWriter()

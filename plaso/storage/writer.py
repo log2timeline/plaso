@@ -242,8 +242,8 @@ class StorageWriter(reader.StorageReader):
                 self.UpdateAttributeContainer(data_type_count)
             else:
                 data_type_count = counts.DataTypeCount(name=key, number_of_events=value)
-                stored_data_types_counter[key] = data_type_count
                 self.AddAttributeContainer(data_type_count)
+                stored_data_types_counter[key] = data_type_count
 
     def UpdateEventLabelsCounter(
         self, stored_event_labels_counter, event_labels_counter
@@ -265,8 +265,8 @@ class StorageWriter(reader.StorageReader):
                 event_label_count = counts.EventLabelCount(
                     label=key, number_of_events=value
                 )
-                stored_event_labels_counter[key] = event_label_count
                 self.AddAttributeContainer(event_label_count)
+                stored_event_labels_counter[key] = event_label_count
 
     def UpdateParsersCounter(self, stored_parsers_counter, parsers_counter):
         """Updates the parsers counter.
@@ -283,5 +283,5 @@ class StorageWriter(reader.StorageReader):
                 self.UpdateAttributeContainer(parser_count)
             else:
                 parser_count = counts.ParserCount(name=key, number_of_events=value)
-                stored_parsers_counter[key] = parser_count
                 self.AddAttributeContainer(parser_count)
+                stored_parsers_counter[key] = parser_count
