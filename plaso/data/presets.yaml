@@ -51,6 +51,7 @@ parsers:
 - jsonl/docker_container_config
 - jsonl/docker_container_log
 - jsonl/docker_layer_config
+- jsonl/kunai
 - filestat
 - olecf
 - pls_recall

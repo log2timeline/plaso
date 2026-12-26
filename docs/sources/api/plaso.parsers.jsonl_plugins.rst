@@ -76,6 +76,14 @@ plaso.parsers.jsonl\_plugins.ios\_app\_privacy module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.jsonl\_plugins.kunai module
+------------------------------------------
+
+.. automodule:: plaso.parsers.jsonl_plugins.kunai
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.jsonl\_plugins.microsoft365\_audit\_log module
 ------------------------------------------------------------
 
