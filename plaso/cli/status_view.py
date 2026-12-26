@@ -423,7 +423,7 @@ class StatusView:
             self._output_writer.Write(
                 f"{worker_status.identifier:s} (PID: {worker_status.pid:d}) status: "
                 f"{worker_status.status:s}, event data produced: "
-                f"{worker_status.number_of_produced_events:d}, file: "
+                f"{worker_status.number_of_produced_event_data:d}, file: "
                 f"{worker_status.display_name:s}\n"
             )
 

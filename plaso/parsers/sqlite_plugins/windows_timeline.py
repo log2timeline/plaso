@@ -79,7 +79,7 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
 
     REQUIRED_STRUCTURE = {
         "Activity": frozenset(["StartTime", "Payload", "Id", "AppId"]),
-        "Activity_PackageId": frozenset(["ActivityId", "PackageName"]),
+        "Activity_PackageId": frozenset(["ActivityId", "PackageName", "Platform"]),
     }
 
     QUERIES = [
@@ -248,11 +248,31 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        corrupted = False
+        payload = {}
+
         # Payload is JSON serialized as binary data in a BLOB field, with the text
         # encoded as UTF-8.
-        payload_json_bytes = bytes(self._GetRowValue(query_hash, row, "Payload"))
-        payload_json_string = payload_json_bytes.decode("utf-8")
-        payload = json.loads(payload_json_string)
+        payload_value = self._GetRowValue(query_hash, row, "Payload")
+        if payload_value is not None:
+            try:
+                if isinstance(payload_value, str):
+                    payload_json_string = payload_value
+                elif isinstance(payload_value, (bytes, bytearray, memoryview)):
+                    payload_json_string = bytes(payload_value).decode("utf-8")
+                else:
+                    payload_type = type(payload_value).__name__
+                    raise TypeError(f"unsupported Payload type: {payload_type:s}")
+                parsed_payload = json.loads(payload_json_string)
+                if isinstance(parsed_payload, dict):
+                    payload = parsed_payload
+                else:
+                    corrupted = True
+            except (TypeError, UnicodeDecodeError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse Payload JSON with error: {exception!s}"
+                )
+                corrupted = True
 
         application_display_name = payload.get("appDisplayName")
         if not application_display_name:
@@ -261,7 +281,19 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
 
         # AppId is JSON stored as unicode text.
         appid_entries_string = self._GetRowValue(query_hash, row, "AppId")
-        appid_entries = json.loads(appid_entries_string)
+        appid_entries = []
+        if appid_entries_string:
+            try:
+                parsed_appid = json.loads(appid_entries_string)
+                if isinstance(parsed_appid, list):
+                    appid_entries = parsed_appid
+                else:
+                    corrupted = True
+            except (TypeError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse AppId JSON with error: {exception!s}"
+                )
+                corrupted = True
 
         package_identifier = None
 
@@ -276,10 +308,14 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
         ]
         for location in package_id_locations:
             for entry in appid_entries:
-                if entry["platform"] == location and entry["application"] != "":
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("platform") == location
+                    and entry.get("application") not in (None, "")
+                ):
                     package_identifier = entry["application"]
                     break
-            if package_identifier is None:
+            if package_identifier is not None:
                 # package_identifier has been populated and we're done.
                 break
 
@@ -289,7 +325,7 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
         event_data.package_identifier = package_identifier
         event_data.start_time = self._GetDateTimeRowValue(query_hash, row, "StartTime")
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def ParseUserEngagedRow(self, parser_mediator, query, row, **unused_kwargs):
         """Parses a timeline row that describes a user interacting with an app.
@@ -302,15 +338,43 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        corrupted = False
+        payload = {}
+
         # Payload is JSON serialized as binary data in a BLOB field, with the text
         # encoded as UTF-8.
-        payload_json_bytes = bytes(self._GetRowValue(query_hash, row, "Payload"))
-        payload_json_string = payload_json_bytes.decode("utf-8")
-        payload = json.loads(payload_json_string)
+        payload_value = self._GetRowValue(query_hash, row, "Payload")
+        if payload_value is not None:
+            try:
+                if isinstance(payload_value, str):
+                    payload_json_string = payload_value
+                elif isinstance(payload_value, (bytes, bytearray, memoryview)):
+                    payload_json_string = bytes(payload_value).decode("utf-8")
+                else:
+                    payload_type = type(payload_value).__name__
+                    raise TypeError(f"unsupported Payload type: {payload_type:s}")
+                parsed_payload = json.loads(payload_json_string)
+                if isinstance(parsed_payload, dict):
+                    payload = parsed_payload
+                else:
+                    corrupted = True
+            except (TypeError, UnicodeDecodeError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse Payload JSON with error: {exception!s}"
+                )
+                corrupted = True
 
         active_duration_seconds = payload.get("activeDurationSeconds")
         if active_duration_seconds is not None:
-            active_duration_seconds = int(active_duration_seconds)
+            try:
+                active_duration_seconds = int(active_duration_seconds)
+            except (TypeError, ValueError):
+                parser_mediator.ProduceWarning(
+                    f"unable to parse activeDurationSeconds: "
+                    f"{active_duration_seconds!s}"
+                )
+                active_duration_seconds = None
+                corrupted = True
 
         event_data = WindowsTimelineUserEngagedEventData()
         event_data.active_duration_seconds = active_duration_seconds
@@ -320,7 +384,7 @@ class WindowsTimelinePlugin(interface.SQLitePlugin):
         event_data.reporting_app = payload.get("reportingApp")
         event_data.start_time = self._GetDateTimeRowValue(query_hash, row, "StartTime")
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 sqlite.SQLiteParser.RegisterPlugin(WindowsTimelinePlugin)

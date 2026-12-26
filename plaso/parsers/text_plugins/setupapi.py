@@ -132,8 +132,8 @@ class SetupAPILogTextPlugin(interface.TextPlugin):
 
     # Using a regular expression here is faster.
     _BOOT_SESSION_LINE = pyparsing.Regex(
-        r"[Boot Session: [0-9]{4}/[0-9]{2}/[0-9]{2} "
-        r"[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}]\n"
+        r"\[Boot Session: [0-9]{4}/[0-9]{2}/[0-9]{2} "
+        r"[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\]\n"
     )
 
     _HEADER_GRAMMAR = (
@@ -205,6 +205,9 @@ class SetupAPILogTextPlugin(interface.TextPlugin):
             )
 
         elif key == "section_start_line":
+            if not self._event_data:
+                raise errors.ParseError("Missing section header.")
+
             start_time_structure = self._GetValueFromStructure(structure, "start_time")
 
             try:
@@ -221,6 +224,9 @@ class SetupAPILogTextPlugin(interface.TextPlugin):
             )
 
         elif key == "section_end_line":
+            if not self._event_data:
+                raise errors.ParseError("Missing section header.")
+
             end_time_structure = self._GetValueFromStructure(structure, "end_time")
 
             try:
@@ -235,6 +241,9 @@ class SetupAPILogTextPlugin(interface.TextPlugin):
             self._event_data.end_time = self._ParseTimeElements(time_elements_structure)
 
         elif key == "exit_status_line":
+            if not self._event_data:
+                raise errors.ParseError("Missing section header.")
+
             self._event_data.exit_status = self._GetValueFromStructure(
                 structure, "exit_status"
             )

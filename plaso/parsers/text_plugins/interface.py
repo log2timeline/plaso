@@ -41,11 +41,14 @@ class TextPlugin(plugins.BasePlugin):
         """Initializes a parser."""
         super().__init__()
         self._current_offset = 0
+        self._encoding_error_handler_name = f"text_parser_handler_{self.NAME:s}"
         self._parser_mediator = None
         self._pyparsing_grammar = None
         self._pyparsing_first_line_grammar = None
 
-        codecs.register_error("text_parser_handler", self._EncodingErrorHandler)
+        codecs.register_error(
+            self._encoding_error_handler_name, self._EncodingErrorHandler
+        )
 
         self._SetLineStructures(self._LINE_STRUCTURES)
 
@@ -72,7 +75,7 @@ class TextPlugin(plugins.BasePlugin):
                 f"error decoding 0x{byte_value:02x} at offset: {offset:d}"
             )
 
-        return f"\\x{byte_value:2x}", exception.start + 1
+        return f"\\x{byte_value:02x}", exception.start + 1
 
     def _GetDecimalValueFromStructure(self, structure, name):
         """Retrieves a decimal integer value from a Pyparsing structure.
@@ -448,7 +451,9 @@ class TextPlugin(plugins.BasePlugin):
                 encoding = parser_mediator.GetCodePage()
 
             text_reader = text_parser.EncodedTextReader(
-                file_object, encoding=encoding, encoding_errors="text_parser_handler"
+                file_object,
+                encoding=encoding,
+                encoding_errors=self._encoding_error_handler_name,
             )
             try:
                 text_reader.ReadLines()
@@ -462,9 +467,9 @@ class TextPlugin(plugins.BasePlugin):
 
             try:
                 self._ParseHeader(parser_mediator, text_reader)
-            except UnicodeDecodeError as exception:
+            except (UnicodeDecodeError, errors.ParseError) as exception:
                 parser_mediator.ProduceWarning(
-                    f"unable to parser header with error: {exception!s}"
+                    f"unable to parse header with error: {exception!s}"
                 )
                 return
 
@@ -485,6 +490,20 @@ class TextPluginWithLineContinuation(TextPlugin):
         """Initializes a text parser plugin."""
         super().__init__()
         self._last_string_match = None
+
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Extracts events from a text log file.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          file_object (Optional[dfvfs.FileIO]): a file-like object.
+        """
+        self._last_string_match = None
+        try:
+            super().Process(parser_mediator, file_object=file_object, **kwargs)
+        finally:
+            self._last_string_match = None
 
     def _ParseString(self, string):
         """Parses a string for known grammar.

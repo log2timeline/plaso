@@ -132,23 +132,36 @@ class PlistParser(interface.FileObjectParser):
         is_binary_plist = plist_data.startswith(b"bplist0")
         if not is_binary_plist:
             byte_order_mark_size, encoding = self._CheckByteOrderMark(plist_data)
+            whitespace_units = tuple(
+                character.encode(encoding) for character in (" ", "\t", "\r", "\n")
+            )
 
             xml_signature = "<?xml ".encode(encoding)
-            is_xml = plist_data[byte_order_mark_size:].startswith(xml_signature)
+            content_data = plist_data[byte_order_mark_size:]
+            is_xml = content_data.startswith(xml_signature)
             if not is_xml:
+                # Strip leading whitespace using encoding-aligned units so
+                # UTF-16/UTF-32 code units are never split.
+                stripped_start = content_data
+                while stripped_start.startswith(whitespace_units):
+                    for unit in whitespace_units:
+                        if stripped_start.startswith(unit):
+                            stripped_start = stripped_start[len(unit) :]
+                            break
                 # Preserve the byte-order-mark for plistlib.
                 plist_data = b"".join(
-                    [
-                        plist_data[:byte_order_mark_size],
-                        plist_data[byte_order_mark_size:].lstrip(),
-                    ]
+                    [plist_data[:byte_order_mark_size], stripped_start]
                 )
-                is_xml = plist_data[byte_order_mark_size:].startswith(xml_signature)
+                is_xml = stripped_start.startswith(xml_signature)
                 has_leading_whitespace = is_xml
 
             if is_xml:
                 plist_footer = "</plist>".encode(encoding)
-                plist_data = plist_data.rstrip()
+                while plist_data.endswith(whitespace_units):
+                    for unit in whitespace_units:
+                        if plist_data.endswith(unit):
+                            plist_data = plist_data[: -len(unit)]
+                            break
 
                 if not plist_data.endswith(plist_footer):
                     # An XML plist can be followed by trailing data, such as a
@@ -269,6 +282,11 @@ class PlistParser(interface.FileObjectParser):
             try:
                 self._default_plugin.UpdateChainAndProcess(
                     parser_mediator, top_level=top_level_object
+                )
+            except Exception as exception:  # pylint: disable=broad-except
+                parser_mediator.ProduceWarning(
+                    f"plugin: {self._default_plugin.NAME:s} unable to parse plist "
+                    f"file with error: {exception!s}"
                 )
             finally:
                 parser_mediator.SampleStopTiming(profiling_name)

@@ -16,11 +16,14 @@ then
     exit ${EXIT_FAILURE}
 fi
 
-declare -a timeliner_entries=()
+declare -A timeliner_entries=()
 
 while IFS= read -r line;
 do
-    timeliner_entries+=("$line")
+    if [[ -n "$line" ]];
+    then
+        timeliner_entries["$line"]=1
+    fi
 done < <(awk '
     /^[[:space:]]*data_type[[:space:]]*:/ {
         gsub(/.*data_type[[:space:]]*:[[:space:]]*'\''/, "", $0)
@@ -45,7 +48,7 @@ done < <(grep -rh "DATA_TYPE = " "plaso" --include="*.py" \
 
 declare -a missing_entries=()
 
-for entry in "${source_entries[@]}";
+for entry in "${!source_entries[@]}";
 do
     if [[ -z "${timeliner_entries[$entry]}" ]];
     then
@@ -55,7 +58,7 @@ done
 
 declare -a unused_entries=()
 
-for entry in "${timeliner_entries[@]}";
+for entry in "${!timeliner_entries[@]}";
 do
     if [[ -z "${source_entries[$entry]}" ]];
     then

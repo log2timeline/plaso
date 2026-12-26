@@ -117,7 +117,7 @@ class ASLParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         file_offset = record_offset + record_data_size
         additional_data_size = record.data_size + 6 - record_data_size
 
-        if additional_data_size % 8 != 0:
+        if additional_data_size < 0 or additional_data_size % 8 != 0:
             raise errors.ParseError(
                 f"Unsupported record additional data size: {additional_data_size:d}."
             )

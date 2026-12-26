@@ -70,7 +70,7 @@ class Session(interface.AttributeContainer):
         self.debug_mode = False
         self.enabled_parser_names = None
         self.filter_file = None
-        self.identifier = f"{uuid.uuid4().hex:s}"
+        self.identifier = uuid.uuid4().hex
         self.parser_filter_expression = None
         self.preferred_codepage = None
         self.preferred_encoding = "utf-8"

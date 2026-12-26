@@ -578,7 +578,7 @@ class TextPluginTest(test_lib.ParserTestCase):
 
         warning_messages = self._GetExtractionWarningMessages(storage_writer)
         self.assertEqual(len(warning_messages), 1)
-        self.assertIn("unable to parser header", warning_messages[0])
+        self.assertIn("unable to parse header", warning_messages[0])
 
     def testTextPluginWithLineContinuationParseStringErrors(self):
         """Tests TextPluginWithLineContinuation._ParseString paths."""

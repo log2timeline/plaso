@@ -66,21 +66,23 @@ class AndroidAppLaunchPlugin(interface.SQLitePlugin):
         )
     ]
 
-    SCHEMAS = {
-        "EchoAppLaunchMetricsEvents": (
-            "CREATE TABLE `EchoAppLaunchMetricsEvents` "
-            "(`timestampMillis` INTEGER NOT NULL, `packageName` TEXT NOT NULL, "
-            "`launchLocationId` INTEGER NOT NULL, `predictionUiSurfaceId` "
-            "INTEGER NOT NULL, `predictionSourceId` INTEGER NOT NULL, "
-            "`predictionRank` INTEGER NOT NULL, `id` INTEGER PRIMARY "
-            "KEY AUTOINCREMENT NOT NULL, FOREIGN KEY(`packageName`) REFERENCES "
-            "`Packages`(`packageName`) ON UPDATE CASCADE ON DELETE CASCADE )"
-        ),
-        "Packages": (
-            "CREATE TABLE `Packages` (`packageName` TEXT NOT NULL, "
-            "`loggablePackageName` TEXT NOT NULL, PRIMARY KEY(`packageName`))"
-        ),
-    }
+    SCHEMAS = [
+        {
+            "EchoAppLaunchMetricsEvents": (
+                "CREATE TABLE `EchoAppLaunchMetricsEvents` "
+                "(`timestampMillis` INTEGER NOT NULL, `packageName` TEXT NOT NULL, "
+                "`launchLocationId` INTEGER NOT NULL, `predictionUiSurfaceId` "
+                "INTEGER NOT NULL, `predictionSourceId` INTEGER NOT NULL, "
+                "`predictionRank` INTEGER NOT NULL, `id` INTEGER PRIMARY "
+                "KEY AUTOINCREMENT NOT NULL, FOREIGN KEY(`packageName`) REFERENCES "
+                "`Packages`(`packageName`) ON UPDATE CASCADE ON DELETE CASCADE )"
+            ),
+            "Packages": (
+                "CREATE TABLE `Packages` (`packageName` TEXT NOT NULL, "
+                "`loggablePackageName` TEXT NOT NULL, PRIMARY KEY(`packageName`))"
+            ),
+        }
+    ]
 
     def _ParseAppLaunchRow(self, parser_mediator, query, row, **unused_kwargs):
         """Parses an event record row.

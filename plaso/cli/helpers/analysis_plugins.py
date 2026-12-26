@@ -40,15 +40,19 @@ class AnalysisPluginsArgumentsHelper(interface.ArgumentsHelper):
         )
 
         arguments = sys.argv[1:]
-        argument_index = 0
+        names = None
 
-        if "--analysis" in arguments:
-            argument_index = arguments.index("--analysis") + 1
-
-        if 0 < argument_index < len(arguments):
-            names = [name.strip() for name in arguments[argument_index].split(",")]
-        else:
-            names = None
+        for argument_index, argument in enumerate(arguments):
+            if argument == "--analysis":
+                if argument_index + 1 < len(arguments):
+                    names = [
+                        name.strip()
+                        for name in arguments[argument_index + 1].split(",")
+                    ]
+                break
+            if argument.startswith("--analysis="):
+                names = [name.strip() for name in argument.split("=", 1)[1].split(",")]
+                break
 
         if names and names != ["list"]:
             manager.ArgumentHelperManager.AddCommandLineArguments(

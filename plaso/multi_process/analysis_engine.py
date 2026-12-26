@@ -180,7 +180,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         # TODO: use a task based approach.
         plugin_names = list(analysis_plugins.keys())
-        while plugin_names:
+        while plugin_names and not self._abort:
+            merged_any = False
             for plugin_name in list(plugin_names):
                 if self._abort:
                     break
@@ -199,10 +200,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     )
                     self._status = definitions.STATUS_INDICATOR_MERGING
 
-                    event_queue = self._event_queues[plugin_name]
-                    del self._event_queues[plugin_name]
-
-                    event_queue.Close()
+                    event_queue = self._event_queues.pop(plugin_name, None)
+                    if event_queue:
+                        event_queue.Close()
 
                     task_storage_reader = self._GetMergeTaskStorage(
                         definitions.STORAGE_FORMAT_SQLITE, task
@@ -239,6 +239,40 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                     # TODO: temporary solution.
                     plugin_names.remove(plugin_name)
+                    merged_any = True
+
+                elif plugin_name not in self._event_queues:
+                    logger.error(
+                        f"Analysis plugin: {plugin_name:s} has no active queue; "
+                        f"skipping merge."
+                    )
+                    plugin_names.remove(plugin_name)
+
+                else:
+                    matching_processes = [
+                        process
+                        for process in self._processes_per_pid.values()
+                        if process.name == plugin_name
+                    ]
+                    if matching_processes and not any(
+                        process.is_alive() for process in matching_processes
+                    ):
+                        # Re-check once in case the worker exited right after
+                        # finalizing its task storage file.
+                        if not self._CheckTaskReadyForMerge(
+                            definitions.STORAGE_FORMAT_SQLITE, task
+                        ):
+                            logger.error(
+                                f"Analysis plugin: {plugin_name:s} exited without "
+                                f"producing results."
+                            )
+                            event_queue = self._event_queues.pop(plugin_name, None)
+                            if event_queue:
+                                event_queue.Close(abort=True)
+                            plugin_names.remove(plugin_name)
+
+            if plugin_names and not merged_any and not self._abort:
+                time.sleep(0.05)
 
         events_counter = collections.Counter()
         events_counter["Events filtered"] = number_of_filtered_events
@@ -443,6 +477,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 )
             )
             process.terminate()
+            output_event_queue = self._event_queues.pop(process_name, None)
+            if output_event_queue:
+                output_event_queue.Close(abort=True)
             return None
 
         self._RegisterProcess(process)

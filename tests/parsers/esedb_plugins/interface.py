@@ -128,22 +128,6 @@ class _TestESEDBPlugin(interface.ESEDBPlugin):
         self.parsed_tables.append(table)
 
 
-class _FakeEncodableBytes:
-    """Fake object exposing a legacy encode('hex') method."""
-
-    # pylint: disable=invalid-name
-
-    def __init__(self, hex_value):
-        """Initializes a fake encodable bytes object."""
-        self._hex_value = hex_value
-
-    def encode(self, encoding):
-        """Encodes the value."""
-        if encoding == "hex":
-            return self._hex_value
-        raise LookupError(encoding)
-
-
 class ESEDBPluginInterfaceTest(test_lib.ESEDBPluginTestCase):
     """Tests for the ESEDB plugin interface."""
 
@@ -158,9 +142,7 @@ class ESEDBPluginInterfaceTest(test_lib.ESEDBPluginTestCase):
         self.assertIsNone(plugin._ConvertValueBinaryDataToStringAscii(b""))
 
         self.assertEqual(
-            plugin._ConvertValueBinaryDataToStringBase16(
-                _FakeEncodableBytes("deadbeef")
-            ),
+            plugin._ConvertValueBinaryDataToStringBase16(b"\xde\xad\xbe\xef"),
             "deadbeef",
         )
         self.assertIsNone(plugin._ConvertValueBinaryDataToStringBase16(None))
@@ -320,7 +302,7 @@ class ESEDBPluginInterfaceTest(test_lib.ESEDBPluginTestCase):
         record_values, corrupted = plugin._GetRecordValues(
             parser_mediator, "TestTable", 0, record, value_mappings=value_mappings
         )
-        self.assertFalse(corrupted)
+        self.assertTrue(corrupted)
         self.assertEqual(record_values["dup"], "first")
         self.assertEqual(record_values["missing_cb"], "ok")
         self.assertIsNone(record_values["fail_cb"])

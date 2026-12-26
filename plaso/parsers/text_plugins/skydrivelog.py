@@ -79,7 +79,7 @@ class SkyDriveLog1TextPlugin(interface.TextPlugin):
     ).set_results_name("date_time")
 
     _SOURCE_CODE = pyparsing.Combine(
-        pyparsing.CharsNotIn(":")
+        pyparsing.CharsNotIn(":\n")
         + pyparsing.Literal(":")
         + _INTEGER
         + pyparsing.Literal("!")
@@ -342,15 +342,15 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
         + pyparsing.Suppress(",")
         + pyparsing.Word(pyparsing.hexnums)
         + pyparsing.Suppress(",")
-        + pyparsing.CharsNotIn(",").set_results_name("module")
+        + pyparsing.CharsNotIn(",\n").set_results_name("module")
         + pyparsing.Suppress(",")
-        + pyparsing.CharsNotIn(",").set_results_name("source_code")
-        + pyparsing.Suppress(",")
-        + pyparsing.Word(pyparsing.hexnums)
+        + pyparsing.CharsNotIn(",\n").set_results_name("source_code")
         + pyparsing.Suppress(",")
         + pyparsing.Word(pyparsing.hexnums)
         + pyparsing.Suppress(",")
-        + pyparsing.CharsNotIn(",").set_results_name("log_level")
+        + pyparsing.Word(pyparsing.hexnums)
+        + pyparsing.Suppress(",")
+        + pyparsing.CharsNotIn(",\n").set_results_name("log_level")
         + pyparsing.Suppress(",")
     )
 
@@ -370,7 +370,7 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
-        self._detail_lines = None
+        self._detail_lines = []
         self._event_data = None
 
     def _ParseFinalize(self, parser_mediator):
@@ -382,7 +382,7 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
         """
         if self._event_data:
             self._event_data.detail = " ".join(self._detail_lines)
-            self._detail_lines = None
+            self._detail_lines = []
 
             parser_mediator.ProduceEventData(self._event_data)
             self._event_data = None
@@ -506,8 +506,9 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
             self._ParseHeaderLine(parser_mediator, structure)
 
         elif key == "_line_continuation":
-            detail = structure.replace("\n", " ").strip()
-            self._detail_lines.append(detail)
+            if self._event_data:
+                detail = structure.replace("\n", " ").strip()
+                self._detail_lines.append(detail)
 
         else:
             self._ParseLoglineVersion2(structure)

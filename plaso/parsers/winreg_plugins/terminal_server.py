@@ -1,7 +1,5 @@
 """This file contains the Terminal Server client Windows Registry plugins."""
 
-import re
-
 from plaso.containers import events
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
@@ -111,8 +109,6 @@ class TerminalServerClientMRUPlugin(interface.WindowsRegistryPlugin):
             ),
         ]
     )
-
-    _RE_VALUE_DATA = re.compile(r"MRU[0-9]+")
 
     def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
         """Extracts events from a Terminal Server Client MRU Windows Registry key.

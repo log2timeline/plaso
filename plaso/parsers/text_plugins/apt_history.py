@@ -105,6 +105,17 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
         super().__init__()
         self._event_data = None
 
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._event_data:
+            parser_mediator.ProduceEventData(self._event_data)
+            self._ResetState()
+
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 
@@ -118,7 +129,7 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
           ParseError: if the structure cannot be parsed.
         """
         if key == "record_start":
-            self._ParseRecordStart(structure)
+            self._ParseRecordStart(parser_mediator, structure)
 
         elif key == "record_body":
             self._ParseRecordBody(structure)
@@ -136,6 +147,9 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
         Raises:
           ParseError: when the date and time value is missing.
         """
+        if not self._event_data:
+            raise errors.ParseError("Missing record start.")
+
         command, record_body = structure
 
         if command == "Commandline:":
@@ -160,6 +174,9 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
           structure (pyparsing.ParseResults): structure of tokens derived from
               a log entry.
         """
+        if not self._event_data:
+            raise errors.ParseError("Missing record start.")
+
         time_elements_structure = self._GetValueFromStructure(structure, "date_time")
 
         self._event_data.end_time = self._ParseTimeElements(time_elements_structure)
@@ -168,18 +185,24 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
 
         self._ResetState()
 
-    def _ParseRecordStart(self, structure):
+    def _ParseRecordStart(self, parser_mediator, structure):
         """Parses the first line of a log record.
 
         Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
           structure (pyparsing.ParseResults): structure of tokens derived from
               a log entry.
         """
-        self._event_data = APTHistoryLogEventData()
+        if self._event_data:
+            parser_mediator.ProduceEventData(self._event_data)
+            self._ResetState()
 
         time_elements_structure = self._GetValueFromStructure(structure, "date_time")
+        start_time = self._ParseTimeElements(time_elements_structure)
 
-        self._event_data.start_time = self._ParseTimeElements(time_elements_structure)
+        self._event_data = APTHistoryLogEventData()
+        self._event_data.start_time = start_time
 
     def _ParseTimeElements(self, time_elements_structure):
         """Parses date and time elements of a log line.

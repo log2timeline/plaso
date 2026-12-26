@@ -83,7 +83,7 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
           str: string representation of binary data value or None.
         """
         if value:
-            return value.encode("hex")
+            return value.hex()
 
         return None
 
@@ -150,7 +150,7 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
           dfdatetime.Filetime: date and time or None if not set.
         """
         filetime = record_values.get(value_name)
-        if not filetime:
+        if not isinstance(filetime, int) or isinstance(filetime, bool) or not filetime:
             return None
 
         return dfdatetime_filetime.Filetime(timestamp=filetime)
@@ -270,6 +270,7 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
                 except Exception as exception:  # pylint: disable=broad-except
                     logger.error(exception)
                     value = None
+                    corrupted = True
                     parser_mediator.ProduceWarning(
                         f"unable to parse value: {column_name:s} in record: "
                         f"{record_index:d} with callback: {value_callback_method:s} in "
@@ -279,8 +280,9 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
             else:
                 try:
                     value = self._GetRecordValue(record, value_entry)
-                except ValueError as exception:
+                except (OSError, UnicodeDecodeError, ValueError) as exception:
                     value = None
+                    corrupted = True
                     parser_mediator.ProduceWarning(
                         f"unable to parse value: {column_name:s} in record: "
                         f"{record_index:d} in table: {table_name:s} with error: "

@@ -117,7 +117,7 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -135,7 +135,7 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
           dfdatetime.WebKitTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_webkit_time.WebKitTime(timestamp=timestamp)
@@ -156,18 +156,19 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
             return ""
 
         url_cache_results = cache.GetResults("url")
-        if not url_cache_results:
+        if url_cache_results is None:
             result_set = database.Query(self._URL_CACHE_QUERY)
 
             cache.CacheQueryResults(result_set, "url", "id", ("url", "title"))
-            url_cache_results = cache.GetResults("url")
+            url_cache_results = cache.GetResults("url") or {}
 
         reference_url, reference_title = url_cache_results.get(url, ["", ""])
 
         if not reference_url:
             return ""
 
-        return f"{reference_url:s} ({reference_title:s})"
+        reference_title = reference_title or ""
+        return f"{reference_url!s} ({reference_title!s})"
 
     def _GetVisitSource(self, visit_identifier, cache, database):
         """Retrieves a visit source type based on the identifier.
@@ -184,11 +185,14 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
               identifier.
         """
         sync_cache_results = cache.GetResults("sync")
-        if not sync_cache_results:
-            result_set = database.Query(self._SYNC_CACHE_QUERY)
-
-            cache.CacheQueryResults(result_set, "sync", "id", ("source",))
-            sync_cache_results = cache.GetResults("sync")
+        if sync_cache_results is None:
+            if "visit_source" in database.tables:
+                result_set = database.Query(self._SYNC_CACHE_QUERY)
+                cache.CacheQueryResults(result_set, "sync", "id", ("source",))
+                sync_cache_results = cache.GetResults("sync")
+            if sync_cache_results is None:
+                sync_cache_results = {}
+                cache.SetResults("sync", sync_cache_results)
 
         if sync_cache_results and visit_identifier:
             results = sync_cache_results.get(visit_identifier)
@@ -226,7 +230,11 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
         )
         event_data.offset = self._GetRowValue(query_hash, row, "id")
         event_data.query = query
-        event_data.page_transition_type = transition & self._PAGE_TRANSITION_CORE_MASK
+        event_data.page_transition_type = (
+            transition & self._PAGE_TRANSITION_CORE_MASK
+            if transition is not None
+            else None
+        )
         event_data.title = self._GetRowValue(query_hash, row, "title")
         event_data.typed_count = self._GetRowValue(query_hash, row, "typed_count")
         event_data.url = self._GetRowValue(query_hash, row, "url")

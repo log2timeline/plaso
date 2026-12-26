@@ -263,7 +263,7 @@ class FieldFormattingHelper:
                         [
                             isoformat_string[:19],
                             iso8601_string[19:-6],
-                            isoformat_string[-6:],
+                            isoformat_string[19:],
                         ]
                     )
                 except (OSError, OverflowError, TypeError, ValueError):
@@ -289,11 +289,7 @@ class FieldFormattingHelper:
 
                 datetime_object = datetime_object.astimezone(output_mediator.time_zone)
 
-                iso8601_string = datetime_object.isoformat()
-                iso8601_string = (
-                    f"{iso8601_string[:19]:s}.{datetime_object.microsecond:06d}"
-                    f"{iso8601_string[-6:]:s}"
-                )
+                iso8601_string = datetime_object.isoformat(timespec="microseconds")
 
             except (OSError, OverflowError, TypeError, ValueError) as exception:
                 iso8601_string = "0000-00-00T00:00:00.000000+00:00"
@@ -621,12 +617,10 @@ class FieldFormattingHelper:
             date_time.GetDateWithTimeOfDay()
         )
         try:
-            # For tzname to work the datetime object must be naive (without
-            # a time zone).
             datetime_object = datetime.datetime(
-                year, month, day_of_month, hours, minutes, seconds
-            )
-            return output_mediator.time_zone.tzname(datetime_object)
+                year, month, day_of_month, hours, minutes, seconds, tzinfo=pytz.UTC
+            ).astimezone(output_mediator.time_zone)
+            return datetime_object.tzname()
 
         except (OverflowError, TypeError, ValueError):
             message = (
@@ -673,7 +667,13 @@ class FieldFormattingHelper:
             value_strings = []
             for name, data_type, data in sorted(values):
                 name_string = name or "(default)"
-                data_string = data or "(empty)"
+                if data is None or data in ("", b""):
+                    data_string = "(empty)"
+                elif isinstance(data, bytes):
+                    data_size = len(data)
+                    data_string = f"({data_size:d} bytes)"
+                else:
+                    data_string = f"{data!s}"
 
                 value_strings.append(
                     f"{name_string:s}: [{data_type:s}] {data_string:s}"

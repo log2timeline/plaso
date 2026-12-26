@@ -1,5 +1,6 @@
 """Interface for SQLite database file parser plugins."""
 
+import math
 import sqlite3
 
 from dfdatetime import cocoa_time as dfdatetime_cocoa_time
@@ -59,11 +60,14 @@ class SQLitePlugin(plugins.BasePlugin):
           dfdatetime.TimeElements: date and time value or None if not available.
         """
         date_time_string = self._GetRowValue(query_hash, row, value_name)
-        if date_time_string in (None, ""):
+        if not isinstance(date_time_string, str) or not date_time_string:
             return None
 
         date_time = dfdatetime_time_elements.TimeElements()
-        date_time.CopyFromDateTimeString(date_time_string)
+        try:
+            date_time.CopyFromDateTimeString(date_time_string)
+        except ValueError:
+            return None
         return date_time
 
     def _GetCocoaTimeRowValue(self, query_hash, row, value_name):
@@ -81,7 +85,11 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if (
+            not isinstance(timestamp, (int, float))
+            or isinstance(timestamp, bool)
+            or not math.isfinite(timestamp)
+        ):
             return None
 
         return dfdatetime_cocoa_time.CocoaTime(timestamp=timestamp)
@@ -101,7 +109,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -124,7 +132,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -147,7 +155,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -169,7 +177,7 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp in (None, ""):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         if timestamp == 0:
@@ -250,25 +258,34 @@ class SQLitePlugin(plugins.BasePlugin):
             )
             return
 
-        for index, row in enumerate(rows):
-            if parser_mediator.abort:
-                break
+        try:
+            for index, row in enumerate(rows):
+                if parser_mediator.abort:
+                    break
 
-            row_hash = self._HashRow(row)
-            if row_hash in row_cache:
-                continue
+                row_hash = self._HashRow(row)
+                if row_hash in row_cache:
+                    continue
 
-            try:
-                callback(parser_mediator, query, row, cache=cache, database=database)
+                try:
+                    callback(
+                        parser_mediator, query, row, cache=cache, database=database
+                    )
 
-            except Exception as exception:  # pylint: disable=broad-except
-                parser_mediator.ProduceWarning(
-                    f"unable to parse row: {index:d} with callback: "
-                    f"{callback.__name__:s} on database with error: {exception!s}"
-                )
-                continue
+                except Exception as exception:  # pylint: disable=broad-except
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse row: {index:d} with callback: "
+                        f"{callback.__name__:s} on database with error: {exception!s}"
+                    )
+                    continue
 
-            row_cache.add(row_hash)
+                row_cache.add(row_hash)
+
+        except sqlite3.DatabaseError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to read rows for query: {query:s} on database with error: "
+                f"{exception!s}"
+            )
 
     def CheckRequiredTablesAndColumns(self, database):
         """Check if the database has the minimal structure required by the plugin.

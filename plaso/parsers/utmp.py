@@ -60,9 +60,9 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
     _SUPPORTED_TYPES = frozenset(range(0, 10))
 
     # A libc6 utmp record is a fixed-size structure. It is 384 bytes on 32-bit platforms
-    # and on 64-bit platforms with 32-bit time compatibility (e.g. x86-64), and 400
-    # bytes on 64-bit platforms without it (e.g. aarch64), where the session and timeval
-    # fields are 64-bit.
+    # and on 64-bit platforms with 32-bit time compatibility (for example x86-64), and
+    # 400 bytes on 64-bit platforms without it (for example aarch64), where the session
+    # and timeval fields are 64-bit.
     _ENTRY_SIZE_32BIT = 384
     _ENTRY_SIZE_64BIT = 400
 

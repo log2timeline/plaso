@@ -68,10 +68,12 @@ class IOSIdstatusachePlistPlugin(interface.PlistPlugin):
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
         for _, process_name, process_values in self._RecurseKey(top_level, depth=1):
-            if process_name == "CacheVersion":
+            if process_name == "CacheVersion" or not isinstance(process_values, dict):
                 continue
 
             for apple_identifier, apple_identifier_values in process_values.items():
+                if not isinstance(apple_identifier_values, dict):
+                    continue
                 event_data = IOSIdstatusacheEventData()
                 event_data.apple_identifier = apple_identifier
                 event_data.lookup_time = self._GetDateTimeValueFromPlistKey(

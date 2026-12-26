@@ -21,6 +21,13 @@ class WindowsKnownFoldersHelperTest(shared_test_lib.BaseTestCase):
         path = known_folders.WindowsKnownFoldersHelper.GetPath("bogus")
         self.assertIsNone(path)
 
+        # Verify no known folder path has a stray leading '{' before an env var.
+        # pylint: disable=protected-access
+        for (
+            folder_path
+        ) in known_folders.WindowsKnownFoldersHelper._PATH_PER_GUID.values():
+            self.assertFalse(folder_path.startswith("{%"))
+
 
 if __name__ == "__main__":
     unittest.main()

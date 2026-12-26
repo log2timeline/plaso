@@ -83,19 +83,21 @@ class MacOSSecuritydLogTextPlugin(
 
     _LOG_LINE = (
         _DATE_TIME.set_results_name("date_time")
-        + pyparsing.CharsNotIn("[").set_results_name("sender")
+        + pyparsing.CharsNotIn("[\n").set_results_name("sender")
         + pyparsing.Suppress("[")
         + _PROCESS_IDENTIFIER.set_results_name("sender_pid")
         + pyparsing.Suppress("]")
         + pyparsing.Suppress("<")
-        + pyparsing.CharsNotIn(">").set_results_name("level")
+        + pyparsing.CharsNotIn(">\n").set_results_name("level")
         + pyparsing.Suppress(">")
         + pyparsing.Suppress("[")
-        + pyparsing.CharsNotIn("{").set_results_name("facility")
+        + pyparsing.CharsNotIn("{\n").set_results_name("facility")
         + pyparsing.Suppress("{")
-        + pyparsing.Optional(pyparsing.CharsNotIn("}").set_results_name("security_api"))
+        + pyparsing.Optional(
+            pyparsing.CharsNotIn("}\n").set_results_name("security_api")
+        )
         + pyparsing.Suppress("}")
-        + pyparsing.Optional(pyparsing.CharsNotIn("]:").set_results_name("caller"))
+        + pyparsing.Optional(pyparsing.CharsNotIn("]:\n").set_results_name("caller"))
         + pyparsing.Suppress("]:")
         + pyparsing.restOfLine().set_results_name("message_body")
         + _END_OF_LINE
@@ -142,11 +144,16 @@ class MacOSSecuritydLogTextPlugin(
 
             message_body = self._GetStringValueFromStructure(structure, "message_body")
         else:
+            if self._repeated_structure is None:
+                raise errors.ParseError("Missing previous log line for repeated entry.")
+
             repeat_count = self._GetValueFromStructure(structure, "times")
 
             structure = self._repeated_structure
 
-            message_body = self._GetStringValueFromStructure(structure, "message_body")
+            message_body = (
+                self._GetStringValueFromStructure(structure, "message_body") or ""
+            )
             message_body = f"Repeated {repeat_count:d} times: {message_body:s}"
 
         event_data = MacOSSecuritydLogEventData()

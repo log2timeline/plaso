@@ -38,10 +38,8 @@ class AnalysisMediator:
         self._abort = False
         self._data_location = data_location
         self._event_filter_expression = None
-        self._number_of_warnings = 0
         self._storage_writer = None
         self._user_accounts = user_accounts
-        self._username_by_user_directory = {}
 
         self.analysis_reports_counter = collections.Counter()
         self.event_labels_counter = collections.Counter()
@@ -85,17 +83,18 @@ class AnalysisMediator:
         """
         path = path.lower()
 
-        username = self._username_by_user_directory.get(path)
-        if not username and self._user_accounts:
+        if self._user_accounts:
             for user_account in self._user_accounts:
                 if user_account.user_directory:
-                    user_directory = user_account.user_directory.lower()
-                    if path.startswith(user_directory):
-                        username = user_account.username
-                        self._username_by_user_directory[path] = username
-                        break
+                    user_directory = user_account.user_directory.lower().rstrip("/\\")
+                    if not user_directory:
+                        continue
+                    if path == user_directory or path.startswith(
+                        (f"{user_directory:s}/", f"{user_directory:s}\\")
+                    ):
+                        return user_account.username
 
-        return username
+        return None
 
     def ProduceAnalysisResult(self, analysis_result):
         """Produces an analysis result attribute.
@@ -142,8 +141,6 @@ class AnalysisMediator:
         if self._storage_writer:
             warning = warnings.AnalysisWarning(message=message, plugin_name=plugin_name)
             self._storage_writer.AddAttributeContainer(warning)
-
-        self._number_of_warnings += 1
 
         self.last_activity_timestamp = time.time()
 

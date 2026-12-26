@@ -169,12 +169,12 @@ class WinCCSyslogTest(test_lib.ParserTestCase):
         # Unsupported hostname (too long and disallowed character).
         long_host = list(base_values)
         long_host[6] = "A" * 20
-        with self.assertRaises((errors.WrongParser, UnboundLocalError)):
+        with self.assertRaises(errors.WrongParser):
             parser._ParseValues(parser_mediator, 0, long_host, True)
 
         bad_char_host = list(base_values)
         bad_char_host[6] = "BAD\\HOST"
-        with self.assertRaises((errors.WrongParser, UnboundLocalError)):
+        with self.assertRaises(errors.WrongParser):
             parser._ParseValues(parser_mediator, 0, bad_char_host, True)
 
         # UnicodeDecodeError on second line in ParseFileObject.

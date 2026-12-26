@@ -71,13 +71,20 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
         if not date_time_string:
             return None, False
 
+        if not isinstance(date_time_string, str):
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: {name:s} date time string: "
+                f"{date_time_string!s}"
+            )
+            return None, True
+
         try:
             date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
             date_time.CopyFromDateTimeString(date_time_string)
         except ValueError as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to parse value: {name:s} date time string: "
-                f"{date_time_string:s} with error: {exception!s}"
+                f"{date_time_string!s} with error: {exception!s}"
             )
             return None, True
 
@@ -96,22 +103,39 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
         )
 
         resource_list = self._GetJSONValue(json_dict, "Resources", default_value=[])
+        if not isinstance(resource_list, list):
+            resource_list = []
         # Flatten multiple resources into a string of resource names.
-        resources = ", ".join([resource["ResourceName"] for resource in resource_list])
+        resources = ", ".join(
+            [
+                resource["ResourceName"]
+                for resource in resource_list
+                if isinstance(resource, dict)
+                and isinstance(resource.get("ResourceName"), str)
+                and resource["ResourceName"]
+            ]
+        )
 
         cloud_trail_event = self._GetJSONValue(
             json_dict, "CloudTrailEvent", default_value="{}"
         )
         try:
             cloud_trail_event_json = json.loads(cloud_trail_event)
-        except json_decoder.JSONDecodeError as exception:
+        except (json_decoder.JSONDecodeError, TypeError) as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to decode CloudTrail event with error: {exception!s}"
             )
             cloud_trail_event_json = {}
             corrupted = True
 
-        user_identity_json = self._GetJSONValue(cloud_trail_event_json, "userIdentity")
+        if not isinstance(cloud_trail_event_json, dict):
+            cloud_trail_event_json = {}
+
+        user_identity_json = self._GetJSONValue(
+            cloud_trail_event_json, "userIdentity", default_value={}
+        )
+        if not isinstance(user_identity_json, dict):
+            user_identity_json = {}
 
         event_data = AWSCloudTrailEventData()
         event_data.access_key = self._GetJSONValue(json_dict, "AccessKeyId")
@@ -143,7 +167,7 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
         cloud_trail_event = self._GetJSONValue(json_dict, "CloudTrailEvent")
         event_time = self._GetJSONValue(json_dict, "EventTime")
 
-        if None in (cloud_trail_event, event_time):
+        if None in (cloud_trail_event, event_time) or not isinstance(event_time, str):
             return False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()

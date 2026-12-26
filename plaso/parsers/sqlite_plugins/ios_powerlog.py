@@ -1,5 +1,7 @@
 """SQLite parser plugin for iOS powerlog database files."""
 
+import math
+
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from plaso.containers import events
@@ -51,20 +53,22 @@ class IOSPowerlogApplicationUsagePlugin(interface.SQLitePlugin):
         )
     ]
 
-    SCHEMAS = {
-        "PLAppTimeService_Aggregate_AppRunTime": (
-            "CREATE TABLE PLAppTimeService_Aggregate_AppRunTime (id INTEGER "
-            "PRIMARY KEY AUTOINCREMENT, timestamp REAL, timeInterval REAL, "
-            "BackgroundAudioNowPlayingPluggedInTime REAL, "
-            "BackgroundAudioNowPlayingTime REAL, BackgroundAudioPlayingTime REAL,"
-            " BackgroundAudioPlayingTimePluggedIn REAL, "
-            "BackgroundLocationAudioPluggedInTime REAL, "
-            "BackgroundLocationAudioTime REAL, "
-            "BackgroundLocationPluggedInTime REAL, BackgroundLocationTime REAL, "
-            "BackgroundPluggedInTime REAL, BackgroundTime REAL, BundleID TEXT, "
-            "ScreenOnPluggedInTime REAL, ScreenOnTime REAL)"
-        )
-    }
+    SCHEMAS = [
+        {
+            "PLAppTimeService_Aggregate_AppRunTime": (
+                "CREATE TABLE PLAppTimeService_Aggregate_AppRunTime (id INTEGER "
+                "PRIMARY KEY AUTOINCREMENT, timestamp REAL, timeInterval REAL, "
+                "BackgroundAudioNowPlayingPluggedInTime REAL, "
+                "BackgroundAudioNowPlayingTime REAL, BackgroundAudioPlayingTime REAL,"
+                " BackgroundAudioPlayingTimePluggedIn REAL, "
+                "BackgroundLocationAudioPluggedInTime REAL, "
+                "BackgroundLocationAudioTime REAL, "
+                "BackgroundLocationPluggedInTime REAL, BackgroundLocationTime REAL, "
+                "BackgroundPluggedInTime REAL, BackgroundTime REAL, BundleID TEXT, "
+                "ScreenOnPluggedInTime REAL, ScreenOnTime REAL)"
+            )
+        }
+    ]
 
     REQUIRES_SCHEMA_MATCH = False
 
@@ -81,10 +85,14 @@ class IOSPowerlogApplicationUsagePlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if (
+            not isinstance(timestamp, (int, float))
+            or isinstance(timestamp, bool)
+            or not math.isfinite(timestamp)
+        ):
             return None
 
-        return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
+        return dfdatetime_posix_time.PosixTime(timestamp=int(timestamp))
 
     # pylint: disable=unused-argument
     def ParseApplicationRunTime(self, parser_mediator, query, row, **unused_kwargs):

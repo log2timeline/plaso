@@ -58,6 +58,8 @@ class DockerContainerLogJSONLPlugin(interface.JSONLPlugin):
         file_system = file_entry.GetFileSystem()
 
         path_segments = file_system.SplitPath(file_entry.path_spec.location)
+        if len(path_segments) < 2:
+            return None
         # TODO: validate format of container identifier.
         return path_segments[-2]
 
@@ -101,7 +103,7 @@ class DockerContainerLogJSONLPlugin(interface.JSONLPlugin):
         stream = json_dict.get("stream") or None
         time = json_dict.get("time") or None
 
-        if None in (log, stream, time):
+        if None in (log, stream, time) or not isinstance(time, str):
             return False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()

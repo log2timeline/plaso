@@ -1,5 +1,7 @@
 """Plist parser plugin for Apple iOS SIM information plist files."""
 
+import math
+
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from plaso.containers import events
@@ -56,9 +58,16 @@ class IOSSIMInfoPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str, object]]): keys extracted from PLIST_KEYS.
         """
-        personal_wallet = match.get("PersonalWallet", {})
+        personal_wallet = match.get("PersonalWallet")
+        if not isinstance(personal_wallet, dict):
+            return
+
         for _, wallet_item in personal_wallet.items():
-            info = wallet_item.get("info", {})
+            if not isinstance(wallet_item, dict):
+                continue
+            info = wallet_item.get("info")
+            if not isinstance(info, dict):
+                continue
             timestamp = info.get("ts")
 
             event_data = IOSSIMInfoEventData()
@@ -69,9 +78,13 @@ class IOSSIMInfoPlugin(interface.PlistPlugin):
             event_data.phone_number = info.get("mdn")
             event_data.sim_type = info.get("type")
 
-            if timestamp is not None:
+            if (
+                isinstance(timestamp, (int, float))
+                and not isinstance(timestamp, bool)
+                and math.isfinite(timestamp)
+            ):
                 event_data.last_used_time = dfdatetime_posix_time.PosixTime(
-                    timestamp=timestamp
+                    timestamp=int(timestamp)
                 )
 
             parser_mediator.ProduceEventData(event_data)

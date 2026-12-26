@@ -228,11 +228,22 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         # The data is read separately for performance reasons.
         data_offset = file_offset + data_object_header_size
         data_size = data_object.data_size - data_object_header_size
+        if data_size < 0:
+            raise errors.ParseError(
+                f"Invalid data object size: {data_object.data_size:d} at offset: "
+                f"0x{file_offset:08x}"
+            )
         data = file_object.read(data_size)
 
         if data_object.object_flags & self._OBJECT_COMPRESSED_FLAG_XZ:
             try:
-                data = lzma.decompress(data)
+                decompressor = lzma.LZMADecompressor()
+                data = decompressor.decompress(data, max_length=64 * 1024 * 1024)
+                if not decompressor.eof:
+                    raise errors.ParseError(
+                        f"XZ data at offset: 0x{data_offset:08x} exceeds maximum "
+                        f"uncompressed size."
+                    )
             except (EOFError, lzma.LZMAError) as exception:
                 raise errors.ParseError(
                     f"Unable to decompress XZ at offset: 0x{data_offset:08x} with "
@@ -252,6 +263,12 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                     f"0x{data_offset:08x} with error: {exception!s}"
                 )
 
+            if uncompressed_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"LZ4 uncompressed size: {uncompressed_size:d} at offset: "
+                    f"0x{data_offset:08x} exceeds maximum."
+                )
+
             try:
                 data = lz4_block.decompress(
                     data[8:], uncompressed_size=uncompressed_size
@@ -263,6 +280,13 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 )
 
         elif data_object.object_flags & self._OBJECT_COMPRESSED_FLAG_ZSTD:
+            uncompressed_size = self._GetZSTDFrameContentSize(data, data_offset)
+            if uncompressed_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"ZSTD uncompressed size: {uncompressed_size:d} at offset: "
+                    f"0x{data_offset:08x} exceeds maximum."
+                )
+
             try:
                 data = zstd.decompress(data)
             except zstd.Error as exception:
@@ -272,6 +296,57 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 )
 
         return data
+
+    def _GetZSTDFrameContentSize(self, data, data_offset):
+        """Extracts the declared content size from a ZSTD frame header.
+
+        Args:
+          data (bytes): ZSTD compressed frame data.
+          data_offset (int): offset of the data object for error reporting.
+
+        Returns:
+          int: declared uncompressed content size in bytes.
+
+        Raises:
+          ParseError: if the ZSTD frame header is invalid or has no known
+              content size.
+        """
+        if len(data) < 5 or data[:4] != b"\x28\xb5\x2f\xfd":
+            raise errors.ParseError(
+                f"Invalid ZSTD frame header at offset: 0x{data_offset:08x}."
+            )
+
+        descriptor = data[4]
+        fcs_flag = (descriptor >> 6) & 0x03
+        single_segment = bool(descriptor & 0x20)
+        dict_id_size = (0, 1, 2, 4)[descriptor & 0x03]
+
+        header_offset = 5 + (0 if single_segment else 1) + dict_id_size
+        if fcs_flag == 0:
+            if not single_segment:
+                raise errors.ParseError(
+                    f"ZSTD frame at offset: 0x{data_offset:08x} missing content size."
+                )
+            fcs_size = 1
+        elif fcs_flag == 1:
+            fcs_size = 2
+        elif fcs_flag == 2:
+            fcs_size = 4
+        else:
+            fcs_size = 8
+
+        if len(data) < header_offset + fcs_size:
+            raise errors.ParseError(
+                f"Truncated ZSTD frame header at offset: 0x{data_offset:08x}."
+            )
+
+        content_size = int.from_bytes(
+            data[header_offset : header_offset + fcs_size], "little"
+        )
+        if fcs_flag == 1:
+            content_size += 256
+
+        return content_size
 
     def _ParseEntryArrayObject(self, file_object, file_offset):
         """Parses an entry array object.
@@ -546,8 +621,9 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 f"Unsupported file header size: {file_header.header_size:d}"
             )
 
-        if file_header.incompatible_flags & self._HEADER_INCOMPATIBLE_COMPACT:
-            self._is_compact = True
+        self._is_compact = bool(
+            file_header.incompatible_flags & self._HEADER_INCOMPATIBLE_COMPACT
+        )
 
         data_hash_table_end_offset = (
             file_header.data_hash_table_offset + file_header.data_hash_table_size
@@ -635,7 +711,7 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
             # field and should be numeric microseconds, so a malformed value is
             # surfaced rather than dropped.
             source_realtime = fields.get("_SOURCE_REALTIME_TIMESTAMP")
-            if source_realtime is not None:
+            if isinstance(source_realtime, int):
                 event_data.recorded_time = (
                     dfdatetime_posix_time.PosixTimeInMicroseconds(
                         timestamp=source_realtime

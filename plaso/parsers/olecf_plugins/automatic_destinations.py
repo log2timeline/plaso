@@ -130,14 +130,19 @@ class AutomaticDestinationsOLECFPlugin(
             return
 
         while entry_offset < olecf_item.size:
+            if parser_mediator.abort:
+                break
+
             try:
                 entry, entry_data_size = self._ReadStructureFromFileObject(
                     olecf_item, entry_offset, entry_map
                 )
             except (ValueError, errors.ParseError) as exception:
-                raise errors.WrongParser(
-                    f"Unable to parse DestList entry with error: {exception!s}"
+                parser_mediator.ProduceWarning(
+                    f"unable to parse DestList entry at offset: 0x{entry_offset:08x} "
+                    f"with error: {exception!s}"
                 )
+                break
 
             corrupted = False
             display_name = f"DestList entry at offset: 0x{entry_offset:08x}"
@@ -230,6 +235,12 @@ class AutomaticDestinationsOLECFPlugin(
             raise ValueError("Root item not set.")
 
         for item in root_item.sub_items:
+            if parser_mediator.abort:
+                break
+
+            if not item.name:
+                continue
+
             if item.name == "DestList":
                 self.ParseDestList(parser_mediator, item)
 

@@ -1,7 +1,5 @@
 """Parser for Apple Spotlight store database files."""
 
-from collections import abc as collections
-
 import abc
 import os
 import zlib
@@ -161,6 +159,7 @@ class BaseSpotlightFile(dtfabric_helper.DtFabricHelper):
         if not self._file_object:
             raise OSError("File not opened")
 
+        self._file_object.close()
         self._file_object = None
         self._file_entry = None
 
@@ -179,8 +178,13 @@ class BaseSpotlightFile(dtfabric_helper.DtFabricHelper):
         self._file_entry = file_entry
 
         file_object = file_entry.GetFileObject()
-
-        self.ReadFileObject(file_object)
+        opened = False
+        try:
+            self.ReadFileObject(file_object)
+            opened = True
+        finally:
+            if not opened and file_object:
+                file_object.close()
 
         self._file_object = file_object
 
@@ -344,7 +348,10 @@ class SpotlightStreamsMapOffsetsFile(BaseSpotlightFile):
         try:
             offsets_array = data_type_map.MapByteStream(data, context=context)
 
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 f"Unable to parse array of 32-bit offsets with error: {exception!s}"
             )
@@ -409,20 +416,35 @@ class SpotlightStoreDatabaseParser(
 
         try:
             lz4_block_header = data_type_map.MapByteStream(compressed_data)
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 f"Unable to map LZ4 block header at offset: 0x{file_offset:08x} "
                 f"with error: {exception!s}"
             )
 
         if lz4_block_header.signature == b"bv41":
+            if lz4_block_header.uncompressed_data_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"LZ4 uncompressed block size: "
+                    f"{lz4_block_header.uncompressed_data_size:d} exceeds maximum."
+                )
+
             end_of_data_offset = 12 + lz4_block_header.compressed_data_size
 
-            uncompressed_data = lz4.block.decompress(
-                compressed_data[12:end_of_data_offset],
-                uncompressed_size=lz4_block_header.uncompressed_data_size,
-                dict=previous_uncompressed_data,
-            )
+            try:
+                uncompressed_data = lz4.block.decompress(
+                    compressed_data[12:end_of_data_offset],
+                    uncompressed_size=lz4_block_header.uncompressed_data_size,
+                    dict=previous_uncompressed_data,
+                )
+            except (ValueError, lz4.block.LZ4BlockError) as exception:
+                raise errors.ParseError(
+                    f"Unable to decompress LZ4 block at offset: 0x{file_offset:08x} "
+                    f"with error: {exception!s}"
+                )
 
         elif lz4_block_header.signature == b"bv4-":
             end_of_data_offset = 8 + lz4_block_header.uncompressed_data_size
@@ -453,8 +475,10 @@ class SpotlightStoreDatabaseParser(
         compressed_data_size = len(compressed_page_data)
 
         last_uncompressed_block = None
+        lz4_block_marker = b""
 
         uncompressed_blocks = []
+        total_uncompressed_size = 0
         while compressed_data_offset < compressed_data_size:
             lz4_block_marker = compressed_page_data[
                 compressed_data_offset : compressed_data_offset + 4
@@ -469,6 +493,13 @@ class SpotlightStoreDatabaseParser(
             )
             compressed_data_offset += bytes_read
             file_offset += bytes_read
+
+            total_uncompressed_size += len(uncompressed_data)
+            if total_uncompressed_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"Decompressed LZ4 page size exceeds maximum at offset: "
+                    f"0x{file_offset:08x}"
+                )
 
             last_uncompressed_block = uncompressed_data
 
@@ -495,8 +526,13 @@ class SpotlightStoreDatabaseParser(
         if not value:
             return None
 
-        if isinstance(value, collections.Sequence):
+        if isinstance(value, (list, tuple)):
+            if not value or not isinstance(value[0], (int, float)):
+                return None
             return dfdatetime_cocoa_time.CocoaTime(timestamp=value[0])
+
+        if not isinstance(value, (int, float)):
+            return None
 
         return dfdatetime_cocoa_time.CocoaTime(timestamp=value)
 
@@ -511,12 +547,14 @@ class SpotlightStoreDatabaseParser(
           list[dfdatetime.CocoaTime]: date and time values or None if not available.
         """
         value = self._GetMetadataItemValue(metadata_item, name)
-        if not value:
+        if not value or not isinstance(value, (list, tuple)):
             return None
 
         return [
-            dfdatetime_cocoa_time.CocoaTime(timestamp=timestamp) for timestamp in value
-        ]
+            dfdatetime_cocoa_time.CocoaTime(timestamp=timestamp)
+            for timestamp in value
+            if isinstance(timestamp, (int, float))
+        ] or None
 
     def _GetMetadataItemValue(self, metadata_item, name):
         """Retrieves a value from a metadata item.
@@ -651,9 +689,18 @@ class SpotlightStoreDatabaseParser(
                 metadata_type_index += relative_metadata_type_index
 
                 metadata_type = self._metadata_types.get(metadata_type_index)
+                if not metadata_type:
+                    raise errors.ParseError(
+                        f"Missing metadata type for index: {metadata_type_index:d}"
+                    )
                 metadata_attribute, bytes_read = self._ReadMetadataAttribute(
                     metadata_type, page_data[page_data_offset:]
                 )
+                if not metadata_attribute:
+                    raise errors.ParseError(
+                        f"Unable to read metadata attribute for index: "
+                        f"{metadata_type_index:d}"
+                    )
                 page_data_offset += bytes_read
                 record_data_offset += bytes_read
 
@@ -663,7 +710,7 @@ class SpotlightStoreDatabaseParser(
 
         except errors.ParseError as exception:
             parser_mediator.ProduceWarning(
-                f"unable to read metadata item: 0x{metadata_item.identifier:2x} "
+                f"unable to read metadata item: 0x{metadata_item.identifier:02x} "
                 f"with error: {exception!s}"
             )
 
@@ -732,7 +779,10 @@ class SpotlightStoreDatabaseParser(
                 property_value = data_type_map.MapByteStream(
                     page_data[page_data_offset:]
                 )
-            except dtfabric_errors.MappingError as exception:
+            except (
+                dtfabric_errors.ByteStreamTooSmallError,
+                dtfabric_errors.MappingError,
+            ) as exception:
                 raise errors.ParseError(
                     (
                         f"Unable to map property value data at offset: "
@@ -759,7 +809,10 @@ class SpotlightStoreDatabaseParser(
                     page_data[index_offset:], context=context
                 )
 
-            except dtfabric_errors.MappingError as exception:
+            except (
+                dtfabric_errors.ByteStreamTooSmallError,
+                dtfabric_errors.MappingError,
+            ) as exception:
                 raise errors.ParseError(
                     f"Unable to parse index data at offset: 0x{index_offset:08x} with "
                     f"error: {exception!s}"
@@ -826,7 +879,10 @@ class SpotlightStoreDatabaseParser(
                     stream_value[data_offset + padding_size :], context=context
                 )
 
-            except dtfabric_errors.MappingError as exception:
+            except (
+                dtfabric_errors.ByteStreamTooSmallError,
+                dtfabric_errors.MappingError,
+            ) as exception:
                 raise errors.ParseError(
                     f"Unable to map stream value: {index:d} data with error: "
                     f"{exception!s}"
@@ -1014,7 +1070,10 @@ class SpotlightStoreDatabaseParser(
             array_of_values = data_type_map.MapByteStream(
                 data[bytes_read : bytes_read + data_size], context=context
             )
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 f"Unable to parse array of byte values with error: {exception!s}"
             )
@@ -1056,7 +1115,10 @@ class SpotlightStoreDatabaseParser(
             array_of_values = data_type_map.MapByteStream(
                 data[bytes_read : bytes_read + data_size], context=context
             )
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 (
                     f"Unable to parse array of 32-bit floating-point values "
@@ -1101,7 +1163,10 @@ class SpotlightStoreDatabaseParser(
             array_of_values = data_type_map.MapByteStream(
                 data[bytes_read : bytes_read + data_size], context=context
             )
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 (
                     f"Unable to parse array of 64-bit floating-point values "
@@ -1150,7 +1215,10 @@ class SpotlightStoreDatabaseParser(
                 property_value = data_type_map.MapByteStream(
                     page_data[page_data_offset:], context=context
                 )
-            except dtfabric_errors.MappingError as exception:
+            except (
+                dtfabric_errors.ByteStreamTooSmallError,
+                dtfabric_errors.MappingError,
+            ) as exception:
                 raise errors.ParseError(
                     (
                         f"Unable to map property value data at offset: "
@@ -1225,12 +1293,17 @@ class SpotlightStoreDatabaseParser(
             array_of_values = data_type_map.MapByteStream(
                 data[bytes_read : bytes_read + data_size], context=context
             )
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 f"Unable to parse array of string values with error: {exception!s}"
             )
 
-        if property_type & 0x03 == 0x03:
+        if not array_of_values:
+            value = None
+        elif property_type & 0x03 == 0x03:
             value = array_of_values[0]
             if "\x16\x02" in value:
                 value = value.split("\x16\x02")[0]
@@ -1259,11 +1332,12 @@ class SpotlightStoreDatabaseParser(
         data_size, bytes_read = self._ReadVariableSizeInteger(data)
 
         array_of_values = []
+        values_data = data[bytes_read : bytes_read + data_size]
 
         data_offset = 0
-        while data_offset < data_size:
+        while data_offset < len(values_data):
             integer_value, integer_value_size = self._ReadVariableSizeInteger(
-                data[data_offset:data_size]
+                values_data[data_offset:]
             )
             data_offset += integer_value_size
 
@@ -1310,7 +1384,10 @@ class SpotlightStoreDatabaseParser(
 
             try:
                 property_value = data_type_map.MapByteStream(stream_value[data_offset:])
-            except dtfabric_errors.MappingError as exception:
+            except (
+                dtfabric_errors.ByteStreamTooSmallError,
+                dtfabric_errors.MappingError,
+            ) as exception:
                 raise errors.ParseError(
                     f"Unable to map stream value: {index:d} data with error: "
                     f"{exception!s}"
@@ -1349,7 +1426,13 @@ class SpotlightStoreDatabaseParser(
                 f"0x{page_header.property_table_type:08x}"
             )
 
-        page_data = file_object.read(page_header.page_size - bytes_read)
+        page_data_size = page_header.page_size - bytes_read
+        if page_data_size < 0:
+            raise errors.ParseError(
+                f"Invalid property page size: {page_header.page_size:d} at offset: "
+                f"0x{file_offset:08x}"
+            )
+        page_data = file_object.read(page_data_size)
 
         data_type_map = self._GetDataTypeMap(
             "spotlight_store_db_property_values_header"
@@ -1439,7 +1522,10 @@ class SpotlightStoreDatabaseParser(
 
         try:
             record = data_type_map.MapByteStream(data, context=context)
-        except dtfabric_errors.MappingError as exception:
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ) as exception:
             raise errors.ParseError(
                 f"Unable to map record at offset: 0x{page_data_offset:08x} "
                 f"with error: {exception!s}"
@@ -1450,6 +1536,10 @@ class SpotlightStoreDatabaseParser(
         identifier, bytes_read = self._ReadVariableSizeInteger(data[data_offset:])
 
         data_offset += bytes_read
+        if data_offset >= len(data):
+            raise errors.ParseError(
+                f"Truncated record flags at offset: 0x{page_data_offset:08x}"
+            )
 
         flags = data[data_offset]
 
@@ -1493,12 +1583,26 @@ class SpotlightStoreDatabaseParser(
                 f"0x{page_header.property_table_type:08x}"
             )
 
-        page_data = file_object.read(page_header.page_size - bytes_read)
+        page_data_size = page_header.page_size - bytes_read
+        if page_data_size < 0:
+            raise errors.ParseError(
+                f"Invalid record page size: {page_header.page_size:d} at offset: "
+                f"0x{file_offset:08x}"
+            )
+        page_data = file_object.read(page_data_size)
 
         file_offset += bytes_read
 
         if page_header.uncompressed_page_size > 0:
+            if page_header.uncompressed_page_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"Uncompressed page size: {page_header.uncompressed_page_size:d} "
+                    f"exceeds maximum."
+                )
+
             compressed_page_data = page_data
+            if not compressed_page_data:
+                raise errors.ParseError("Missing compressed page data")
 
             if page_header.property_table_type & 0x00001000 and compressed_page_data[
                 0:4
@@ -1508,7 +1612,19 @@ class SpotlightStoreDatabaseParser(
                 )
 
             elif compressed_page_data[0] == 0x78:
-                page_data = zlib.decompress(compressed_page_data)
+                try:
+                    decompressor = zlib.decompressobj()
+                    page_data = decompressor.decompress(
+                        compressed_page_data, max_length=64 * 1024 * 1024
+                    )
+                    if decompressor.unconsumed_tail:
+                        raise errors.ParseError(
+                            "Decompressed zlib page data exceeds maximum."
+                        )
+                except zlib.error as exception:
+                    raise errors.ParseError(
+                        f"Unable to decompress zlib page data with error: {exception!s}"
+                    )
 
             else:
                 raise errors.ParseError("Unsupported compression type")
@@ -1529,38 +1645,55 @@ class SpotlightStoreDatabaseParser(
         Raises:
           ParseError: if the streams map cannot be read.
         """
+        if not parent_file_entry:
+            raise errors.ParseError("Missing parent file entry for streams map")
+
         header_file_entry = parent_file_entry.GetSubFileEntryByName(
             f"dbStr-{streams_map_number:d}.map.header"
         )
+        if not header_file_entry:
+            raise errors.ParseError(
+                f"Missing streams map header file: "
+                f"dbStr-{streams_map_number:d}.map.header"
+            )
         streams_map_header = SpotlightStreamsMapHeaderFile()
         streams_map_header.Open(header_file_entry)
-
-        data_size = streams_map_header.data_size
-        number_of_offsets = streams_map_header.number_of_offsets
-
-        streams_map_header.Close()
+        try:
+            data_size = streams_map_header.data_size
+            number_of_offsets = streams_map_header.number_of_offsets
+        finally:
+            streams_map_header.Close()
 
         offsets_file_entry = parent_file_entry.GetSubFileEntryByName(
             f"dbStr-{streams_map_number:d}.map.offsets"
         )
+        if not offsets_file_entry:
+            raise errors.ParseError(
+                f"Missing streams map offsets file: "
+                f"dbStr-{streams_map_number:d}.map.offsets"
+            )
         streams_map_offsets = SpotlightStreamsMapOffsetsFile(
             data_size, number_of_offsets
         )
         streams_map_offsets.Open(offsets_file_entry)
-
-        ranges = streams_map_offsets.ranges
-
-        streams_map_offsets.Close()
+        try:
+            ranges = streams_map_offsets.ranges
+        finally:
+            streams_map_offsets.Close()
 
         data_file_entry = parent_file_entry.GetSubFileEntryByName(
             f"dbStr-{streams_map_number:d}.map.data"
         )
+        if not data_file_entry:
+            raise errors.ParseError(
+                f"Missing streams map data file: dbStr-{streams_map_number:d}.map.data"
+            )
         streams_map_data = SpotlightStreamsMapDataFile(data_size, ranges)
         streams_map_data.Open(data_file_entry)
-
-        stream_values = streams_map_data.stream_values
-
-        streams_map_data.Close()
+        try:
+            stream_values = streams_map_data.stream_values
+        finally:
+            streams_map_data.Close()
 
         return stream_values
 
@@ -1572,7 +1705,13 @@ class SpotlightStoreDatabaseParser(
 
         Returns:
           tuple[int, int]: integer value and number of bytes read.
+
+        Raises:
+          ParseError: if the variable size integer is truncated.
         """
+        if not data:
+            raise errors.ParseError("Missing variable size integer data")
+
         byte_value = data[0]
         bytes_read = 1
 
@@ -1581,6 +1720,9 @@ class SpotlightStoreDatabaseParser(
             if byte_value & bitmask != bitmask:
                 break
             number_of_additional_bytes += 1
+
+        if bytes_read + number_of_additional_bytes > len(data):
+            raise errors.ParseError("Truncated variable size integer data")
 
         if number_of_additional_bytes > 4:
             byte_value = 0
@@ -1647,91 +1789,101 @@ class SpotlightStoreDatabaseParser(
         parent_file_entry = file_entry.GetParentFileEntry()
 
         file_object = file_entry.GetFileObject()
-
-        try:
-            file_header = self._ReadFileHeader(file_object)
-        except (ValueError, errors.ParseError):
-            raise errors.WrongParser("Unable to parse file header.")
-
-        try:
-            self._map_values = []
-            self._ReadMapPages(
-                file_object, file_header.map_offset, file_header.map_size
-            )
-            self._metadata_types = {}
-            if not file_header.metadata_types_block_number:
-                self._ReadMetadataAttributeStreamsMap(
-                    parent_file_entry, 1, self._metadata_types
-                )
-            else:
-                self._ReadPropertyPages(
-                    file_object,
-                    file_header.metadata_types_block_number,
-                    self._metadata_types,
-                )
-
-            self._metadata_values = {}
-            if not file_header.metadata_values_block_number:
-                self._ReadMetadataAttributeStreamsMap(
-                    parent_file_entry, 2, self._metadata_values
-                )
-            else:
-                self._ReadPropertyPages(
-                    file_object,
-                    file_header.metadata_values_block_number,
-                    self._metadata_values,
-                )
-
-            # Note that the content of this property page is currently unknown.
-            if not file_header.unknown_values41_block_number:
-                self._ReadIndexStreamsMap(parent_file_entry, 3, {})
-            else:
-                self._ReadPropertyPages(
-                    file_object, file_header.unknown_values41_block_number, {}
-                )
-
-            self._metadata_lists = {}
-            if not file_header.metadata_lists_block_number:
-                self._ReadIndexStreamsMap(parent_file_entry, 4, self._metadata_lists)
-            else:
-                self._ReadPropertyPages(
-                    file_object,
-                    file_header.metadata_lists_block_number,
-                    self._metadata_lists,
-                )
-
-            self._metadata_localized_strings = {}
-            if not file_header.metadata_localized_strings_block_number:
-                self._ReadIndexStreamsMap(
-                    parent_file_entry, 5, self._metadata_localized_strings
-                )
-            else:
-                self._ReadPropertyPages(
-                    file_object,
-                    file_header.metadata_localized_strings_block_number,
-                    self._metadata_localized_strings,
-                )
-
-        except errors.ParseError as exception:
-            parser_mediator.ProduceWarning(
-                f"unable to read store database with error: {exception!s}"
-            )
+        if not file_object:
             return
 
-        for map_value in self._map_values:
-            file_offset = map_value.block_number * 0x1000
+        try:
+            try:
+                file_header = self._ReadFileHeader(file_object)
+            except (ValueError, errors.ParseError):
+                raise errors.WrongParser("Unable to parse file header.")
 
             try:
-                _, page_data = self._ReadRecordPage(file_object, file_offset)
+                self._map_values = []
+                self._ReadMapPages(
+                    file_object, file_header.map_offset, file_header.map_size
+                )
+                self._metadata_types = {}
+                if not file_header.metadata_types_block_number:
+                    self._ReadMetadataAttributeStreamsMap(
+                        parent_file_entry, 1, self._metadata_types
+                    )
+                else:
+                    self._ReadPropertyPages(
+                        file_object,
+                        file_header.metadata_types_block_number,
+                        self._metadata_types,
+                    )
 
-                self._ParseRecordPageValues(parser_mediator, page_data)
+                self._metadata_values = {}
+                if not file_header.metadata_values_block_number:
+                    self._ReadMetadataAttributeStreamsMap(
+                        parent_file_entry, 2, self._metadata_values
+                    )
+                else:
+                    self._ReadPropertyPages(
+                        file_object,
+                        file_header.metadata_values_block_number,
+                        self._metadata_values,
+                    )
+
+                # Note that the content of this property page is currently unknown.
+                if not file_header.unknown_values41_block_number:
+                    self._ReadIndexStreamsMap(parent_file_entry, 3, {})
+                else:
+                    self._ReadPropertyPages(
+                        file_object, file_header.unknown_values41_block_number, {}
+                    )
+
+                self._metadata_lists = {}
+                if not file_header.metadata_lists_block_number:
+                    self._ReadIndexStreamsMap(
+                        parent_file_entry, 4, self._metadata_lists
+                    )
+                else:
+                    self._ReadPropertyPages(
+                        file_object,
+                        file_header.metadata_lists_block_number,
+                        self._metadata_lists,
+                    )
+
+                self._metadata_localized_strings = {}
+                if not file_header.metadata_localized_strings_block_number:
+                    self._ReadIndexStreamsMap(
+                        parent_file_entry, 5, self._metadata_localized_strings
+                    )
+                else:
+                    self._ReadPropertyPages(
+                        file_object,
+                        file_header.metadata_localized_strings_block_number,
+                        self._metadata_localized_strings,
+                    )
 
             except errors.ParseError as exception:
                 parser_mediator.ProduceWarning(
-                    f"unable to read record page at offset: 0x{file_offset:08x} with "
-                    f"error: {exception!s}"
+                    f"unable to read store database with error: {exception!s}"
                 )
-                continue
+                return
+
+            for map_value in self._map_values:
+                if parser_mediator.abort:
+                    break
+
+                file_offset = map_value.block_number * 0x1000
+
+                try:
+                    _, page_data = self._ReadRecordPage(file_object, file_offset)
+
+                    self._ParseRecordPageValues(parser_mediator, page_data)
+
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to read record page at offset: 0x{file_offset:08x} "
+                        f"with error: {exception!s}"
+                    )
+                    continue
+        finally:
+            file_object.close()
 
 
 manager.ParsersManager.RegisterParser(SpotlightStoreDatabaseParser)

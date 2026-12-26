@@ -25,7 +25,6 @@ class KnowledgeBase:
         self._environment_variables = {}
         self._hostnames = {}
         self._language = "en-US"
-        self._mount_path = None
         self._time_zone = pytz.UTC
         self._values = {}
 

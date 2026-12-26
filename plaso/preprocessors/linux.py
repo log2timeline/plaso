@@ -1,6 +1,5 @@
 """Linux preprocessor plugins."""
 
-import csv
 import datetime
 
 from dateutil import tz
@@ -8,7 +7,6 @@ from dateutil import tz
 from dfvfs.helpers import text_file as dfvfs_text_file
 
 from plaso.containers import artifacts
-from plaso.lib import errors
 from plaso.lib import line_reader_file
 from plaso.preprocessors import interface
 from plaso.preprocessors import manager
@@ -196,16 +194,19 @@ class LinuxTimeZonePlugin(interface.FileEntryArtifactPreprocessorPlugin):
             file_object = file_entry.GetFileObject()
 
             time_zone = None
-            try:
-                time_zone_file = tz.tzfile(file_object)
-                date_time = datetime.datetime(2017, 1, 1)
-                time_zone = time_zone_file.tzname(date_time)
+            if file_object:
+                try:
+                    time_zone_file = tz.tzfile(file_object)
+                    date_time = datetime.datetime(2017, 1, 1)
+                    time_zone = time_zone_file.tzname(date_time)
 
-            except ValueError:
-                mediator.ProducePreprocessingWarning(
-                    self.ARTIFACT_DEFINITION_NAME,
-                    "Unable to read time zone information file.",
-                )
+                except ValueError:
+                    mediator.ProducePreprocessingWarning(
+                        self.ARTIFACT_DEFINITION_NAME,
+                        "Unable to read time zone information file.",
+                    )
+                finally:
+                    file_object.close()
 
         if time_zone:
             try:
@@ -274,16 +275,7 @@ class LinuxUserAccountsPlugin(interface.FileArtifactPreprocessorPlugin):
           errors.PreProcessFail: if the preprocessing fails.
         """
         line_reader = line_reader_file.BinaryLineReader(file_object)
-
-        try:
-            reader = line_reader_file.BinaryDSVReader(line_reader, b":")
-        except csv.Error as exception:
-            raise errors.PreProcessFail(
-                (
-                    f"Unable to read: {self.ARTIFACT_DEFINITION_NAME:s} with error: "
-                    f"{exception!s}"
-                )
-            )
+        reader = line_reader_file.BinaryDSVReader(line_reader, b":")
 
         for line_number, row in enumerate(reader):
             if len(row) < 7 or not row[0] or not row[2]:

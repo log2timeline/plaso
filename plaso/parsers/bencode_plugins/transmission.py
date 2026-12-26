@@ -71,8 +71,9 @@ class TransmissionBencodePlugin(interface.BencodePlugin):
         event_data.destination = root_values.GetDecodedValue("destination")
         event_data.downloaded_time = root_values.GetDateTimeValue("done-date")
         event_data.last_activity_time = root_values.GetDateTimeValue("activity-date")
-        # Convert seconds to minutes.
-        event_data.seedtime, _ = divmod(seeding_time, 60)
+        if isinstance(seeding_time, int):
+            # Convert seconds to minutes.
+            event_data.seedtime, _ = divmod(seeding_time, 60)
 
         parser_mediator.ProduceEventData(event_data)
 

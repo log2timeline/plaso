@@ -34,6 +34,28 @@ class DateLessLogFormatHelperTest(shared_test_lib.BaseTestCase):
         dates = test_helper._GetDatesFromFileEntry(file_entry)
         self.assertEqual(dates, set([tuple([2012, 7, 28])]))
 
+        # Date tuples containing None should be ignored instead of crashing min().
+        class _NullDateTime:
+            """Stub date time returning an unset date tuple."""
+
+            def GetDate(self):
+                """Retrieves an unset date tuple."""
+                return (None, None, None)
+
+        class _FakeFileEntry:
+            """Stub file entry with an unset access time."""
+
+            type_indicator = None
+            access_time = _NullDateTime()
+            added_time = None
+            backup_time = None
+            change_time = None
+            creation_time = None
+            deletion_time = None
+            modification_time = None
+
+        self.assertEqual(test_helper._GetDatesFromFileEntry(_FakeFileEntry()), set())
+
     def testGetMonthFromString(self):
         """Tests the _GetMonthFromString function."""
         test_helper = dateless_helper.DateLessLogFormatHelper()

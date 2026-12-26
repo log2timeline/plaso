@@ -139,22 +139,22 @@ class DiscordParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileObject(parser_mediator, file_object)
 
-        # OSError during json.loads raises WrongParser.
-        def _RaiseOSError(unused_content):
-            """Raises OSError to simulate a read failure during JSON loading."""
-            raise OSError("read failure")
-
-        file_entry, file_object = _MakeFileEntryAndObject("oserr.json", b"[{}]")
-        parser_mediator = self._CreateParserMediator(
-            storage_writer, file_entry=file_entry
+        # Non-string timestamp produces warning without crashing.
+        file_entry, file_object = _MakeFileEntryAndObject(
+            "bad_ts_type.json",
+            (
+                b'[{"attachments": [], "author": {}, "channel_id": "1", '
+                b'"content": "hi", "timestamp": 12345}]'
+            ),
         )
-        original_json_loads = json.loads
-        json.loads = _RaiseOSError
-        try:
-            with self.assertRaises(errors.WrongParser):
-                parser.ParseFileObject(parser_mediator, file_object)
-        finally:
-            json.loads = original_json_loads
+        ts_storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            ts_storage_writer, file_entry=file_entry
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+        self.assertEqual(
+            ts_storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
         # Missing required Discord keys raises WrongParser.
         file_entry, file_object = _MakeFileEntryAndObject(

@@ -378,9 +378,6 @@ class Log2TimelineTool(extraction_tool.ExtractionTool):
             )
         self._storage_serializer_format = serializer_format
 
-        helpers_manager.ArgumentHelperManager.ParseOptions(
-            options, self, names=["status_view"]
-        )
         self._enable_sigsegv_handler = getattr(options, "sigsegv_handler", False)
 
         self._EnforceProcessMemoryLimit(self._process_memory_limit)

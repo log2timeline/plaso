@@ -171,7 +171,7 @@ class CLITableView(BaseTableView):
         """
         super().AddRow(values)
 
-        self._column_width = max(self._column_width, len(values[0]))
+        self._column_width = max(self._column_width, len(str(values[0])))
 
     def Write(self, output_writer):
         """Writes the table to the output writer.

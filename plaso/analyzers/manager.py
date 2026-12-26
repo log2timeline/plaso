@@ -25,23 +25,6 @@ class AnalyzersManager:
         del cls._analyzer_classes[analyzer_name]
 
     @classmethod
-    def GetAnalyzersInformation(cls):
-        """Retrieves the analyzers information.
-
-        Returns:
-          list[tuple]: containing:
-
-            str: analyzer name.
-            str: analyzer description.
-        """
-        analyzer_information = []
-        for _, analyzer_class in cls.GetAnalyzers():
-            description = getattr(analyzer_class, "DESCRIPTION", "")
-            analyzer_information.append((analyzer_class.NAME, description))
-
-        return analyzer_information
-
-    @classmethod
     def GetAnalyzerInstance(cls, analyzer_name):
         """Retrieves an instance of a specific analyzer.
 

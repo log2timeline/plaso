@@ -165,7 +165,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         Raises:
           BadConfigOption: if the options are invalid.
         """
-        argument_helper_names = ["process_resources", "temporary_directory", "zeromq"]
+        argument_helper_names = ["process_resources", "temporary_directory"]
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=argument_helper_names
         )
@@ -194,7 +194,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         Args:
           argument_group (argparse._ArgumentGroup): argparse argument group.
         """
-        argument_helper_names = ["temporary_directory", "zeromq"]
+        argument_helper_names = ["temporary_directory"]
         if self._CanEnforceProcessMemoryLimit():
             argument_helper_names.append("process_resources")
         helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
@@ -434,12 +434,13 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         self._EnforceProcessMemoryLimit(self._process_memory_limit)
 
         self._analysis_plugins = self._CreateAnalysisPlugins(options)
-        self._output_module = self._CreateOutputModule(options)
 
         check_readable_only = not self._analysis_plugins
         self._CheckStorageFile(
             self._storage_file_path, check_readable_only=check_readable_only
         )
+
+        self._output_module = self._CreateOutputModule(options)
 
     def ProcessStorage(self):
         """Processes a Plaso storage file.
@@ -492,18 +493,21 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
             output_engine.SetStatusUpdateInterval(self._status_view_interval)
 
-            output_engine.ExportEvents(
-                storage_reader,
-                self._output_module,
-                configuration,
-                deduplicate_events=self._deduplicate_events,
-                event_filter=self._event_filter,
-                status_update_callback=status_update_callback,
-                time_slice=self._time_slice,
-                use_time_slicer=self._use_time_slicer,
-            )
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                output_engine.ExportEvents(
+                    storage_reader,
+                    self._output_module,
+                    configuration,
+                    deduplicate_events=self._deduplicate_events,
+                    event_filter=self._event_filter,
+                    status_update_callback=status_update_callback,
+                    time_slice=self._time_slice,
+                    use_time_slicer=self._use_time_slicer,
+                )
+            finally:
+                storage_reader.Close()
+                self._output_module.Close()
+                self._output_module = None
 
         if self._quiet_mode:
             return
@@ -513,4 +517,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
             self._storage_file_path
         )
-        self._PrintAnalysisReportsDetails(storage_reader)
+        try:
+            self._PrintAnalysisReportsDetails(storage_reader)
+        finally:
+            storage_reader.Close()

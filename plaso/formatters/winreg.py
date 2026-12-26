@@ -27,7 +27,7 @@ class WindowsRegistryValuesFormatterHelper(interface.CustomEventFormatterHelper)
             for name, data_type, data in sorted(values):
                 if not name:
                     name = "(default)"
-                if not data:
+                if data is None or data == "" or data == b"":
                     data = "(empty)"
                 elif isinstance(data, bytes):
                     data_size = len(data)

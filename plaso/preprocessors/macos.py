@@ -245,10 +245,18 @@ class MacOSUserAccountsPlugin(interface.FileEntryArtifactPreprocessorPlugin):
           errors.PreProcessFail: if the preprocessing fails.
         """
         file_object = file_entry.GetFileObject()
+        if not file_object:
+            return
 
         try:
             plist_file = plist.PlistFile()
             plist_file.Read(file_object)
+            if not isinstance(plist_file.root_key, dict):
+                mediator.ProducePreprocessingWarning(
+                    self.ARTIFACT_DEFINITION_NAME,
+                    "Unsupported plist root element type.",
+                )
+                return
             match = self._GetTopLevelKeys(plist_file.root_key, self._KEYS)
 
         except (OSError, plistlib.InvalidFileException) as exception:
@@ -257,9 +265,17 @@ class MacOSUserAccountsPlugin(interface.FileEntryArtifactPreprocessorPlugin):
                 f"Unable to read plist with error: {exception!s}",
             )
             return
+        finally:
+            file_object.close()
 
-        name = match.get("name", [None])[0]
-        uid = match.get("uid", [None])[0]
+        def _GetFirstValue(key_name):
+            values = match.get(key_name)
+            if isinstance(values, (list, tuple)) and values:
+                return values[0]
+            return None
+
+        name = _GetFirstValue("name")
+        uid = _GetFirstValue("uid")
 
         if not name or not uid:
             mediator.ProducePreprocessingWarning(
@@ -268,10 +284,10 @@ class MacOSUserAccountsPlugin(interface.FileEntryArtifactPreprocessorPlugin):
             return
 
         user_account = artifacts.UserAccountArtifact(identifier=uid, username=name)
-        user_account.group_identifier = match.get("gid", [None])[0]
-        user_account.full_name = match.get("realname", [None])[0]
-        user_account.shell = match.get("shell", [None])[0]
-        user_account.user_directory = match.get("home", [None])[0]
+        user_account.group_identifier = _GetFirstValue("gid")
+        user_account.full_name = _GetFirstValue("realname")
+        user_account.shell = _GetFirstValue("shell")
+        user_account.user_directory = _GetFirstValue("home")
 
         try:
             mediator.AddUserAccount(user_account)

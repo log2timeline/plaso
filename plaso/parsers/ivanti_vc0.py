@@ -85,8 +85,11 @@ class IvantiVC0Parser(interface.FileObjectParser):
     _HEADER_SIZE = 8192
     _HEADER_SIGNATURE = b"\x05\x00\x00\x00\x01\x00\x00\x00"
     _MAXIMUM_BODY_VALUES = 8
+    _MAXIMUM_RECORD_SIZE = 16 * 1024 * 1024
 
-    _LOG_FILENAME_RE = re.compile(r"^.*[.](?P<log_type>.+?)[.]vc0(?:[.]old)?$")
+    _LOG_FILENAME_RE = re.compile(
+        r"^.*[.](?P<log_type>.+?)[.]vc0(?:[.]old)?$", flags=re.IGNORECASE
+    )
     _MESSAGE_CODE_RE = re.compile(r"^[A-Z]{3}\d{5}$")
 
     _RECORD_SEPARATOR_RE = re.compile(b"\\x05")
@@ -208,6 +211,7 @@ class IvantiVC0Parser(interface.FileObjectParser):
             int: offset of the record data relative to the start of the file.
         """
         file_data = b""
+        discarded_bytes = 0
 
         record_offset = self._HEADER_SIZE
         file_object.seek(record_offset, os.SEEK_SET)
@@ -217,17 +221,34 @@ class IvantiVC0Parser(interface.FileObjectParser):
             if not data:
                 break
 
-            file_data = b"".join([file_data, data])
+            records = self._RECORD_SEPARATOR_RE.split(data)
+            if len(records) == 1:
+                if (
+                    not discarded_bytes
+                    and len(file_data) + len(data) <= self._MAXIMUM_RECORD_SIZE
+                ):
+                    file_data = b"".join([file_data, data])
+                else:
+                    discarded_bytes += len(file_data) + len(data)
+                    file_data = b""
+                continue
 
-            records = self._RECORD_SEPARATOR_RE.split(file_data)
-            for record_data in records[:-1]:
+            if discarded_bytes:
+                record_offset += discarded_bytes + len(records[0]) + 1
+                discarded_bytes = 0
+                remaining_records = records[1:-1]
+            else:
+                records[0] = b"".join([file_data, records[0]])
+                remaining_records = records[:-1]
+
+            for record_data in remaining_records:
                 if record_data:
                     yield record_data, record_offset
                 record_offset += len(record_data) + 1
 
             file_data = records[-1]
 
-        if file_data:
+        if file_data and not discarded_bytes:
             yield file_data, record_offset
 
     def _ParseRecord(self, parser_mediator, log_type, record_data, record_offset):

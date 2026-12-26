@@ -135,7 +135,7 @@ class MacOSTaggingFileTest(test_lib.TaggingFileTestCase):
     def testRuleDocumentPrint(self):
         """Tests the document_print tagging rule."""
         # Test: data_type is 'olecf:summary_info' AND
-        #       timestamp_desc is 'Last Printed Time'
+        #       timestamp_desc is 'Document Last Printed Time'
         event = events.EventObject()
         event.timestamp = self._TEST_TIMESTAMP
         event.timestamp_desc = definitions.TIME_DESCRIPTION_UNKNOWN
@@ -146,7 +146,7 @@ class MacOSTaggingFileTest(test_lib.TaggingFileTestCase):
 
         self._CheckLabels(storage_writer, [])
 
-        event.timestamp_desc = definitions.TIME_DESCRIPTION_LAST_PRINTED
+        event.timestamp_desc = "Document Last Printed Time"
 
         storage_writer = self._TagEvent(event, event_data, None)
 

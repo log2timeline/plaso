@@ -36,6 +36,7 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         "display_name": "_FormatDisplayName",
         "inode": "_FormatInode",
         "message": "_FormatMessage",
+        "parser": "_FormatParser",
         "source_long": "_FormatSource",
         "source_short": "_FormatSourceShort",
         "tag": "_FormatTag",
@@ -292,6 +293,12 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
 
     def _FlushEvents(self):
         """Inserts the buffered event documents into OpenSearch."""
+        if not self._client or not self._event_documents:
+            self._event_documents = []
+            self._number_of_buffered_events = 0
+            return
+
+        inserted = False
         try:
             # pylint: disable=unexpected-keyword-arg
             bulk_arguments = {
@@ -300,6 +307,7 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 "request_timeout": self._DEFAULT_REQUEST_TIMEOUT,
             }
             response = self._client.bulk(**bulk_arguments)
+            inserted = True
 
             # The bulk response indicates documents that could not be inserted,
             # for example due to a mapping conflict, per item.
@@ -328,9 +336,10 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
             # Ignore problematic events
             logger.warning(f"Unable to bulk insert with error: {exception!s}")
 
-        logger.debug(
-            f"Inserted {self._number_of_buffered_events:d} events into OpenSearch"
-        )
+        if inserted:
+            logger.debug(
+                f"Inserted {self._number_of_buffered_events:d} events into OpenSearch"
+            )
         self._event_documents = []
         self._number_of_buffered_events = 0
 
@@ -566,4 +575,4 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
           url_prefix (str): URL prefix.
         """
         self._url_prefix = url_prefix
-        logger.debug("OpenSearch URL prefix: {0!s}")
+        logger.debug(f"OpenSearch URL prefix: {url_prefix!s}")

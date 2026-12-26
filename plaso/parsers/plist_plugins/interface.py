@@ -9,6 +9,7 @@ of plugins for plist files which will be used by PlistParser.
 """
 
 import abc
+import datetime
 import plistlib
 import uuid
 
@@ -108,6 +109,8 @@ class NSKeyedArchiverDecoder:
             raise RuntimeError(f"Missing NS.objects in {class_name:s}")
 
         ns_objects_property = plist_property["NS.objects"]
+        if not isinstance(ns_objects_property, (list, tuple)):
+            raise RuntimeError(f"Unsupported NS.objects type in {class_name:s}.")
 
         ns_array = []
 
@@ -211,6 +214,13 @@ class NSKeyedArchiverDecoder:
         ns_keys_property = plist_property["NS.keys"]
         ns_objects_property = plist_property["NS.objects"]
 
+        if not isinstance(ns_keys_property, (list, tuple)) or not isinstance(
+            ns_objects_property, (list, tuple)
+        ):
+            raise RuntimeError(
+                f"Unsupported NS.keys or NS.objects type in {class_name:s}."
+            )
+
         if len(ns_keys_property) != len(ns_objects_property):
             raise RuntimeError(
                 f"Mismatch between number of NS.keys and NS.objects in "
@@ -228,7 +238,13 @@ class NSKeyedArchiverDecoder:
                     f"Missing UID in NS.keys[{index:d}] property of {class_name:s}."
                 )
 
-            ns_key_referenced_property = objects_array[ns_key_plist_uid]
+            if ns_key_plist_uid in parent_objects:
+                self._number_of_cyclic_references += 1
+                continue
+
+            ns_key_referenced_property = self._GetReferencedObject(
+                ns_key_plist_uid, objects_array
+            )
 
             parent_objects.append(ns_key_plist_uid)
 
@@ -297,7 +313,7 @@ class NSKeyedArchiverDecoder:
                 f"{class_name:s}.$1 with UID: {value_plist_uid:d} in parent objects"
             )
 
-        referenced_property = objects_array[value_plist_uid]
+        referenced_property = self._GetReferencedObject(value_plist_uid, objects_array)
         if not referenced_property:
             raise RuntimeError(
                 f"Missing {class_name:s}.$1 with UID: {value_plist_uid:d}."
@@ -355,26 +371,27 @@ class NSKeyedArchiverDecoder:
         if class_plist_uid is None:
             raise RuntimeError("Missing UID in $class property of NSObject.")
 
-        referenced_property = objects_array[class_plist_uid]
-        if not referenced_property:
+        referenced_property = self._GetReferencedObject(class_plist_uid, objects_array)
+        if not isinstance(referenced_property, dict):
             raise RuntimeError(
                 f"Missing NSObject.$class with UID: {class_plist_uid:d}."
             )
 
         class_name = referenced_property.get("$classname")
-        if not class_name:
+        if not isinstance(class_name, str) or not class_name:
             raise RuntimeError(
                 f"$classname property missing in NSObject.$class with UID: "
                 f"{class_plist_uid:d}."
             )
 
         classes = referenced_property.get("$classes")
-        if not classes:
+        if not isinstance(classes, (list, tuple)) or not classes:
             raise RuntimeError(
                 f"$classes property missing in NSObject.$class with UID: "
                 f"{class_plist_uid:d}."
             )
 
+        callback_method = None
         for name in classes:
             callback_method = self._CALLBACKS.get(name)
             if callback_method:
@@ -437,7 +454,7 @@ class NSKeyedArchiverDecoder:
         if ns_base_plist_uid is None:
             raise RuntimeError("Missing UID in NS.base property of NSURL.")
 
-        ns_base = objects_array[ns_base_plist_uid]
+        ns_base = self._GetReferencedObject(ns_base_plist_uid, objects_array)
         if not ns_base:
             raise RuntimeError(
                 f"Missing NSURL.NS.base with UID: {ns_base_plist_uid:d}."
@@ -454,7 +471,7 @@ class NSKeyedArchiverDecoder:
         if ns_relative_plist_uid is None:
             raise RuntimeError("Missing UID in NS.relative property of NSURL.")
 
-        ns_relative = objects_array[ns_relative_plist_uid]
+        ns_relative = self._GetReferencedObject(ns_relative_plist_uid, objects_array)
 
         # Note that ns_relative can be an empty string.
         if not isinstance(ns_relative, str):
@@ -489,7 +506,7 @@ class NSKeyedArchiverDecoder:
             raise RuntimeError("Missing NS.uuidbytes")
 
         ns_uuidbytes = plist_property["NS.uuidbytes"]
-        if len(ns_uuidbytes) != 16:
+        if not isinstance(ns_uuidbytes, bytes) or len(ns_uuidbytes) != 16:
             raise RuntimeError("Unsupported NS.uuidbytes size")
 
         return str(uuid.UUID(bytes=ns_uuidbytes))
@@ -552,8 +569,9 @@ class NSKeyedArchiverDecoder:
 
         parent_objects.append(plist_uid)
 
+        referenced_object = self._GetReferencedObject(plist_uid, objects_array)
         decoded_object = self._DecodeObject(
-            objects_array[plist_uid], objects_array, parent_objects
+            referenced_object, objects_array, parent_objects
         )
         parent_objects.pop(-1)
 
@@ -561,6 +579,29 @@ class NSKeyedArchiverDecoder:
             self._decoded_object_cache[plist_uid] = decoded_object
 
         return decoded_object
+
+    def _GetReferencedObject(self, plist_uid, objects_array):
+        """Retrieves an object referenced by a plist UID from $objects.
+
+        Args:
+          plist_uid (int): plist UID of the referenced object.
+          objects_array (list[object]): $objects array.
+
+        Returns:
+          object: referenced object.
+
+        Raises:
+          RuntimeError: if the plist UID is out of bounds or not an integer.
+        """
+        if (
+            not isinstance(plist_uid, int)
+            or isinstance(plist_uid, bool)
+            or plist_uid < 0
+            or plist_uid >= len(objects_array)
+        ):
+            raise RuntimeError(f"Invalid plist UID: {plist_uid!s}.")
+
+        return objects_array[plist_uid]
 
     def _GetClassName(self, plist_property, objects_array):
         """Retrieves a class name.
@@ -583,12 +624,12 @@ class NSKeyedArchiverDecoder:
         if class_plist_uid is None:
             raise RuntimeError("Missing UID in $class property.")
 
-        referenced_property = objects_array[class_plist_uid]
-        if not referenced_property:
+        referenced_property = self._GetReferencedObject(class_plist_uid, objects_array)
+        if not isinstance(referenced_property, dict):
             raise RuntimeError(f"Missing class with UID: {class_plist_uid:d}.")
 
         class_name = referenced_property.get("$classname")
-        if not class_name:
+        if not isinstance(class_name, str) or not class_name:
             raise RuntimeError(
                 f"$classname property missing in class with UID: "
                 f"{class_plist_uid:d}."
@@ -642,7 +683,11 @@ class NSKeyedArchiverDecoder:
 
         decoded_object = {}
 
-        objects_array = root_item.get("$objects") or []
+        objects_array = root_item.get("$objects")
+        if objects_array is None:
+            objects_array = []
+        elif not isinstance(objects_array, list):
+            raise RuntimeError("Unsupported $objects type in NSKeyedArchiver plist.")
 
         # Reset the per-plist state used to reuse decoded shared object
         # references so it does not leak between plists decoded by the same
@@ -651,14 +696,20 @@ class NSKeyedArchiverDecoder:
         self._decoded_object_cache = {}
 
         try:
-            top_property = root_item.get("$top") or {}
+            top_property = root_item.get("$top")
+            if top_property is None:
+                top_property = {}
+            elif not isinstance(top_property, dict):
+                raise RuntimeError("Unsupported $top type in NSKeyedArchiver plist.")
             for name, value_property in top_property.items():
                 value_plist_uid = self._GetPlistUID(value_property)
                 if value_plist_uid is None:
                     decoded_object[name] = value_property
                     continue
 
-                value_referenced_property = objects_array[value_plist_uid]
+                value_referenced_property = self._GetReferencedObject(
+                    value_plist_uid, objects_array
+                )
                 if not value_referenced_property:
                     raise RuntimeError(
                         f'Missing $top["{name:s}"] with UID: {value_plist_uid:d}.'
@@ -783,7 +834,7 @@ class PlistPlugin(plugins.BasePlugin):
               available.
         """
         datetime_value = plist_key.get(plist_value_name)
-        if not datetime_value:
+        if not isinstance(datetime_value, datetime.datetime):
             return None
 
         # dfDateTime relies on the time zone but since plistlib does not set one.

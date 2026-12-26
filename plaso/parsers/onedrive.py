@@ -4,6 +4,7 @@ Reference: https://forensics.wiki/microsoft_onedrive/
 """
 
 import base64
+import binascii
 import io
 import json
 import os
@@ -63,8 +64,8 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
     )
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "onedrive.yaml")
-    _DELIMITERS = [r"%", r"\\", r"/", r"://", r"\?", r":", r"\."]
-    _DELIMITERS_STRING = "|".join(_DELIMITERS)
+    _DELIMITERS = ["%", "\\", "/", "://", "?", ":", "."]
+    _DELIMITERS_STRING = "|".join(re.escape(delimiter) for delimiter in _DELIMITERS)
     _DELIMITERS_REGEX = re.compile(f"({_DELIMITERS_STRING:s})")
     _FIRST_DATA_BLOCK_OFFSET = 256
     _GENERAL_KEYSTORE_FILE_NAME = "general.keystore"
@@ -98,17 +99,22 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
               original string value.
         """
         file_object = obfuscated_string_map_entry.GetFileObject()
+        if not file_object:
+            return {}
 
         obfuscated_string_map = {}
-        with dfvfs_text_file.TextFile(
-            file_object, encoding="utf-16-le"
-        ) as obfuscated_text_file:
-            for line in obfuscated_text_file.readlines():
-                line_tokens = line.rstrip().split("\t")
-                if len(line_tokens) == 2:
-                    obfuscated_string, original_string = line_tokens
-                    if obfuscated_string not in obfuscated_string_map:
-                        obfuscated_string_map[obfuscated_string] = original_string
+        try:
+            with dfvfs_text_file.TextFile(
+                file_object, encoding="utf-16-le"
+            ) as obfuscated_text_file:
+                for line in obfuscated_text_file.readlines():
+                    line_tokens = line.rstrip().split("\t")
+                    if len(line_tokens) == 2:
+                        obfuscated_string, original_string = line_tokens
+                        if obfuscated_string not in obfuscated_string_map:
+                            obfuscated_string_map[obfuscated_string] = original_string
+        finally:
+            file_object.close()
 
         return obfuscated_string_map
 
@@ -126,12 +132,23 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
               a valid Key value.
         """
         file_object = file_entry.GetFileObject()
+        if not file_object:
+            return None
 
-        # Note that _MAXIMUM_FILE_SIZE prevents this read to become too large.
-        general_keystore_data = file_object.read()
+        try:
+            general_keystore_data = file_object.read(self._MAXIMUM_FILE_SIZE)
+        finally:
+            file_object.close()
 
-        json_data = json.loads(general_keystore_data)
-        if not json_data or not isinstance(json_data, list):
+        try:
+            json_data = json.loads(general_keystore_data)
+        except (TypeError, ValueError):
+            json_data = None
+        if (
+            not json_data
+            or not isinstance(json_data, list)
+            or not isinstance(json_data[0], dict)
+        ):
             parser_mediator.ProduceWarning(
                 f"Unable to parse OneDrive keystore file: {file_entry.name!s}"
             )
@@ -145,7 +162,14 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
             )
             return None
 
-        decoded_key = base64.b64decode(key)
+        try:
+            decoded_key = base64.b64decode(key)
+        except (binascii.Error, TypeError, ValueError) as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to decode OneDrive keystore key in: {file_entry.name!s} "
+                f"with error: {exception!s}"
+            )
+            return None
 
         if len(decoded_key) != self._AES_KEY_LENGTH:
             parser_mediator.ProduceWarning(
@@ -252,11 +276,12 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
                     output_string_parts.append(token)
                     continue
 
+                padded_token = token
                 if base64_padding_size > 1:
-                    base64_padding = "=" * base64_padding_size
-                    token = "".join([token, base64_padding])
+                    base64_padding = "=" * (4 - base64_padding_size)
+                    padded_token = "".join([token, base64_padding])
 
-                ciphertext = base64.urlsafe_b64decode(token)
+                ciphertext = base64.urlsafe_b64decode(padded_token)
 
                 if len(ciphertext) % 16:
                     output_string_parts.append(token)
@@ -265,7 +290,7 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
                 plaintext = self._DecryptAES(aes_key, ciphertext)
 
                 try:
-                    data = self._RemovePKCS7Padding(plaintext, block_size=128)
+                    data = self._RemovePKCS7Padding(plaintext, block_size=16)
                 except ValueError as exception:
                     parser_mediator.ProduceWarning(
                         f"unable to remove PKCS#7 padding with error: {exception!s}"
@@ -364,7 +389,11 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
         else:
             padding_size = 0
 
-        if padding_size <= 0 or padding_size > block_size:
+        if (
+            padding_size <= 0
+            or padding_size > block_size
+            or padding_size > len(padded_data)
+        ):
             raise ValueError(
                 f"Invalid padding size: {padding_size:d} value out of bounds"
             )
@@ -392,9 +421,35 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
           ParseError: when a log cannot be decompressed.
           WrongParser: when the file cannot be parsed.
         """
-        onedrivelog_file_header_map = self._GetDataTypeMap("onedrivelog_file_header")
+        if file_entry.size > self._MAXIMUM_FILE_SIZE:
+            parser_mediator.ProduceWarning(
+                f"OneDrive Log file size: {file_entry.size:d} exceeds maximum."
+            )
+            return
 
         file_object = file_entry.GetFileObject()
+        if not file_object:
+            return
+
+        try:
+            self._ParseFileObject(parser_mediator, file_entry, file_object)
+        finally:
+            file_object.close()
+
+    def _ParseFileObject(self, parser_mediator, file_entry, file_object):
+        """Parses an open OneDrive Log file-like object.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          file_entry (dfvfs.FileEntry): file entry.
+          file_object (dfvfs.FileIO): file-like object.
+
+        Raises:
+          ParseError: when a log cannot be decompressed.
+          WrongParser: when the file cannot be parsed.
+        """
+        onedrivelog_file_header_map = self._GetDataTypeMap("onedrivelog_file_header")
 
         try:
             _, data_size = self._ReadStructureFromFileObject(
@@ -416,13 +471,20 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
             # Note that _MAXIMUM_FILE_SIZE prevents this read to become too large.
             raw_data_block = file_object.read()
             try:
-                raw_data_block = zlib.decompress(
-                    raw_data_block, wbits=zlib.MAX_WBITS | 16
+                decompressor = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
+                raw_data_block = decompressor.decompress(
+                    raw_data_block, max_length=64 * 1024 * 1024
                 )
+                if decompressor.unconsumed_tail:
+                    parser_mediator.ProduceWarning(
+                        "Decompressed OneDrive data block exceeds maximum size."
+                    )
+                    return
             except zlib.error as exception:
-                raise errors.ParseError(
+                parser_mediator.ProduceWarning(
                     f"Error decompressing data block: {exception!s}"
                 )
+                return
 
             data_block_stream = io.BytesIO(raw_data_block)
             data_block_size = len(data_block_stream.getbuffer())
@@ -435,27 +497,29 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
             stream_offset = 256
 
         else:
-            raise errors.ParseError("Invalid signature found.")
+            parser_mediator.ProduceWarning("Invalid OneDrive data block signature.")
+            return
 
         parent_file_entry = file_entry.GetParentFileEntry()
 
-        obfuscated_string_map_file_entry = parent_file_entry.GetSubFileEntryByName(
-            self._OBFUSCATED_STRING_MAP_FILE_NAME
-        )
-        if obfuscated_string_map_file_entry:
-            obfuscated_string_map = self._ParseObfuscatedStringMap(
-                obfuscated_string_map_file_entry
+        obfuscated_string_map = None
+        aes_key = None
+        if parent_file_entry:
+            obfuscated_string_map_file_entry = parent_file_entry.GetSubFileEntryByName(
+                self._OBFUSCATED_STRING_MAP_FILE_NAME
             )
-        else:
-            obfuscated_string_map = None
+            if obfuscated_string_map_file_entry:
+                obfuscated_string_map = self._ParseObfuscatedStringMap(
+                    obfuscated_string_map_file_entry
+                )
 
-        aes_key_file_entry = parent_file_entry.GetSubFileEntryByName(
-            self._GENERAL_KEYSTORE_FILE_NAME
-        )
-        if aes_key_file_entry:
-            aes_key = self._ParseGeneralKeyStore(aes_key_file_entry, parser_mediator)
-        else:
-            aes_key = None
+            aes_key_file_entry = parent_file_entry.GetSubFileEntryByName(
+                self._GENERAL_KEYSTORE_FILE_NAME
+            )
+            if aes_key_file_entry:
+                aes_key = self._ParseGeneralKeyStore(
+                    aes_key_file_entry, parser_mediator
+                )
 
         odl_data_block_header_map = self._GetDataTypeMap("odl_data_block_header")
         odl_data_block_map = self._GetDataTypeMap("odl_data_block")
@@ -490,6 +554,12 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
             # read the raw function parameter data
             stream_offset += data_size
             raw_parameters_size = odl_data_block_header.data_size - data_size
+            if raw_parameters_size < 0:
+                parser_mediator.ProduceWarning(
+                    f"invalid raw parameters size: {raw_parameters_size:d} at stream "
+                    f"offset: 0x{stream_offset:08x}"
+                )
+                return
             raw_parameters_data = data_block_stream.read(raw_parameters_size)
             stream_offset += raw_parameters_size
 
@@ -497,9 +567,11 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
                 parser_mediator, raw_parameters_data, aes_key, obfuscated_string_map
             )
             event_data = OneDriveLogEvent()
-            event_data.code_filename = odl_data_block.code_filename.decode("utf-8")
+            event_data.code_filename = odl_data_block.code_filename.decode(
+                "utf-8", errors="backslashreplace"
+            )
             event_data.code_function_name = odl_data_block.code_function_name.decode(
-                "utf-8"
+                "utf-8", errors="backslashreplace"
             )
             event_data.decoded_parameters = extracted_strings
             event_data.raw_parameters = raw_parameters_data.hex()

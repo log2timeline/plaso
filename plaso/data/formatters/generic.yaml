@@ -105,7 +105,7 @@ message:
 - 'Thread: {thread}'
 - 'Logger class: {logger_class}'
 - 'Logger method: {logger_method}'
-- 'bMessage: {message_body}'
+- 'Message: {message_body}'
 short_message:
 - '{logger_method}'
 - 'from: {logger_class}'
@@ -736,7 +736,7 @@ message:
 - 'Number of multi-media clips: {number_of_clips}'
 - 'Company: {company}'
 - 'Manager: {manager}'
-- 'Shared: {shared}'
+- 'Shared: {shared_doc}'
 - 'Security flags: 0x{security_flags:08x}'
 - 'Hyperlinks changed: {hyperlinks_changed}'
 - 'Links up to date: {links_up_to_date}'
@@ -889,6 +889,20 @@ short_source: 'LOG'
 source: 'Santa FSEvent'
 ---
 type: 'conditional'
+data_type: 'santa:process_exit'
+message:
+- 'Santa {action} event'
+- 'PID: {pid}'
+- 'PPID: {ppid}'
+- 'UID: {uid}'
+- 'GID: {gid}'
+short_message:
+- 'Process {action}'
+- 'PID: {pid}'
+short_source: 'LOG'
+source: 'Santa Execution'
+---
+type: 'conditional'
 data_type: 'shell:zsh:history'
 message:
 - '{command}'
@@ -896,7 +910,7 @@ message:
 short_message:
 - '{command}'
 short_source: 'HIST'
-source: 'Santa FSEvent'
+source: 'Zsh Extended History'
 ---
 type: 'conditional'
 data_type: 'skydrive:log:entry'
@@ -1019,6 +1033,15 @@ short_message:
 - '{message_body}'
 short_source: 'LOG'
 source: 'Cron log'
+---
+type: 'conditional'
+data_type: 'syslog:comment'
+message:
+- '{message_body}'
+short_message:
+- '{message_body}'
+short_source: 'LOG'
+source: 'Log File'
 ---
 type: 'conditional'
 data_type: 'syslog:cron:entry'
@@ -1224,7 +1247,7 @@ enumeration_helpers:
     6: 'INFO'
     7: 'DEBUG'
 message:
-- '{severity_string}'
+- '{severity_string} '
 - '{hostname} '
 - '['
 - '{reporter}'
@@ -1232,7 +1255,7 @@ message:
 - '] {message_body}'
 separator: ''
 short_message:
-- '{severity_string}'
+- '{severity_string} '
 - '{hostname} '
 - '['
 - '{reporter}'

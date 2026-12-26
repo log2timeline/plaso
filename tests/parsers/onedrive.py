@@ -184,8 +184,8 @@ class OneDriveTest(test_lib.ParserTestCase):
         self.assertEqual(result[0], non_b64_token)
         self.assertEqual(result[1], bad_pad_len_token)
         self.assertEqual(result[2], non_aes_block_token)
-        self.assertEqual(result[3], f"{bad_pad_token:s}==")
-        self.assertEqual(result[4], f"{bad_utf16_token:s}==")
+        self.assertEqual(result[3], bad_pad_token)
+        self.assertEqual(result[4], bad_utf16_token)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -211,15 +211,19 @@ class OneDriveTest(test_lib.ParserTestCase):
 
         header = b"EBFGONED" + (b"\x00" * 248)
 
-        # Corrupted compressed stream -> ParseError.
+        # Corrupted compressed stream -> extraction warning.
         bad_gzip = header + parser.COMPRESSED_BLOCK_SIGNATURE + b"\xff\xff\xff"
-        with self.assertRaises(errors.ParseError):
-            parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_gzip))
+        parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_gzip))
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
-        # Invalid data block signature -> ParseError.
+        # Invalid data block signature -> extraction warning.
         bad_sig = header + (b"\x00" * 16)
-        with self.assertRaises(errors.ParseError):
-            parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_sig))
+        parser.ParseFileEntry(parser_mediator, _MakeFileEntry(bad_sig))
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
         # Valid uncompressed block + trailing corrupt block header + keystore.
         code_filename = b"test.cpp"
@@ -280,7 +284,63 @@ class OneDriveTest(test_lib.ParserTestCase):
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 2)
+        self.assertEqual(number_of_warnings, 4)
+
+        # Oversized file, invalid keystore JSON/key/base64/length, and negative
+        # raw_parameters_size.
+        class _LargeFileEntry:
+            """File entry stub exceeding _MAXIMUM_FILE_SIZE."""
+
+            size = parser._MAXIMUM_FILE_SIZE + 1
+
+            def GetFileObject(self):
+                """Returns None."""
+                return None
+
+        parser.ParseFileEntry(parser_mediator, _LargeFileEntry())
+
+        class _NoFileObjectEntry:
+            """File entry stub returning None from GetFileObject."""
+
+            name = "empty.keystore"
+            size = 10
+
+            def GetFileObject(self):
+                """Returns None."""
+                return None
+
+        self.assertEqual(parser._ParseObfuscatedStringMap(_NoFileObjectEntry()), {})
+        self.assertIsNone(
+            parser._ParseGeneralKeyStore(_NoFileObjectEntry(), parser_mediator)
+        )
+        parser.ParseFileEntry(parser_mediator, _NoFileObjectEntry())
+
+        for bad_keystore in (
+            b"{not-json",
+            b"[{}]",
+            b'[{"Key": "!!!bad-base64!!!"}]',
+            json.dumps([{"Key": base64.b64encode(b"short").decode("ascii")}]).encode(
+                "utf-8"
+            ),
+        ):
+            ks_entry = _MakeFileEntry(
+                header + (b"\x00" * 16), keystore_content=bad_keystore
+            )
+            ks_file = ks_entry.GetParentFileEntry().GetSubFileEntryByName(
+                "general.keystore"
+            )
+            self.assertIsNone(parser._ParseGeneralKeyStore(ks_file, parser_mediator))
+
+        # Negative raw_parameters_size (header.data_size < odl_data_block size).
+        neg_block_header = struct.pack(
+            "<QQII16sIIII", 0xFFEEDDCC, 1669333308678, 0, 0, b"\x00" * 16, 0, 0, 1, 0
+        )
+        parser.ParseFileEntry(
+            parser_mediator, _MakeFileEntry(header + neg_block_header + odl_block)
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 10
+        )
 
     def testParse(self):
         """Tests the Parse function."""

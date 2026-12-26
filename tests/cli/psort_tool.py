@@ -389,11 +389,8 @@ Test argument parser.
         self.assertFalse(result)
 
         output = output_writer.ReadOutput()
-        self.assertTrue(
-            output.startswith(
-                "ERROR: Output format: dynamic requires an output file\n\nusage: "
-            )
-        )
+        self.assertTrue(output.startswith("ERROR: Missing storage file option.\n"))
+
         result = test_tool.ParseArguments(["-o", "null"])
         self.assertFalse(result)
 
@@ -401,6 +398,16 @@ Test argument parser.
         self.assertTrue(output.startswith("ERROR: Missing storage file option.\n"))
 
         test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        result = test_tool.ParseArguments([test_file_path])
+        self.assertFalse(result)
+
+        output = output_writer.ReadOutput()
+        self.assertTrue(
+            output.startswith(
+                "ERROR: Output format: dynamic requires an output file\n\nusage: "
+            )
+        )
+
         result = test_tool.ParseArguments(
             ["-o", "null", "--worker_timeout", "0", test_file_path]
         )

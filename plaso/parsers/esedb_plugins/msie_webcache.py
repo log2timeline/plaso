@@ -287,8 +287,10 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
                 or container_name.startswith("MSHist")
             ):
                 url = record_values.get("Url", "")
-                # Ignore a URL that start with a binary value.
-                if ord(url[0]) < 0x20 or ord(url[0]) == 0x7F:
+                # Ignore a URL that starts with a binary value or is non-string.
+                if not isinstance(url, str) or (
+                    url and (ord(url[0]) < 0x20 or ord(url[0]) == 0x7F)
+                ):
                     url = None
 
                 request_headers = record_values.get("RequestHeaders")
@@ -344,7 +346,7 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
         Returns:
           str: the decoded binary string or None if not available.
         """
-        if raw_cookie is not None:
+        if isinstance(raw_cookie, bytes):
             try:
                 string_value = raw_cookie.decode("utf-8")
                 return string_value.rstrip("\x00")
@@ -364,7 +366,7 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
           str: the hexadecimal formatted binary string or None if not available.
         """
         cookie_hash = record_values.get(value_name)
-        if cookie_hash is not None:
+        if isinstance(cookie_hash, bytes):
             return cookie_hash.hex()
         return None
 
@@ -459,7 +461,13 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
             container_identifier = record_values.get("ContainerId")
             container_name = record_values.get("Name")
 
-            if not container_identifier or not container_name:
+            if (
+                not isinstance(container_identifier, int)
+                or isinstance(container_identifier, bool)
+                or not container_identifier
+                or not isinstance(container_name, str)
+                or not container_name
+            ):
                 continue
 
             if container_name in self._IGNORED_CONTAINER_NAMES:

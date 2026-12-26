@@ -140,6 +140,27 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 1)
 
+    def testGetZSTDFrameContentSize(self):
+        """Tests ZSTD frame header size validation rejects bombs and streaming."""
+        parser = systemd_journal.SystemdJournalParser()
+
+        # Valid single-segment ZSTD frame declaring 10 bytes.
+        self.assertEqual(
+            parser._GetZSTDFrameContentSize(b"\x28\xb5\x2f\xfd\x20\x0a", 0), 10
+        )
+
+        # Streaming ZSTD frame (fcs_flag=0, single_segment=0) lacks content size.
+        with self.assertRaises(errors.ParseError):
+            parser._GetZSTDFrameContentSize(b"\x28\xb5\x2f\xfd\x00\x00", 0)
+
+        # Oversized ZSTD frame declaring 1 GiB (fcs_flag=2, single_segment=1).
+        oversized_header = b"\x28\xb5\x2f\xfd\xa0" + (1024 * 1024 * 1024).to_bytes(
+            4, "little"
+        )
+        self.assertGreater(
+            parser._GetZSTDFrameContentSize(oversized_header, 0), 64 * 1024 * 1024
+        )
+
     def testParse(self):
         """Tests the Parse function."""
         parser = systemd_journal.SystemdJournalParser()

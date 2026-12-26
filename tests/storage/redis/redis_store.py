@@ -309,8 +309,16 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
 
             # Test non-schema EventData container with and without stream identifier.
             event_data = events.EventData(data_type="test:event")
-            event_data.SetEventDataStreamIdentifier(event_data_stream.GetIdentifier())
+            stream_identifier = event_data_stream.GetIdentifier()
+            event_data.SetEventDataStreamIdentifier(stream_identifier)
             test_store._WriteNewAttributeContainer(event_data)
+            self.assertEqual(
+                event_data.GetEventDataStreamIdentifier(), stream_identifier
+            )
+            test_store._WriteExistingAttributeContainer(event_data)
+            self.assertEqual(
+                event_data.GetEventDataStreamIdentifier(), stream_identifier
+            )
 
             number_of_containers = test_store.GetNumberOfAttributeContainers(
                 event_data.CONTAINER_TYPE

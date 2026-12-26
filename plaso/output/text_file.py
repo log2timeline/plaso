@@ -202,6 +202,17 @@ class SortedTextFileOutputModule(TextFileOutputModule):
             output_mediator, event, event_data, event_data_stream, event_tag
         )
 
+    def _GetPrimarySortKey(self, field_values):
+        """Retrieves the primary sort key for flushing the sorted strings heap.
+
+        Args:
+          field_values (dict[str, str]): output field values per name.
+
+        Returns:
+          object: primary sort key or None if not available.
+        """
+        return field_values.get(self._SORT_KEY_FIELD_NAMES[0])
+
     def WriteFieldValues(self, output_mediator, field_values):
         """Writes field values to the output.
 
@@ -210,7 +221,14 @@ class SortedTextFileOutputModule(TextFileOutputModule):
               modules and other components, such as storage and dfVFS.
           field_values (dict[str, str]): output field values per name.
         """
-        primary_sort_key = field_values.get(self._SORT_KEY_FIELD_NAMES[0])
+        primary_sort_key = self._GetPrimarySortKey(field_values)
+        if primary_sort_key is None:
+            self._FlushSortedStringsHeap()
+            output_text = self._GetString(output_mediator, field_values)
+            if output_text:
+                self.WriteText(output_text)
+            return
+
         if self._last_primary_sort_key is None:
             self._last_primary_sort_key = primary_sort_key
 
@@ -219,6 +237,7 @@ class SortedTextFileOutputModule(TextFileOutputModule):
             or self._sorted_strings_heap.IsFull()
         ):
             self._FlushSortedStringsHeap()
+            self._last_primary_sort_key = primary_sort_key
 
         output_text = self._GetString(output_mediator, field_values)
         if output_text:

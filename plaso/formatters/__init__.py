@@ -4,6 +4,7 @@ from plaso.formatters import chrome
 from plaso.formatters import chrome_preferences
 from plaso.formatters import file_system
 from plaso.formatters import firefox
+from plaso.formatters import ganalytics
 from plaso.formatters import msie_zones
 from plaso.formatters import msiecf
 from plaso.formatters import shell_items

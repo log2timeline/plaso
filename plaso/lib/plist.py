@@ -1,6 +1,8 @@
 """The plist file object."""
 
+import binascii
 import plistlib
+from xml.parsers import expat
 
 
 class PlistFile:
@@ -36,15 +38,14 @@ class PlistFile:
             elif isinstance(key, list):
                 try:
                     list_index = int(path_segment, 10)
-                except ValueError:
+                    key = key[list_index]
+                except (IndexError, ValueError):
                     return None
-
-                key = key[list_index]
 
             else:
                 return None
 
-            if not key:
+            if key is None:
                 return None
 
         return key
@@ -61,5 +62,12 @@ class PlistFile:
         try:
             self.root_key = plistlib.load(file_object)
 
-        except plistlib.InvalidFileException as exception:
+        except (
+            AttributeError,
+            binascii.Error,
+            expat.ExpatError,
+            LookupError,
+            plistlib.InvalidFileException,
+            ValueError,
+        ) as exception:
             raise OSError(exception)

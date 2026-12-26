@@ -102,19 +102,11 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
                 self._CreateFileObject("Preferences", b"{not valid json"),
             )
 
-        # OSError from json.loads -> WrongParser.
-        def _FailJsonLoads(unused_content):
-            raise OSError("read error")
-
-        original_json_loads = json.loads
-        try:
-            json.loads = _FailJsonLoads
-            with self.assertRaises(errors.WrongParser):
-                parser.ParseFileObject(
-                    parser_mediator, self._CreateFileObject("Preferences", b"{}")
-                )
-        finally:
-            json.loads = original_json_loads
+        # Non-dict JSON root -> WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("Preferences", b"[1, 2]")
+            )
 
         # Missing required keys -> WrongParser.
         with self.assertRaises(errors.WrongParser):
@@ -178,6 +170,45 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 3)
+
+        # Non-dict JSON root raises WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("Preferences", b"[1, 2]")
+            )
+
+        # Non-numeric timestamps and non-dict extension/profile entries.
+        bad_prefs = json.dumps(
+            {
+                "browser": {"last_clear_browsing_data_time": "not_an_int"},
+                "extensions": {
+                    "autoupdate": {
+                        "last_check": "bad_last",
+                        "next_check": "bad_next",
+                    },
+                    "settings": {
+                        "non_dict_ext": "bad",
+                        "bad_manifest": {
+                            "install_time": "13000000000000000",
+                            "manifest": "not_a_dict",
+                        },
+                    },
+                },
+                "profile": {
+                    "content_settings": {
+                        "exceptions": {
+                            "notifications": {"https://bad.example,*": "not_a_dict"}
+                        }
+                    }
+                },
+            }
+        ).encode("utf-8")
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("Preferences", bad_prefs)
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 7
+        )
 
 
 if __name__ == "__main__":

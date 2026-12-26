@@ -262,6 +262,15 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertNotIn("artifact1", matches)
         self.assertNotIn("artifact2", matches)
 
+        # Non-directory artifact must not match child paths, whereas trailing
+        # separator directory artifact must.
+        trie = artifacts_trie.ArtifactsTrie()
+        trie.AddPath("etc_exact", "/etc", "/")
+        trie.AddPath("etc_dir", "/etc/", "/")
+        matches = trie.GetMatchingArtifacts("/etc/passwd", "/")
+        self.assertNotIn("etc_exact", matches)
+        self.assertIn("etc_dir", matches)
+
 
 if __name__ == "__main__":
     unittest.main()

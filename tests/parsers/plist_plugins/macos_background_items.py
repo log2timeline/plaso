@@ -135,13 +135,6 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ParseBookmarkData(bad_toc, event_data)
 
-        # Test _ParseIntegersArray with two int32 records.
-        records_stream = struct.pack("<IIi", 4, 0x00000303, 42) + struct.pack(
-            "<IIi", 4, 0x00000303, 99
-        )
-        integers = plugin._ParseIntegersArray(records_stream, 0, [0, 12])
-        self.assertEqual(integers, [42, 99])
-
     def testParsePlistVariantsAndErrors(self):
         """Tests _ParsePlist for unsupported encoding, missing items, and v4+."""
         plugin = macos_background_items.MacOSBackgroundItemsPlistPlugin()
@@ -215,6 +208,52 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         )
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.assertEqual(event_data.name, "TestApp")
+
+        # Unexpected decoded root / container / item types produce warnings or skip.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(["not-a-dict"])
+        plugin._ParsePlist(parser_mediator, top_level={})
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Non-list allContainers and non-dict container entries.
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(
+            {"backgroundItems": {"allContainers": "bad"}}
+        )
+        plugin._ParsePlist(parser_mediator, top_level={})
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(
+            {"backgroundItems": {"allContainers": ["not-a-dict"]}}
+        )
+        plugin._ParsePlist(parser_mediator, top_level={})
+
+        # Non-dict itemsByUserIdentifier, non-list user container, non-dict item.
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(
+            {"store": {"itemsByUserIdentifier": "bad"}}
+        )
+        plugin._ParsePlist(parser_mediator, top_level={})
+        plugin._decoder = _FakeNSKeyedArchiverDecoder(
+            {"store": {"itemsByUserIdentifier": {"501": "bad", "502": ["bad"]}}}
+        )
+        plugin._ParsePlist(parser_mediator, top_level={})
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # RuntimeError from NSKeyedArchiver decoder emits warning.
+        class _FailingDecoder(_FakeNSKeyedArchiverDecoder):
+            """Decoder stub that raises RuntimeError."""
+
+            def Decode(self, unused_plist_object):
+                """Raises RuntimeError."""
+                raise RuntimeError("corrupt archive")
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        plugin._decoder = _FailingDecoder({})
+        plugin._ParsePlist(parser_mediator, top_level={})
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
 
 if __name__ == "__main__":

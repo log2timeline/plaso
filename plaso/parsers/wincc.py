@@ -82,9 +82,14 @@ class SIMATICLogParser(interface.FileObjectParser):
         """
         number_of_values = len(values)
         if number_of_values < 2:
-            raise errors.WrongParser(
+            if line_number < 3:
+                raise errors.WrongParser(
+                    f"Expected at least two values on line {line_number:d}"
+                )
+            parser_mediator.ProduceWarning(
                 f"Expected at least two values on line {line_number:d}"
             )
+            return
 
         # The first lines seem to  always follow the following format:
         #
@@ -154,9 +159,47 @@ class SIMATICLogParser(interface.FileObjectParser):
                 f"unable to read line: {line_number:d} with error: {exception!s}"
             )
 
+        pending_header_lines = []
+
         while line:
             values = line.split(self.DELIMITER)
-            self._ParseValues(parser_mediator, line_number, values)
+            if line_number < 3:
+                if len(values) < 2:
+                    raise errors.WrongParser(
+                        f"Expected at least two values on line {line_number:d}"
+                    )
+                if line_number == 0 and not values[1].endswith(
+                    self._EXPECTED_FIRST_LINE_STRING
+                ):
+                    raise errors.WrongParser(
+                        f"Expected first line to end with: "
+                        f'"{self._EXPECTED_FIRST_LINE_STRING:s}"'
+                    )
+                if (
+                    line_number == 1
+                    and values[1].find(self._EXPECTED_SECOND_LINE_STRING) < 0
+                ):
+                    raise errors.WrongParser(
+                        f"Expected second line to contain: "
+                        f'"{self._EXPECTED_SECOND_LINE_STRING:s}"'
+                    )
+                if (
+                    line_number == 2
+                    and values[1].find(self._EXPECTED_THIRD_LINE_STRING) < 0
+                ):
+                    raise errors.WrongParser(
+                        f"Expected third line to contain: "
+                        f'"{self._EXPECTED_THIRD_LINE_STRING:s}"'
+                    )
+                pending_header_lines.append((line_number, values))
+                if line_number == 2:
+                    for header_line_number, header_values in pending_header_lines:
+                        self._ParseValues(
+                            parser_mediator, header_line_number, header_values
+                        )
+                    pending_header_lines = []
+            else:
+                self._ParseValues(parser_mediator, line_number, values)
 
             try:
                 line_number += 1
@@ -166,6 +209,9 @@ class SIMATICLogParser(interface.FileObjectParser):
                     f"unable to read line: {line_number:d} with error: {exception!s}"
                 )
                 break
+
+        if pending_header_lines:
+            raise errors.WrongParser("Incomplete SIMATIC log file header.")
 
 
 class WinCCSysLogParser(interface.FileObjectParser):
@@ -207,6 +253,7 @@ class WinCCSysLogParser(interface.FileObjectParser):
                 raise errors.WrongParser(warning_message)
 
             parser_mediator.ProduceWarning(warning_message)
+            return
 
         event_data = WinCCSysLogEventData()
 
@@ -289,24 +336,16 @@ class WinCCSysLogParser(interface.FileObjectParser):
         if first_line:
             if not hostname or len(hostname) > 16:
                 warning_message = (
-                    f'Unsupported hostname: "{hostname!s}" on line: {line_number:d} '
-                    f"with error: {exception!s}"
+                    f'Unsupported hostname: "{hostname!s}" on line: {line_number:d}'
                 )
-                if first_line:
-                    raise errors.WrongParser(warning_message)
-
-                parser_mediator.ProduceWarning(warning_message)
+                raise errors.WrongParser(warning_message)
 
             for character in self._DISALLOWED_HOSTNAME_CHARS:
                 if character in hostname:
                     warning_message = (
-                        f'Unsupported hostname: "{hostname!s}" on line: '
-                        f"{line_number:d} with error: {exception!s}"
+                        f'Unsupported hostname: "{hostname!s}" on line: {line_number:d}'
                     )
-                    if first_line:
-                        raise errors.WrongParser(warning_message)
-
-                    parser_mediator.ProduceWarning(warning_message)
+                    raise errors.WrongParser(warning_message)
 
         event_data.log_hostname = hostname
 
@@ -355,7 +394,14 @@ class WinCCSysLogParser(interface.FileObjectParser):
                 # It seems that sometimes WinCC logs will end with a line starting like
                 # this, with the name of the next log file, but this is not always the
                 # case though.
-                line = line_reader.readline().strip()
+                try:
+                    line = line_reader.readline().strip()
+                except UnicodeDecodeError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to read line: {line_number:d} with error: "
+                        f"{exception!s}"
+                    )
+                    break
                 continue
 
             values = line.split(self.DELIMITER)

@@ -294,20 +294,15 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(parser._stack), 3)
         self.assertEqual(binary_expression.args, [])
 
-    def testCombineParenthesis(self):
-        """Tests the _CombineParenthesis function."""
+    def testParseUnmatchedParenthesis(self):
+        """Tests Parse rejects standalone or unmatched parentheses."""
         parser = expression_parser.EventFilterExpressionParser()
-        parser._Reset()
 
-        parser._CombineParenthesis()
+        with self.assertRaises(errors.ParseError):
+            parser.Parse("(")
 
-        parser._AddBracketOpen()
-        parser._AddBinaryOperator(string="&&")
-        parser._AddBracketClose()
-        self.assertEqual(len(parser._stack), 3)
-
-        parser._CombineParenthesis()
-        self.assertEqual(len(parser._stack), 1)
+        with self.assertRaises(errors.ParseError):
+            parser.Parse(")")
 
     def testGetNextToken(self):
         """Tests the _GetNextToken function."""
@@ -645,6 +640,18 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.ParseError):
             parser.Parse(r"a is '\x80'")
+
+    def testParseOperatorPrecedenceWithParentheses(self):
+        """Tests AND/OR precedence with parenthesized right-hand operands."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("a == 1 or b == 2 and (c == 3 or d == 4)")
+        self.assertEqual(expression.operator, "or")
+        self.assertEqual(expression.args[0].attribute, "a")
+        self.assertEqual(expression.args[1].operator, "and")
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse('data_type is "fs:stat" and filename contains PATH()')
 
     def testParseWithEvents(self):
         """Tests the Parse function with events."""

@@ -2,6 +2,7 @@
 
 import re
 import zipfile
+import zlib
 
 from xml.parsers import expat
 
@@ -113,14 +114,15 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
             "author",
             "dig_sig",
             "last_saved_by",
-            "shared_doc",
             "template",
         ]
     )
 
     _BOOLEAN_VALUE_NAMES = frozenset(
-        ["hyperlinks_changed", "links_up_to_date", "scale_crop"]
+        ["hyperlinks_changed", "links_up_to_date", "scale_crop", "shared_doc"]
     )
+
+    _MAXIMUM_XML_FILE_SIZE = 50 * 1024 * 1024
 
     _INTEGER_VALUE_NAMES = frozenset(
         [
@@ -180,9 +182,12 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
             if not xml_element.text:
                 continue
 
-            # The property name is formatted as: {URL}name
+            # The property name is formatted as: {URL}name or name
             # For example: {http://purl.org/dc/terms/}modified
-            _, _, name = xml_element.tag.partition("}")
+            if "}" in xml_element.tag:
+                _, _, name = xml_element.tag.partition("}")
+            else:
+                name = xml_element.tag
 
             # Do not including the 'lpstr' attribute because it is very verbose.
             if name == "lpstr":
@@ -276,9 +281,32 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
             type_attribute = xml_element.get("Type")
             if "properties" in repr(type_attribute):
                 target_attribute = xml_element.get("Target")
-                property_files.append(target_attribute)
+                if target_attribute:
+                    property_files.append(target_attribute)
 
         return property_files
+
+    def _ReadZIPFileMember(self, zip_file, path):
+        """Reads a member from a ZIP file with a size cap.
+
+        Args:
+          zip_file (zipfile.ZipFile): ZIP file.
+          path (str): member path inside the ZIP file.
+
+        Returns:
+          bytes: member data.
+
+        Raises:
+          ValueError: if the member exceeds the maximum allowed uncompressed size.
+        """
+        with zip_file.open(path) as member_file:
+            data = member_file.read(self._MAXIMUM_XML_FILE_SIZE + 1)
+        if len(data) > self._MAXIMUM_XML_FILE_SIZE:
+            raise ValueError(
+                f"XML member: {path:s} exceeds maximum size of "
+                f"{self._MAXIMUM_XML_FILE_SIZE:d} bytes"
+            )
+        return data
 
     def _ParseZIPFile(self, parser_mediator, zip_file):
         """Parses an OXML file-like object.
@@ -291,18 +319,21 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
                in czip.py.
         """
         try:
-            xml_data = zip_file.read("_rels/.rels")
+            xml_data = self._ReadZIPFileMember(zip_file, "_rels/.rels")
             property_files = self._ParseRelationshipsXMLFile(xml_data)
         except (
             IndexError,
             KeyError,
             LookupError,
+            NotImplementedError,
             OSError,
             OverflowError,
+            RuntimeError,
             ValueError,
             ElementTree.ParseError,
             expat.ExpatError,
             zipfile.BadZipfile,
+            zlib.error,
         ) as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to parse relationships XML file: _rels/.rels with error: "
@@ -315,7 +346,7 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
 
         for path in property_files:
             try:
-                xml_data = zip_file.read(path)
+                xml_data = self._ReadZIPFileMember(zip_file, path)
                 properties, properties_corrupted = self._ParsePropertiesXMLFile(
                     parser_mediator, xml_data
                 )
@@ -323,12 +354,15 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
                 IndexError,
                 KeyError,
                 LookupError,
+                NotImplementedError,
                 OSError,
                 OverflowError,
+                RuntimeError,
                 ValueError,
                 ElementTree.ParseError,
                 expat.ExpatError,
                 zipfile.BadZipfile,
+                zlib.error,
             ) as exception:
                 parser_mediator.ProduceWarning(
                     f"Unable to parse properties XML file: {path:s} with error: "

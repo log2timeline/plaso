@@ -119,6 +119,18 @@ class _FakeRedisClient:
         """
         return self.keys_result
 
+    def scan_iter(self, match=None):
+        """Iterates over keys matching a pattern.
+
+        Args:
+          match (Optional[str]): key match pattern.
+
+        Yields:
+          bytes: configured keys.
+        """
+        _ = match
+        yield from self.keys_result
+
 
 class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
     """Tests for the task-based multi-process processing engine."""

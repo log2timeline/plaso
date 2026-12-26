@@ -28,10 +28,6 @@ class SampleFileProfilerTest(shared_test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
-    def testIsSupported(self):
-        """Tests the IsSupported function."""
-        self.assertTrue(profilers.SampleFileProfiler.IsSupported())
-
     def testStartStop(self):
         """Tests the Start and Stop functions."""
         profiling_configuration = configurations.ProfilingConfiguration()

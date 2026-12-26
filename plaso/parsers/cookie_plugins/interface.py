@@ -121,8 +121,14 @@ class BaseCookiePlugin(plugins.BasePlugin):
 
         if cookie_name != self.COOKIE_NAME:
             raise errors.WrongPlugin(
-                f"Plugin: {self.NAME:s} does not support: {cookie_name:s}"
+                f"Plugin: {self.NAME:s} does not support: {cookie_name!s}"
             )
+
+        if isinstance(cookie_data, bytes):
+            cookie_data = cookie_data.decode("utf-8", errors="backslashreplace")
+        elif not isinstance(cookie_data, str):
+            cookie_data_type = type(cookie_data).__name__
+            raise ValueError(f"Unsupported cookie data type: {cookie_data_type:s}.")
 
         # This will raise if unhandled keyword arguments are passed.
         super().Process(parser_mediator)

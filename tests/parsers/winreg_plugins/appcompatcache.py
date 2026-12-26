@@ -1666,15 +1666,24 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         )
         entry_8 = b"00ts" + struct.pack("<II", 0, len(entry_8_body)) + entry_8_body
         parsed_8 = plugin._ParseCachedEntry8(entry_8, 0)
-        self.assertIsNotNone(parsed_8.data)
+        self.assertEqual(parsed_8.data, b"DATA")
 
-        # _ParseCachedEntry10 errors.
+        # _ParseCachedEntry10 errors and non-empty data at non-zero offset.
         with self.assertRaises(errors.ParseError):
             plugin._ParseCachedEntry10(b"\x01", 0)
         with self.assertRaises(errors.ParseError):
             plugin._ParseCachedEntry10(b"XXXX" + b"\x00" * 8, 0)
         with self.assertRaises(errors.ParseError):
             plugin._ParseCachedEntry10(b"10ts" + b"\x00" * 8, 0)
+        entry_10_body = (
+            struct.pack("<H", 4)
+            + "a\x00".encode("utf-16-le")
+            + struct.pack("<QI", 0, 4)
+            + b"DATA"
+        )
+        entry_10 = b"10ts" + struct.pack("<II", 0, len(entry_10_body)) + entry_10_body
+        parsed_10 = plugin._ParseCachedEntry10(b"\x00" * 16 + entry_10, 16)
+        self.assertEqual(parsed_10.data, b"DATA")
 
         # _ParseHeader errors.
         with self.assertRaises(errors.ParseError):
@@ -1723,18 +1732,34 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         storage_writer = self._ParseKeyWithPlugin(header_only_key, plugin)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
-        # Missing cached entry data type map raises ParseError.
+        # Missing cached entry data type map produces warning without raising.
         vista_key = self._CreateTestKey(
             "2015-06-15 11:53:37.043061", self._TEST_DATA_VISTA
         )
         missing_map_plugin = _TestAppCompatCacheMissingMapPlugin()
-        with self.assertRaises(errors.ParseError):
-            self._ParseKeyWithPlugin(vista_key, missing_map_plugin)
+        storage_writer = self._ParseKeyWithPlugin(vista_key, missing_map_plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
         # Vista format dispatch through ExtractEvents.
         vista_plugin = _TestAppCompatCacheVistaPlugin()
         storage_writer = self._ParseKeyWithPlugin(vista_key, vista_plugin)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+
+        # Truncated signature (<4 bytes), truncated header, truncated entry data,
+        # and ParseError in _GetCachedEntryDataTypeMap all emit warnings cleanly.
+        for bad_data in (
+            b"\x01\x02",
+            b"\xfe\x0f\xdc\xba\x01",
+            b"\xfe\x0f\xdc\xba\x00\x00\x00\x00\x01\x02",
+            self._TEST_DATA_10[:56],
+        ):
+            bad_key = self._CreateTestKey("2015-06-15 11:53:37.043061", bad_data)
+            sw = self._ParseKeyWithPlugin(bad_key, plugin)
+            self.assertGreaterEqual(
+                sw.GetNumberOfAttributeContainers("extraction_warning"), 1
+            )
 
 
 if __name__ == "__main__":

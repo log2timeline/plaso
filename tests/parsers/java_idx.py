@@ -167,17 +167,19 @@ class IDXTest(test_lib.ParserTestCase):
         self.assertEqual(event_data.idx_version, 603)
         self.assertIsNotNone(event_data.expiration_time)
 
-        # Truncated HTTP header emits warning before hitting unbound downloaded_time.
+        # Truncated HTTP header emits warning and leaves downloaded_time as None.
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
         file_object = self._CreateFileObject(
             "trunc_hdr.idx", prefix_603 + section2_603 + b"\x00\x05ab"
         )
-        with self.assertRaises(UnboundLocalError):
-            parser.ParseFileObject(parser_mediator, file_object)
+        parser.ParseFileObject(parser_mediator, file_object)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.downloaded_time)
 
         # Defensive else branches for unexpected format version.
         test_parser = _TestJavaIDXParser()

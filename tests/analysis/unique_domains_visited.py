@@ -87,6 +87,25 @@ class UniqueDomainsPluginTest(test_lib.AnalysisPluginTestCase):
         self.assertEqual(analysis_report.analysis_counter["fifthevent.com"], 1)
         self.assertEqual(analysis_report.analysis_counter["sixthevent.net"], 1)
 
+    def testExamineEventWithMalformedURL(self):
+        """Tests ExamineEvent ignores malformed URLs that fail urlparse."""
+        malformed_events = [
+            {
+                "_parser_chain": "sqlite/chrome_history",
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2015-01-01 01:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+                "url": "http://[invalid/",
+            }
+        ]
+        plugin = unique_domains_visited.UniqueDomainsVisitedPlugin()
+        storage_writer = self._AnalyzeEvents(malformed_events, plugin)
+
+        analysis_report = storage_writer.GetAttributeContainerByIndex(
+            reports.AnalysisReport.CONTAINER_TYPE, 0
+        )
+        self.assertEqual(len(analysis_report.analysis_counter), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

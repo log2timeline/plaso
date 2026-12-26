@@ -6,6 +6,9 @@ and the web reputation (network scan/filtering).
 Currently only the first log is supported.
 """
 
+import csv
+import itertools
+
 from dfdatetime import definitions as dfdatetime_definitions
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -111,23 +114,34 @@ class TrendMicroBaseParser(dsv_parser.DSVParser):
         Raises:
           WrongParser: if a log line cannot be parsed.
         """
-        for line in line_reader:
+        for line_index, line in enumerate(line_reader):
             stripped_line = line.strip()
+            if not stripped_line and line_index > 0:
+                continue
+
             values = stripped_line.split(self.DELIMITER)
             number_of_values = len(values)
             number_of_columns = len(self.COLUMNS)
 
             if number_of_values < self._MINIMUM_NUMBER_OF_COLUMNS:
-                raise errors.WrongParser(
+                message = (
                     f"Expected at least {self._MINIMUM_NUMBER_OF_COLUMNS:d} values, "
                     f"found {number_of_values:d}"
                 )
+                if line_index == 0:
+                    raise errors.WrongParser(message)
+                raise csv.Error(message)
+
             if number_of_values > number_of_columns:
-                raise errors.WrongParser(
+                message = (
                     f"Expected at most {number_of_columns:d} values, found "
                     f"{number_of_values:d}"
                 )
-            yield dict(zip(self.COLUMNS, values))
+                if line_index == 0:
+                    raise errors.WrongParser(message)
+                raise csv.Error(message)
+
+            yield dict(itertools.zip_longest(self.COLUMNS, values))
 
     def _ConvertToTimestamp(self, date, time):
         """Converts date and time strings into a timestamp.
@@ -197,7 +211,7 @@ class TrendMicroBaseParser(dsv_parser.DSVParser):
               bool: value to indicate the date and time value was corrupted.
         """
         timestamp = row.get("timestamp")
-        if timestamp is not None:
+        if timestamp:
             try:
                 timestamp = int(timestamp, 10)
             except (ValueError, TypeError):

@@ -74,13 +74,19 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
         if not iso8601_string:
             return None, False
 
+        if not isinstance(iso8601_string, str):
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s}"
+            )
+            return None, True
+
         try:
             # Note that Microsoft (Office) 365 audit log uses seconds precision.
             date_time = dfdatetime_time_elements.TimeElements()
             date_time.CopyFromStringISO8601(iso8601_string)
         except ValueError as exception:
             parser_mediator.ProduceWarning(
-                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string:s} "
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s} "
                 f"with error: {exception!s}"
             )
             return None, True
@@ -134,7 +140,11 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
         organization_identifier = self._GetJSONValue(json_dict, "OrganizationId")
         creation_time = self._GetJSONValue(json_dict, "CreationTime")
 
-        if None in (audit_record_identifier, creation_time, organization_identifier):
+        if None in (
+            audit_record_identifier,
+            creation_time,
+            organization_identifier,
+        ) or not isinstance(creation_time, str):
             return False
 
         date_time = dfdatetime_time_elements.TimeElements()

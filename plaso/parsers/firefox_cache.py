@@ -95,10 +95,11 @@ class BaseFirefoxCacheParser(interface.FileObjectParser):
         try:
             header_string = http_headers_data.decode("ascii")
         except UnicodeDecodeError:
-            parser_mediator.ProduceWarning(
-                "unable to decode HTTP headers as ASCII. Unsupported code points are "
-                "escaped."
-            )
+            if parser_mediator:
+                parser_mediator.ProduceWarning(
+                    "unable to decode HTTP headers as ASCII. Unsupported code points "
+                    "are escaped."
+                )
             header_string = http_headers_data.decode("ascii", errors="backslashreplace")
             corrupted = True
 
@@ -236,7 +237,7 @@ class FirefoxCacheParser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper)
 
                 return self.FIREFOX_CACHE_CONFIG(block_size, offset)
 
-            except OSError:
+            except (OSError, errors.ParseError):
                 logger.debug(
                     f"[{self.NAME:s}] {display_name:s}:{offset:d}: Invalid record."
                 )
@@ -365,6 +366,7 @@ class FirefoxCacheParser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper)
         return (
             cache_entry_header.request_size > 0
             and cache_entry_header.request_size < self._MAXIMUM_URL_LENGTH
+            and cache_entry_header.information_size < self._MAXIMUM_URL_LENGTH * 16
             and cache_entry_header.major_format_version == 1
             and cache_entry_header.last_fetched_time > 0
             and cache_entry_header.fetch_count > 0
@@ -402,8 +404,8 @@ class FirefoxCacheParser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper)
                     firefox_config.block_size,
                 )
 
-            except OSError:
-                file_offset = file_object.get_offset() - self._MINIMUM_BLOCK_SIZE
+            except (OSError, errors.ParseError):
+                file_offset = file_object.get_offset() - firefox_config.block_size
                 logger.debug(
                     f"[{self.NAME:s}] Invalid cache record in file: {display_name:s} "
                     f"at offset: 0x{file_offset:08x}."

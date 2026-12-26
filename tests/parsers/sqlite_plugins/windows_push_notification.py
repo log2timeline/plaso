@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows 10 push notification SQLite database plugin."""
 
+import sqlite3
 import unittest
 
 from plaso.parsers.sqlite_plugins import windows_push_notification
@@ -79,6 +80,32 @@ class WindowsPushNotificationPluginTest(test_lib.SQLitePluginTestCase):
                 self.assertFalse(getattr(event_data, "_corrupted"))
 
         self.assertGreater(number_of_notifications, 0)
+
+    def testParseNotificationRowInvalidPayloadAndType(self):
+        """Tests ParseNotificationRow with non-string PayloadType and bad UTF-8."""
+        plugin = windows_push_notification.WindowsPushNotificationPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        query = (
+            "SELECT Type, Payload, PayloadType, ArrivalTime, ExpiryTime, "
+            "BootId, PrimaryId, HandlerId FROM Notification"
+        )
+
+        with sqlite3.connect(":memory:") as connection:
+            connection.row_factory = sqlite3.Row
+            for payload_type, payload in ((123, b""), ("xml", b"bad\xff\xfepayload")):
+                row = connection.execute(
+                    "SELECT 'toast' AS Type, ? AS Payload, ? AS PayloadType, "
+                    "0 AS ArrivalTime, 0 AS ExpiryTime, 0 AS BootId, "
+                    "'app' AS PrimaryId, 1 AS HandlerId",
+                    (payload, payload_type),
+                ).fetchone()
+                plugin.ParseNotificationRow(parser_mediator, query, row)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
 
 if __name__ == "__main__":

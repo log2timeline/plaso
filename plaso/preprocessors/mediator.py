@@ -139,6 +139,9 @@ class PreprocessMediator:
         Raises:
           KeyError: if the Windows EventLog provider already exists.
         """
+        if not windows_eventlog_provider.log_sources:
+            return
+
         existing_provider = None
         provider_identifier = windows_eventlog_provider.identifier
         log_source = windows_eventlog_provider.log_sources[0]

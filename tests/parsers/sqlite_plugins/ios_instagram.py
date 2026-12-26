@@ -14,6 +14,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
     """Tests for the iOS Instagram SQLite database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function."""
         plugin = ios_instagram.IOSInstagramPlugin()
@@ -92,7 +94,6 @@ class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
 
     def testParseRowErrorPaths(self):
         """Tests _ParseMessagesRow and _ParseThreadsRow error paths."""
-        # pylint: disable=protected-access
         plugin = ios_instagram.IOSInstagramPlugin()
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
@@ -101,9 +102,9 @@ class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
         plain_bplist = plistlib.dumps(
             {"plain": "dict"}, fmt=plistlib.PlistFormat.FMT_BINARY
         )
-
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
+
         cursor = connection.cursor()
         cursor.execute("CREATE TABLE messages (message_id TEXT, archive BLOB)")
         cursor.execute("CREATE TABLE threads (thread_id TEXT, metadata BLOB)")
@@ -125,7 +126,6 @@ class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
                 ("t4", plain_bplist),
             ],
         )
-
         threads_query = "SELECT thread_id, metadata FROM threads"
         for row in cursor.execute(threads_query):
             plugin._ParseThreadsRow(parser_mediator, threads_query, row, cache=cache)
@@ -137,9 +137,87 @@ class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
         connection.close()
 
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
         # 4 warnings from messages + 3 warnings from threads (t1 returns silently).
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 7
+        )
+
+        # Exercise non-dict decoded structures and decoder RuntimeError.
+        class _StubDecoder:
+            """NSKeyedArchiver stub returning controlled values or raising."""
+
+            def __init__(self, decoded=None, raise_error=False):
+                """Initializes the stub decoder."""
+                self._decoded = decoded
+                self._raise_error = raise_error
+
+            def IsEncoded(self, unused_obj):
+                """Returns True."""
+                return True
+
+            def Decode(self, unused_obj):
+                """Returns decoded value or raises RuntimeError."""
+                if self._raise_error:
+                    raise RuntimeError("decode failed")
+                return self._decoded
+
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+
+        cursor = connection.cursor()
+        cursor.execute("SELECT 'm5' AS message_id, ? AS archive", (plain_bplist,))
+        message_row = cursor.fetchone()
+        cursor.execute("SELECT 't5' AS thread_id, ? AS metadata", (plain_bplist,))
+        thread_row = cursor.fetchone()
+        connection.close()
+
+        original_decoder = plugin._plist_decoder
+        try:
+            # Decoder raising RuntimeError.
+            plugin._plist_decoder = _StubDecoder(raise_error=True)
+            plugin._ParseMessagesRow(
+                parser_mediator, messages_query, message_row, cache=cache
+            )
+            plugin._ParseThreadsRow(
+                parser_mediator, threads_query, thread_row, cache=cache
+            )
+
+            # Non-dict decoded plist.
+            plugin._plist_decoder = _StubDecoder(decoded=["not-a-dict"])
+            plugin._ParseMessagesRow(
+                parser_mediator, messages_query, message_row, cache=cache
+            )
+            plugin._ParseThreadsRow(
+                parser_mediator, threads_query, thread_row, cache=cache
+            )
+
+            # Non-dict nested fields in message and non-dict user in thread.
+            plugin._plist_decoder = _StubDecoder(
+                decoded={
+                    "IGDirectPublishedMessageContent*content": {
+                        "IGDirectPublishedMessageMedia*media": "bad",
+                        "IGDirectThreadActivityAnnouncement*threadActivity": "bad",
+                    },
+                    "IGDirectPublishedMessageMetadata*metadata": "bad",
+                }
+            )
+            plugin._ParseMessagesRow(
+                parser_mediator, messages_query, message_row, cache=cache
+            )
+
+            plugin._plist_decoder = _StubDecoder(
+                decoded={"NSArray<IGUser *>*users": ["not-a-dict"]}
+            )
+            plugin._ParseThreadsRow(
+                parser_mediator, threads_query, thread_row, cache=cache
+            )
+        finally:
+            plugin._plist_decoder = original_decoder
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 11
         )
 
 

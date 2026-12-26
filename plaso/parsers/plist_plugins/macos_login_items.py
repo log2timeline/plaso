@@ -79,6 +79,11 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
         if record_header.record_size != len(alias_data):
             raise errors.ParseError("Unsupported alias record size")
 
+        if record_header.format_version != 3:
+            raise errors.ParseError(
+                f"Unsupported alias format version: {record_header.format_version:d}"
+            )
+
         # TODO: add format version 2 support, but need test data.
         data_type_map = self._GetDataTypeMap("alias_data_record_v3")
 
@@ -142,13 +147,23 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
         session_items = top_level.get("SessionItems")
-        if not session_items:
+        if not isinstance(session_items, dict):
             return
 
-        for custom_list_item in session_items.get("CustomListItems"):
-            alias_data = custom_list_item.get("Alias")
-            properties = custom_list_item.get("CustomItemProperties", {})
+        custom_list_items = session_items.get("CustomListItems")
+        if not isinstance(custom_list_items, list):
+            return
 
+        for custom_list_item in custom_list_items:
+            if not isinstance(custom_list_item, dict):
+                continue
+
+            alias_data = custom_list_item.get("Alias")
+            properties = custom_list_item.get("CustomItemProperties")
+            if not isinstance(properties, dict):
+                properties = {}
+
+            corrupted = False
             event_data = MacOSLoginItemEventData()
             event_data.name = custom_list_item.get("Name")
             event_data.hidden = properties.get(
@@ -156,9 +171,22 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
             )
 
             if alias_data is not None:
-                self._ParseAliasData(alias_data, event_data)
+                if not isinstance(alias_data, bytes):
+                    alias_data_type = type(alias_data).__name__
+                    parser_mediator.ProduceWarning(
+                        f"unsupported alias data type: {alias_data_type:s}"
+                    )
+                    corrupted = True
+                else:
+                    try:
+                        self._ParseAliasData(alias_data, event_data)
+                    except (ValueError, errors.ParseError) as exception:
+                        parser_mediator.ProduceWarning(
+                            f"unable to parse alias data with error: {exception!s}"
+                        )
+                        corrupted = True
 
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 plist.PlistParser.RegisterPlugin(MacOSLoginItemsPlistPlugin)

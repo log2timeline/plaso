@@ -67,7 +67,10 @@ class UTorrentBencodePlugin(interface.BencodePlugin):
         root_values = bencode_file.GetValues()
 
         for key, value in root_values.GetValues():
-            if not ".torrent" in key:
+            if parser_mediator.abort:
+                break
+
+            if ".torrent" not in key or not isinstance(value, dict):
                 continue
 
             torrent_values = bencode_parser.BencodeValues(value)
@@ -75,11 +78,13 @@ class UTorrentBencodePlugin(interface.BencodePlugin):
             seedtime = torrent_values.GetDecodedValue("seedtime")
 
             modification_times = []
-            for timestamp in torrent_values.GetDecodedValue("modtimes") or []:
-                # Ignore modification timestamps stored as 0.
-                if timestamp:
-                    date_time = dfdatetime_posix_time.PosixTime(timestamp=timestamp)
-                    modification_times.append(date_time)
+            modtimes = torrent_values.GetDecodedValue("modtimes")
+            if isinstance(modtimes, list):
+                for timestamp in modtimes:
+                    # Ignore modification timestamps stored as 0.
+                    if isinstance(timestamp, int) and timestamp:
+                        date_time = dfdatetime_posix_time.PosixTime(timestamp=timestamp)
+                        modification_times.append(date_time)
 
             event_data = UTorrentEventData()
             event_data.added_time = torrent_values.GetDateTimeValue("added_on")
@@ -88,7 +93,7 @@ class UTorrentBencodePlugin(interface.BencodePlugin):
             event_data.downloaded_time = torrent_values.GetDateTimeValue("completed_on")
             event_data.modification_times = modification_times or None
 
-            if seedtime is not None:
+            if isinstance(seedtime, int):
                 # Convert seconds to minutes.
                 event_data.seedtime, _ = divmod(seedtime, 60)
 

@@ -105,12 +105,14 @@ class WindowsProfilePathEnvironmentVariableArtifactPreprocessorPlugin(
 
         first_path_segment = value_data.split("\\")[0]
 
-        # If the first path segment does not starts with an environment variable or
+        # If the first path segment does not start with an environment variable or
         # is absolute, consider it to be a relative path and prefix it with the
         # ProfilesDirectory value.
-        if first_path_segment[0] == "%" and first_path_segment[-1] == "%":
+        if not first_path_segment:
             profile_path = value_data
-        elif not first_path_segment or first_path_segment[1:2] == ":\\":
+        elif first_path_segment[0] == "%" and first_path_segment[-1] == "%":
+            profile_path = value_data
+        elif len(first_path_segment) == 2 and first_path_segment[1] == ":":
             profile_path = value_data
         else:
             profile_path = "\\".join([profiles_directory.rstrip("\\"), value_data])
@@ -478,6 +480,12 @@ class WindowsEventLogPublishersPlugin(
             return
 
         log_source = registry_value.GetDataAsObject()
+        if not isinstance(log_source, str) or not log_source:
+            mediator.ProducePreprocessingWarning(
+                self.ARTIFACT_DEFINITION_NAME,
+                f"EventLog source missing for: {registry_key.name:s}",
+            )
+            return
 
         event_message_files = None
         registry_value = registry_key.GetValueByName("MessageFileName")
@@ -913,7 +921,7 @@ class WindowsServicesAndDriversPlugin(
         except KeyError:
             message = (
                 f"Unable to add Windows service configuration: "
-                f"{registry_value.name:s} artifact."
+                f"{registry_key.name:s} artifact."
             )
             mediator.ProducePreprocessingWarning(
                 self.ARTIFACT_DEFINITION_NAME,

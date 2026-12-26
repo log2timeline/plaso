@@ -11,9 +11,6 @@ class BinaryLineReader:
       end_of_line (bytes): byte sequence that separates lines from each other.
     """
 
-    # The size of the lines buffer.
-    _LINES_BUFFER_SIZE = 1024 * 1024
-
     # The maximum allowed size of the read buffer.
     MAXIMUM_READ_BUFFER_SIZE = 16 * 1024 * 1024
 
@@ -28,7 +25,6 @@ class BinaryLineReader:
         self._file_object = file_object
         self._file_object_size = file_object.get_size()
         self.end_of_line = end_of_line
-        self._end_of_line_length = len(self.end_of_line)
         self._lines = []
         self._lines_buffer = b""
         self._lines_buffer_offset = 0
@@ -87,48 +83,61 @@ class BinaryLineReader:
                 f"{self.MAXIMUM_READ_BUFFER_SIZE:d}"
             )
 
+        if size == 0:
+            return b""
+
         if not self._lines:
-            if self._lines_buffer_offset >= self._file_object_size:
-                return b""
-
-            read_size = size
-            if not read_size:
-                read_size = self.MAXIMUM_READ_BUFFER_SIZE
-
-            if self._lines_buffer_offset + read_size > self._file_object_size:
-                read_size = self._file_object_size - self._lines_buffer_offset
-
-            self._file_object.seek(self._lines_buffer_offset, os.SEEK_SET)
-            read_buffer = self._file_object.read(read_size)
-
-            self._lines_buffer_offset += len(read_buffer)
-
-            self._lines = read_buffer.split(self.end_of_line)
-            if self._lines_buffer:
-                self._lines[0] = b"".join([self._lines_buffer, self._lines[0]])
-
-            # The last element is empty or an incomplete line.
-            self._lines_buffer = self._lines.pop()
-
-            for index, line in enumerate(self._lines):
-                self._lines[index] = b"".join([line, self.end_of_line])
-
             if (
-                self._lines_buffer
+                not self._lines_buffer
                 and self._lines_buffer_offset >= self._file_object_size
             ):
-                self._lines.append(self._lines_buffer)
-                self._lines_buffer = b""
+                return b""
 
-            # Lines are consumed from the front, which is a constant time
-            # operation for a deque but linear in the number of lines for a list.
-            self._lines = collections.deque(self._lines)
+            if self._lines_buffer_offset < self._file_object_size:
+                read_size = size
+                if read_size is None:
+                    read_size = self.MAXIMUM_READ_BUFFER_SIZE
+
+                if self._lines_buffer_offset + read_size > self._file_object_size:
+                    read_size = self._file_object_size - self._lines_buffer_offset
+
+                self._file_object.seek(self._lines_buffer_offset, os.SEEK_SET)
+                read_buffer = self._file_object.read(read_size)
+
+                self._lines_buffer_offset += len(read_buffer)
+
+                if self._lines_buffer:
+                    read_buffer = b"".join([self._lines_buffer, read_buffer])
+                    self._lines_buffer = b""
+
+                self._lines = read_buffer.split(self.end_of_line)
+
+                # The last element is empty or an incomplete line.
+                self._lines_buffer = self._lines.pop()
+
+                for index, line in enumerate(self._lines):
+                    self._lines[index] = b"".join([line, self.end_of_line])
+
+                if (
+                    self._lines_buffer
+                    and self._lines_buffer_offset >= self._file_object_size
+                ):
+                    self._lines.append(self._lines_buffer)
+                    self._lines_buffer = b""
+
+                # Lines are consumed from the front, which is a constant time
+                # operation for a deque but linear in the number of lines for a list.
+                self._lines = collections.deque(self._lines)
 
         if not self._lines:
-            line = self._lines_buffer
-            self._lines_buffer = b""
+            if size is not None and len(self._lines_buffer) > size:
+                line = self._lines_buffer[:size]
+                self._lines_buffer = self._lines_buffer[size:]
+            else:
+                line = self._lines_buffer
+                self._lines_buffer = b""
 
-        elif not size or size >= len(self._lines[0]):
+        elif size is None or size >= len(self._lines[0]):
             line = self._lines.popleft()
 
         else:
@@ -206,7 +215,7 @@ class BinaryDSVReader:
         Yields:
           list(bytes): lines of encoded bytes.
         """
-        for line in self._line_reader.readlines():
+        for line in self._line_reader:
             fields = line.split(self._delimiter)
 
             # Strip off the end-of-line indicator, to match Python 2 CSV

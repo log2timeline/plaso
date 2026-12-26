@@ -279,6 +279,15 @@ class TextLogParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_event_data, 2)
 
+        # Enriched Linux audit logs contain 0x1d group separators and must not be
+        # rejected as binary by TextLogParser.
+        parser = text_parser.TextLogParser()
+        parser.EnablePlugins(["selinux"])
+        storage_writer = self._ParseFile(["audit_enriched.log"], parser)
+        self.assertGreater(
+            storage_writer.GetNumberOfAttributeContainers("event_data"), 0
+        )
+
     def testParseFileObjectWithUndecodableData(self):
         """Tests the ParseFileObject function with data that cannot be decoded."""
         text_parser.TextLogParser.RegisterPlugins([TestTextPlugin, OtherTestTextPlugin])

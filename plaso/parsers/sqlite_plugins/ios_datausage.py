@@ -1,5 +1,7 @@
 """SQLite parser plugin for iOS datausage.sqlite database files."""
 
+import math
+
 from plaso.containers import events
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
@@ -81,21 +83,41 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
         )
     ]
 
-    SCHEMAS = {
-        "ZLIVEUSAGE": (
-            "CREATE TABLE ZLIVEUSAGE ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
-            "Z_OPT INTEGER, ZKIND INTEGER, ZMETADATA INTEGER, ZTAG INTEGER, "
-            "ZHASPROCESS INTEGER, ZBILLCYCLEEND TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
-            "ZWIFIIN FLOAT, ZWIFIOUT FLOAT, ZWWANIN FLOAT, ZWWANOUT FLOAT )"
-        ),
-        "ZPROCESS": (
-            "CREATE TABLE ZPROCESS ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
-            "Z_OPT INTEGER, ZFIRSTTIMESTAMP TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
-            "ZBUNDLENAME VARCHAR, ZPROCNAME VARCHAR )"
-        ),
-    }
+    SCHEMAS = [
+        {
+            "ZLIVEUSAGE": (
+                "CREATE TABLE ZLIVEUSAGE ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
+                "Z_OPT INTEGER, ZKIND INTEGER, ZMETADATA INTEGER, ZTAG INTEGER, "
+                "ZHASPROCESS INTEGER, ZBILLCYCLEEND TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
+                "ZWIFIIN FLOAT, ZWIFIOUT FLOAT, ZWWANIN FLOAT, ZWWANOUT FLOAT )"
+            ),
+            "ZPROCESS": (
+                "CREATE TABLE ZPROCESS ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
+                "Z_OPT INTEGER, ZFIRSTTIMESTAMP TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
+                "ZBUNDLENAME VARCHAR, ZPROCNAME VARCHAR )"
+            ),
+        }
+    ]
 
     REQUIRES_SCHEMA_MATCH = False
+
+    @classmethod
+    def _ParseByteCount(cls, value):
+        """Converts a numeric byte count value to an integer.
+
+        Args:
+          value (object): column value.
+
+        Returns:
+          int: integer byte count or None if not a finite number.
+        """
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            return int(value)
+        return None
 
     # pylint: disable=unused-argument
     def ParseDatausageEventRow(self, parser_mediator, query, row, **unused_kwargs):
@@ -109,14 +131,21 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        wifi_in = self._GetRowValue(query_hash, row, "ZWIFIIN")
+        wifi_out = self._GetRowValue(query_hash, row, "ZWIFIOUT")
+        wireless_wan_in = self._GetRowValue(query_hash, row, "ZWWANIN")
+        wireless_wan_out = self._GetRowValue(query_hash, row, "ZWWANOUT")
+
         event_data = IOSDatausageEventData()
         event_data.bundle_identifier = self._GetRowValue(query_hash, row, "ZBUNDLENAME")
-        event_data.process_name = self._GetRowValue(self, row, "ZPROCNAME")
-        event_data.start_time = self._GetCocoaTimeRowValue(self, row, "ZTIMESTAMP")
-        event_data.wifi_in = int(self._GetRowValue(self, row, "ZWIFIIN"))
-        event_data.wifi_out = int(self._GetRowValue(self, row, "ZWIFIOUT"))
-        event_data.wireless_wan_in = int(self._GetRowValue(self, row, "ZWWANIN"))
-        event_data.wireless_wan_out = int(self._GetRowValue(self, row, "ZWWANOUT"))
+        event_data.process_name = self._GetRowValue(query_hash, row, "ZPROCNAME")
+        event_data.start_time = self._GetCocoaTimeRowValue(
+            query_hash, row, "ZTIMESTAMP"
+        )
+        event_data.wifi_in = self._ParseByteCount(wifi_in)
+        event_data.wifi_out = self._ParseByteCount(wifi_out)
+        event_data.wireless_wan_in = self._ParseByteCount(wireless_wan_in)
+        event_data.wireless_wan_out = self._ParseByteCount(wireless_wan_out)
 
         parser_mediator.ProduceEventData(event_data)
 

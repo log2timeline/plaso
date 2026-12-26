@@ -69,7 +69,7 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
             "original_url": (
                 "https://s.ytimg.com/yts/imgbin/player-common-vfliLfqPT.webp"
             ),
-            "payloads": ["data_3 (offset: 0x0005c000)"],
+            "payloads": ["data_3 (offset: 0x0005c000)", "f_000010"],
         }
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
@@ -250,7 +250,7 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
         def _FakeNewPathSpec(*unused_args, **unused_kwargs):
             return types.SimpleNamespace()
 
-        def _FakeOpenFileEntry(unused_path_spec):
+        def _FakeOpenFileEntry(unused_path_spec, **unused_kwargs):
             result = next(open_results)
             if isinstance(result, Exception):
                 raise result

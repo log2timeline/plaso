@@ -173,31 +173,55 @@ class USBStorPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabricHel
                                 [property_set_key.name, property_key.name]
                             ).lower()
 
-                            value_type = self._GetPropertyValueType(property_value_key)
-                            properties[lookup_key] = self._GetPropertyValueData(
-                                property_value_key, value_type
-                            )
+                            try:
+                                value_type = self._GetPropertyValueType(
+                                    property_value_key
+                                )
+                                properties[lookup_key] = self._GetPropertyValueData(
+                                    property_value_key, value_type
+                                )
+                            except (ValueError, errors.ParseError) as exception:
+                                parser_mediator.ProduceWarning(
+                                    f"unable to parse property: {lookup_key:s} in key: "
+                                    f"{property_value_key.path:s} with error: "
+                                    f"{exception!s}"
+                                )
 
             event_data = USBStorDeviceInstanceEventData()
             event_data.device_display_name = self._GetValueFromKey(
                 device_instance_key, "FriendlyName"
             )
-            event_data.device_last_arrival_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000066", None
+            property_value = properties.get(
+                "{83da6326-97a6-4088-9453-a1923f573b29}:00000066"
             )
-            event_data.device_last_removal_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000067", None
+            if isinstance(property_value, dfdatetime_filetime.Filetime):
+                event_data.device_last_arrival_time = property_value
+
+            property_value = properties.get(
+                "{83da6326-97a6-4088-9453-a1923f573b29}:00000067"
             )
+            if isinstance(property_value, dfdatetime_filetime.Filetime):
+                event_data.device_last_removal_time = property_value
+
+            property_value = properties.get(
+                "{83da6326-97a6-4088-9453-a1923f573b29}:00000064"
+            )
+            if isinstance(property_value, dfdatetime_filetime.Filetime):
+                event_data.driver_first_installation_time = property_value
+
+            property_value = properties.get(
+                "{83da6326-97a6-4088-9453-a1923f573b29}:00000065"
+            )
+            if isinstance(property_value, dfdatetime_filetime.Filetime):
+                event_data.driver_last_installation_time = property_value
+
+            property_value = properties.get(
+                "{540b947e-8b40-45bc-a8a2-6a0b894cbda2}:00000011"
+            )
+            if isinstance(property_value, dfdatetime_filetime.Filetime):
+                event_data.firmware_time = property_value
+
             event_data.device_type = device_type
-            event_data.driver_first_installation_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000064", None
-            )
-            event_data.driver_last_installation_time = properties.get(
-                "{83da6326-97a6-4088-9453-a1923f573b29}:00000065", None
-            )
-            event_data.firmware_time = properties.get(
-                "{540b947e-8b40-45bc-a8a2-6a0b894cbda2}:00000011", None
-            )
             event_data.key_path = device_instance_key.path
             event_data.product = product
             event_data.revision = revision

@@ -59,12 +59,7 @@ class USBPlugin(interface.WindowsRegistryPlugin):
               and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
         """
-        event_data = WindowsUSBDeviceEventData()
-        event_data.key_path = registry_key.path
-
         for subkey in registry_key.GetSubkeys():
-            event_data.subkey_name = subkey.name
-
             vendor_identification = None
             product_identification = None
 
@@ -81,14 +76,16 @@ class USBPlugin(interface.WindowsRegistryPlugin):
                     )
                 )
 
-            event_data.vendor = vendor_identification
-            event_data.product = product_identification
-
             for devicekey in subkey.GetSubkeys():
                 # The last written time of the Registry key relates to the last time
                 # an USB device was connected to the operating system.
+                event_data = WindowsUSBDeviceEventData()
+                event_data.key_path = registry_key.path
                 event_data.last_written_time = devicekey.last_written_time
+                event_data.product = product_identification
                 event_data.serial = devicekey.name
+                event_data.subkey_name = subkey.name
+                event_data.vendor = vendor_identification
 
                 parser_mediator.ProduceEventData(event_data)
 

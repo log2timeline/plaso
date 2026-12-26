@@ -91,7 +91,6 @@ class MSIECFURLEventData(events.EventData):
         """Initializes event data."""
         super().__init__(data_type=self.DATA_TYPE)
         self.access_time = None
-        self.creation_time = None
         self.cached_filename = None
         self.cached_file_size = None
         self.cache_directory_index = None
@@ -341,6 +340,8 @@ class MSIECFParser(interface.FileObjectParser):
             event_data.primary_time = primary_date_time
             event_data.secondary_time = secondary_date_time
 
+        corrupted = False
+
         expiration_timestamp = msiecf_item.get_expiration_time_as_integer()
         if expiration_timestamp:
             # The expiration time in MSIECF version 4.7 is stored as a FILETIME value
@@ -358,19 +359,38 @@ class MSIECFParser(interface.FileObjectParser):
                 if expiration_timestamp == 0xFFFFFFFF:
                     expiration_date_time = dfdatetime_semantic_time.Never()
                 else:
-                    expiration_date_time = dfdatetime_fat_date_time.FATDateTime(
-                        fat_date_time=expiration_timestamp
-                    )
+                    try:
+                        expiration_date_time = dfdatetime_fat_date_time.FATDateTime(
+                            fat_date_time=expiration_timestamp
+                        )
+                    except ValueError as exception:
+                        parser_mediator.ProduceWarning(
+                            f"Unable to parse expiration FAT date time: "
+                            f"0x{expiration_timestamp:08x} with error: {exception!s}",
+                            recovered=recovered,
+                        )
+                        expiration_date_time = None
+                        corrupted = True
 
             event_data.expiration_time = expiration_date_time
 
         last_checked_timestamp = msiecf_item.get_last_checked_time_as_integer()
         if last_checked_timestamp != 0:
-            event_data.synchronization_time = dfdatetime_fat_date_time.FATDateTime(
-                fat_date_time=last_checked_timestamp
-            )
+            try:
+                event_data.synchronization_time = dfdatetime_fat_date_time.FATDateTime(
+                    fat_date_time=last_checked_timestamp
+                )
+            except ValueError as exception:
+                parser_mediator.ProduceWarning(
+                    f"Unable to parse last checked FAT date time: "
+                    f"0x{last_checked_timestamp:08x} with error: {exception!s}",
+                    recovered=recovered,
+                )
+                corrupted = True
 
-        parser_mediator.ProduceEventData(event_data, recovered=recovered)
+        parser_mediator.ProduceEventData(
+            event_data, corrupted=corrupted, recovered=recovered
+        )
 
     @classmethod
     def GetFormatSpecification(cls):

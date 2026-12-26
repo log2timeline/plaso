@@ -2,6 +2,7 @@
 
 import os
 
+from defusedxml import common as defusedxml_common
 from defusedxml import ElementTree
 
 from dfdatetime import java_time as dfdatetime_java_time
@@ -65,7 +66,15 @@ class AndroidAppUsageParser(interface.FileObjectParser):
         # the file for ElementTree to parse the XML data correctly.
         file_object.seek(0, os.SEEK_SET)
 
-        xml = ElementTree.parse(file_object)
+        try:
+            xml = ElementTree.parse(file_object)
+        except (
+            ElementTree.ParseError,
+            defusedxml_common.DefusedXmlException,
+        ) as exception:
+            raise errors.WrongParser(
+                f"Unable to parse Android usage history XML with error: {exception!s}"
+            )
         root_node = xml.getroot()
 
         for application_node in root_node:
@@ -87,6 +96,7 @@ class AndroidAppUsageParser(interface.FileObjectParser):
                         warning_message = (
                             f"unsupported last resume time: {last_resume_time:s}."
                         )
+                        last_resume_time = None
 
                 corrupted = False
                 if warning_message:
@@ -95,9 +105,10 @@ class AndroidAppUsageParser(interface.FileObjectParser):
 
                 event_data = AndroidAppUsageEventData()
                 event_data.component = part_node.get("name")
-                event_data.last_resume_time = dfdatetime_java_time.JavaTime(
-                    timestamp=last_resume_time
-                )
+                if last_resume_time is not None:
+                    event_data.last_resume_time = dfdatetime_java_time.JavaTime(
+                        timestamp=last_resume_time
+                    )
                 event_data.package = package_name
 
                 parser_mediator.ProduceEventData(event_data, corrupted=corrupted)

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the Safari cookie parser."""
 
+import io
+import struct
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import safari_cookies
 
 from tests.parsers import test_lib
@@ -63,6 +66,38 @@ class SafariCookieParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 28)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseFileObjectErrors(self):
+        """Tests ParseFileObject on invalid page counts, page sizes, and bad page."""
+        parser = safari_cookies.BinaryCookieParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        class _SizedBytesIO(io.BytesIO):
+            """BytesIO stub exposing dfVFS get_size()."""
+
+            # pylint: disable=invalid-name
+            def get_size(self):
+                """Returns buffer length."""
+                return len(self.getvalue())
+
+        # Declared number_of_pages larger than remaining file raises WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator, _SizedBytesIO(b"cook" + struct.pack(">I", 100))
+            )
+
+        # Page size exceeding remaining file size emits extraction warning.
+        oversized_page = b"cook" + struct.pack(">II", 1, 9999) + b"\x00\x00"
+        parser.ParseFileObject(parser_mediator, _SizedBytesIO(oversized_page))
+
+        # Corrupt page body raises ParseError internally -> emits warning.
+        bad_page = b"cook" + struct.pack(">II", 1, 8) + b"\xff" * 8
+        parser.ParseFileObject(parser_mediator, _SizedBytesIO(bad_page))
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
 
 if __name__ == "__main__":

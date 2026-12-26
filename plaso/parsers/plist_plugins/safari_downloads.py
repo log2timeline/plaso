@@ -53,7 +53,13 @@ class SafariDownloadsPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        for plist_key in match.get("DownloadHistory", []):
+        download_history = match.get("DownloadHistory")
+        if not isinstance(download_history, list):
+            return
+
+        for plist_key in download_history:
+            if not isinstance(plist_key, dict):
+                continue
             event_data = SafariDownloadEventData()
             event_data.end_time = self._GetDateTimeValueFromPlistKey(
                 plist_key, "DownloadEntryDateFinishedKey"

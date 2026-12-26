@@ -27,7 +27,7 @@ class CompressedFileHandler(logging.FileHandler):
     def _open(self):
         """Opens the compressed log file.
 
-        Returns
+        Returns:
           file: file-like object of the resulting stream.
         """
         return gzip.open(self.baseFilename, mode=self.mode, encoding=self.encoding)

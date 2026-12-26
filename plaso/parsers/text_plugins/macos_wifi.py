@@ -61,10 +61,6 @@ class MacOSWiFiLogTextPlugin(
         lambda tokens: int(tokens[0], 10)
     )
 
-    _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
     _THREE_LETTERS = pyparsing.Word(pyparsing.alphas, exact=3)
 
     # Regular expressions for known actions.
@@ -82,7 +78,7 @@ class MacOSWiFiLogTextPlugin(
     _AGENT = (
         pyparsing.Literal("<")
         + pyparsing.Combine(
-            pyparsing.Literal("airportd") + pyparsing.CharsNotIn(">"),
+            pyparsing.Literal("airportd") + pyparsing.CharsNotIn(">\n"),
             joinString="",
             adjacent=True,
         ).set_results_name("agent")
@@ -177,9 +173,15 @@ class MacOSWiFiLogTextPlugin(
            str: a formatted string representing the known (or common) action.
                If the action is not known the original log text is returned.
         """
+        if not text:
+            return None
+
         # TODO: replace "x in y" checks by startswith if possible.
         if "airportdProcessDLILEvent" in action:
-            network_interface = text.split()[0]
+            parts = text.split()
+            if not parts:
+                return None
+            network_interface = parts[0]
             return f"Interface {network_interface:s} turn up."
 
         if "doAutoJoin" in action:

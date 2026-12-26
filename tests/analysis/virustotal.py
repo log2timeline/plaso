@@ -186,6 +186,46 @@ class VirusTotalTest(test_lib.AnalysisPluginTestCase):
         self.assertNotIn(api_key, logged_text)
         self.assertNotIn("SECRETAPIKEYVALUE", logged_text)
 
+    def testAnalyzeAndGenerateLabelsEdgeCases(self):
+        """Tests _Analyze and _GenerateLabels on unexpected VirusTotal payloads."""
+        # pylint: disable=protected-access
+        plugin = virustotal.VirusTotalAnalysisPlugin()
+        plugin.SetAPIKey(self._FAKE_API_KEY)
+
+        # Unexpected non-list/non-dict JSON body.
+        with mock.patch.object(plugin, "_QueryHashes", return_value="unexpected"):
+            self.assertEqual(plugin._Analyze(["abc"]), [])
+
+        # List with non-dict entry and dict missing "resource".
+        with mock.patch.object(
+            plugin, "_QueryHashes", return_value=["bad", {"error": "quota"}]
+        ):
+            self.assertEqual(plugin._Analyze(["abc"]), [])
+
+        # _GenerateLabels edge cases: non-dict, not present, no detections,
+        # invalid positives, pending, unknown response_code.
+        self.assertEqual(plugin._GenerateLabels("not-a-dict"), [])
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 0}),
+            ["virustotal_not_present"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 1, "positives": 0}),
+            ["virustotal_no_detections"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 1, "positives": "bad"}),
+            ["virustotal_invalid_positives"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": -2}),
+            ["virustotal_analysis_pending"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 99}),
+            ["virustotal_unknown_response_code_99"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

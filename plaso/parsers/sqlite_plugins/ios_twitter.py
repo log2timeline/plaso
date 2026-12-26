@@ -247,11 +247,15 @@ class IOSTwitterPlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if timestamp is None or isinstance(timestamp, bool):
             return None
 
         # Convert the floating point value to an integer.
-        timestamp = int(timestamp)
+        try:
+            timestamp = int(timestamp)
+        except (OverflowError, TypeError, ValueError):
+            return None
+
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
 
     def _ParseContactRow(self, parser_mediator, query, row, **unused_kwargs):

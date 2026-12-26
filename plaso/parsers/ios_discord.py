@@ -64,10 +64,25 @@ class IOSDiscordParser(interface.FileObjectParser):
               other components, such as storage and dfVFS.
           message (dict[str, object]): message.
         """
+        if not isinstance(message, dict):
+            return
+
         corrupted = False
 
-        attachments = message.get("attachments") or [{}]
-        author = message.get("author", {})
+        attachments = message.get("attachments")
+        if (
+            isinstance(attachments, list)
+            and attachments
+            and isinstance(attachments[0], dict)
+        ):
+            first_attachment = attachments[0]
+        else:
+            first_attachment = {}
+
+        author = message.get("author")
+        if not isinstance(author, dict):
+            author = {}
+
         timestamp = message.get("timestamp")
 
         if timestamp is None:
@@ -76,19 +91,19 @@ class IOSDiscordParser(interface.FileObjectParser):
             try:
                 date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
                 date_time.CopyFromStringISO8601(timestamp)
-            except ValueError as exception:
+            except (TypeError, ValueError) as exception:
                 parser_mediator.ProduceWarning(
-                    f"Unable to parse timestamp value: {timestamp:s} with error: "
+                    f"Unable to parse timestamp value: {timestamp!s} with error: "
                     f"{exception!s}"
                 )
                 date_time = None
                 corrupted = True
 
         event_data = IOSDiscordMessageEventData()
-        event_data.attachment_name = attachments[0].get("filename") or None
-        event_data.attachment_proxy_url = attachments[0].get("proxy_url") or None
-        event_data.attachment_size = attachments[0].get("size") or None
-        event_data.attachment_type = attachments[0].get("content_type") or None
+        event_data.attachment_name = first_attachment.get("filename") or None
+        event_data.attachment_proxy_url = first_attachment.get("proxy_url") or None
+        event_data.attachment_size = first_attachment.get("size") or None
+        event_data.attachment_type = first_attachment.get("content_type") or None
         event_data.channel_identifier = message.get("channel_id") or None
         event_data.content = message.get("content") or None
         event_data.sent_time = date_time
@@ -123,7 +138,7 @@ class IOSDiscordParser(interface.FileObjectParser):
 
         try:
             file_content = codecs.decode(file_content, self._ENCODING)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError:
             display_name = parser_mediator.GetDisplayName()
             raise errors.WrongParser(
                 f"[{self.NAME!s}] {display_name!s} is not a valid Discord messages "
@@ -133,14 +148,6 @@ class IOSDiscordParser(interface.FileObjectParser):
         # Second verify it is valid JSON.
         try:
             json_dict = json.loads(file_content)
-
-        except OSError as exception:
-            display_name = parser_mediator.GetDisplayName()
-            raise errors.WrongParser(
-                f"[{self.NAME!s}] Unable to open file {display_name!s} with error: "
-                f"{exception!s}"
-            )
-
         except ValueError as exception:
             display_name = parser_mediator.GetDisplayName()
             raise errors.WrongParser(
@@ -149,7 +156,14 @@ class IOSDiscordParser(interface.FileObjectParser):
             )
 
         # Third verify the file has the correct keys for a Discord messages file.
-        messages = json_dict or [{}]
+        if (
+            not isinstance(json_dict, list)
+            or not json_dict
+            or not isinstance(json_dict[0], dict)
+        ):
+            raise errors.WrongParser("File does not contain Discord messages data")
+
+        messages = json_dict
 
         if not set(self.REQUIRED_MESSAGE_KEYS).issubset(set(messages[0].keys())):
             raise errors.WrongParser("File does not contain Discord messages data")

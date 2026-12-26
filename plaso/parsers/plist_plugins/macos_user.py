@@ -120,48 +120,86 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
-        if "name" not in match or "uid" not in match:
+        name_values = match.get("name")
+        uid_values = match.get("uid")
+        if (
+            not isinstance(name_values, (list, tuple))
+            or not name_values
+            or not isinstance(uid_values, (list, tuple))
+            or not uid_values
+        ):
             return
 
         password_hash = None
-        user_identifier = match["uid"][0]
-        username = match["name"][0]
+        user_identifier = uid_values[0]
+        username = name_values[0]
 
         shadow_hash_data = match.get("ShadowHashData")
-        if isinstance(shadow_hash_data, (list, tuple)):
+        if isinstance(shadow_hash_data, (list, tuple)) and shadow_hash_data:
             # Extract the hash password information, which is stored in the attribute
             # ShadowHashData which is a binary plist data.
             try:
                 property_list = plistlib.loads(shadow_hash_data[0])
-            except plistlib.InvalidFileException as exception:
+            except (plistlib.InvalidFileException, TypeError, ValueError) as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to parse ShadowHashData with error: {exception!s}"
                 )
                 property_list = {}
 
-            salted_hash = property_list.get("SALTED-SHA512-PBKDF2")
-            if salted_hash:
-                salt_hex_bytes = codecs.encode(salted_hash["salt"], "hex")
-                salt_string = codecs.decode(salt_hex_bytes, "ascii")
-                entropy_hex_bytes = codecs.encode(salted_hash["entropy"], "hex")
-                entropy_string = codecs.decode(entropy_hex_bytes, "ascii")
+            salted_hash = (
+                property_list.get("SALTED-SHA512-PBKDF2")
+                if isinstance(property_list, dict)
+                else None
+            )
+            if isinstance(salted_hash, dict):
+                salt = salted_hash.get("salt")
+                entropy = salted_hash.get("entropy")
+                number_of_iterations = salted_hash.get("iterations")
+                if (
+                    isinstance(salt, bytes)
+                    and isinstance(entropy, bytes)
+                    and isinstance(number_of_iterations, int)
+                ):
+                    salt_hex_bytes = codecs.encode(salt, "hex")
+                    salt_string = codecs.decode(salt_hex_bytes, "ascii")
+                    entropy_hex_bytes = codecs.encode(entropy, "hex")
+                    entropy_string = codecs.decode(entropy_hex_bytes, "ascii")
 
-                number_of_iterations = salted_hash["iterations"]
-                password_hash = (
-                    f"$ml${number_of_iterations:d}${salt_string:s}${entropy_string:s}"
-                )
+                    password_hash = (
+                        f"$ml${number_of_iterations:d}${salt_string:s}$"
+                        f"{entropy_string:s}"
+                    )
 
-        for policy in match.get("passwordpolicyoptions", []):
+        realname_values = top_level.get("realname")
+        if not isinstance(realname_values, (list, tuple)):
+            realname_values = []
+        home_values = top_level.get("home")
+        if not isinstance(home_values, (list, tuple)):
+            home_values = []
+
+        password_policy_options = match.get("passwordpolicyoptions")
+        if not isinstance(password_policy_options, (list, tuple)):
+            password_policy_options = []
+
+        for policy in password_policy_options:
+            if not isinstance(policy, (str, bytes)):
+                continue
             try:
                 xml_policy = ElementTree.fromstring(policy)
-            except (LookupError, ElementTree.ParseError, expat.ExpatError) as exception:
+            except (
+                LookupError,
+                TypeError,
+                ElementTree.ParseError,
+                expat.ExpatError,
+            ) as exception:
                 logger.error(
                     f"Unable to parse XML structure for an user policy, username: "
-                    f"{username:s} and UID: {user_identifier!s}, with error: "
+                    f"{username!s} and UID: {user_identifier!s}, with error: "
                     f"{exception!s}"
                 )
                 continue
 
+            policy_dict = {}
             for dict_elements in xml_policy.iterfind("dict"):
                 key_values = [value.text for value in dict_elements]
                 # Taking a list and converting it to a dict, using every other item
@@ -171,8 +209,8 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
             corrupted = False
 
             event_data = MacOSUserEventData()
-            event_data.fullname = top_level.get("realname", [None])[0]
-            event_data.home_directory = top_level.get("home", [None])[0]
+            event_data.fullname = realname_values[0] if realname_values else None
+            event_data.home_directory = home_values[0] if home_values else None
             event_data.last_login_attempt_time, value_corrupted = (
                 self._GetDateTimeValueFromTimeString(
                     parser_mediator, policy_dict, "failedLoginTimestamp"

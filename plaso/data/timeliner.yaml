@@ -604,7 +604,7 @@ place_holder_event: true
 data_type: 'ios:health:all_watch_sleep'
 attribute_mappings:
 - name: 'end_time'
-  description: 'Start Time'
+  description: 'End Time'
 - name: 'start_time'
   description: 'Start Time'
 place_holder_event: true
@@ -612,7 +612,7 @@ place_holder_event: true
 data_type: 'ios:health:headphone_audio_levels'
 attribute_mappings:
 - name: 'end_time'
-  description: 'Start Time'
+  description: 'End Time'
 - name: 'start_time'
   description: 'Start Time'
 place_holder_event: true
@@ -622,7 +622,7 @@ attribute_mappings:
 - name: 'added_time'
   description: 'Added Time'
 - name: 'end_time'
-  description: 'Start Time'
+  description: 'End Time'
 - name: 'start_time'
   description: 'Start Time'
 place_holder_event: true
@@ -981,7 +981,7 @@ attribute_mappings:
 - name: 'end_time'
   description: 'End Time'
 - name: 'start_time'
-  description: 'Added Time'
+  description: 'Start Time'
 place_holder_event: true
 ---
 data_type: 'macos:knowledgec:safari'
@@ -991,7 +991,7 @@ attribute_mappings:
 - name: 'end_time'
   description: 'End Time'
 - name: 'start_time'
-  description: 'Added Time'
+  description: 'Start Time'
 place_holder_event: true
 ---
 data_type: 'macos:launchd:entry'
@@ -2007,7 +2007,7 @@ attribute_mappings:
 - name: 'end_time'
   description: 'End Time'
 - name: 'start_time'
-  description: 'Added Time'
+  description: 'Start Time'
 place_holder_event: true
 ---
 data_type: 'windows:shell_item:file_entry'

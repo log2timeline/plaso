@@ -68,6 +68,7 @@ class JSONAttributeContainerSerializer(
           dict[str, object]: JSON serialized objects.
         """
         if attribute_container.CONTAINER_TYPE not in (
+            "analysis_report",
             "event_data",
             "event_triple",
             "system_configuration",
@@ -159,6 +160,7 @@ class JSONAttributeContainerSerializer(
         container_type = json_dict.get("__container_type__")
 
         if container_type not in (
+            "analysis_report",
             "event_data",
             "event_triple",
             "system_configuration",
@@ -169,6 +171,11 @@ class JSONAttributeContainerSerializer(
             container_type
         )
         for attribute_name, attribute_value in json_dict.items():
+            if attribute_name in ("__container_type__", "__type__") or (
+                attribute_name.startswith("__")
+            ):
+                continue
+
             if isinstance(attribute_value, dict):
                 attribute_value = cls._ConvertJSONToValue(attribute_value)
 
@@ -181,7 +188,16 @@ class JSONAttributeContainerSerializer(
                     f"is not supported."
                 )
 
-            if isinstance(attribute_value, dict):
+            if (
+                container_type == "analysis_report"
+                and attribute_name == "analysis_counter"
+                and isinstance(attribute_value, dict)
+            ):
+                attribute_value = collections.Counter(attribute_value)
+
+            if isinstance(attribute_value, dict) and not isinstance(
+                attribute_value, collections.Counter
+            ):
                 raise ValueError(
                     f"Event data attribute value: {attribute_name:s} of type dict "
                     f"is not supported."
@@ -503,7 +519,7 @@ class JSONAttributeContainerSerializer(
             convert_function = cls._ConvertPathSpecToJSON
 
         elif isinstance(attribute_value, containers_interface.AttributeContainer):
-            convert_function = cls.ConvertAttributeContainerToJSON
+            convert_function = cls._ConvertAttributeContainerToJSON
 
         if convert_function:
             attribute_value = convert_function(attribute_value)
