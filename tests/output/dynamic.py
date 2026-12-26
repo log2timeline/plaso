@@ -347,6 +347,51 @@ class DynamicOutputModuleTest(test_lib.OutputModuleTestCase):
         event_body = test_file_object.getvalue()
         self.assertEqual(event_body, expected_event_body)
 
+    def testWriteFieldValuesAcrossDSTTransition(self):
+        """Tests WriteFieldValues preserves order across a DST fallback."""
+        test_file_object = io.StringIO()
+
+        output_mediator = self._CreateOutputMediator()
+        output_mediator.SetTimeZone("America/New_York")
+
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = dynamic.DynamicOutputModule()
+        output_module._file_object = test_file_object
+        output_module.SetFields(["datetime", "message"])
+
+        test_events = [
+            ("2024-11-03 05:59:58", "event 1"),
+            ("2024-11-03 05:59:59", "event 2"),
+            ("2024-11-03 06:00:00", "event 3"),
+            ("2024-11-03 06:00:01", "event 4"),
+        ]
+        for timestamp, text in test_events:
+            event_values = dict(self._TEST_EVENTS[0])
+            event_values["text"] = text
+            event_values["timestamp"] = timestamp
+
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(event_values)
+            )
+
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_module.WriteFooter()
+
+        expected_lines = [
+            "2024-11-03T01:59:58.000000-04:00,event 1",
+            "2024-11-03T01:59:59.000000-04:00,event 2",
+            "2024-11-03T01:00:00.000000-05:00,event 3",
+            "2024-11-03T01:00:01.000000-05:00,event 4",
+        ]
+        self.assertEqual(test_file_object.getvalue().splitlines(), expected_lines)
+
     def testWriteHeader(self):
         """Tests the WriteHeader function."""
         test_file_object = io.StringIO()
