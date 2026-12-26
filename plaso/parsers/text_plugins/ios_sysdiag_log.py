@@ -180,8 +180,9 @@ class IOSSysdiagLogTextPlugin(interface.TextPluginWithLineContinuation):
           ParseError: if the structure cannot be parsed.
         """
         if key == "_line_continuation":
-            message_body = structure.replace("\n", " ").strip()
-            self._body_lines.append(message_body)
+            if self._body_lines is not None:
+                message_body = structure.replace("\n", " ").strip()
+                self._body_lines.append(message_body)
 
         else:
             if self._event_data:

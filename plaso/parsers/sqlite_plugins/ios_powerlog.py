@@ -51,20 +51,22 @@ class IOSPowerlogApplicationUsagePlugin(interface.SQLitePlugin):
         )
     ]
 
-    SCHEMAS = {
-        "PLAppTimeService_Aggregate_AppRunTime": (
-            "CREATE TABLE PLAppTimeService_Aggregate_AppRunTime (id INTEGER "
-            "PRIMARY KEY AUTOINCREMENT, timestamp REAL, timeInterval REAL, "
-            "BackgroundAudioNowPlayingPluggedInTime REAL, "
-            "BackgroundAudioNowPlayingTime REAL, BackgroundAudioPlayingTime REAL,"
-            " BackgroundAudioPlayingTimePluggedIn REAL, "
-            "BackgroundLocationAudioPluggedInTime REAL, "
-            "BackgroundLocationAudioTime REAL, "
-            "BackgroundLocationPluggedInTime REAL, BackgroundLocationTime REAL, "
-            "BackgroundPluggedInTime REAL, BackgroundTime REAL, BundleID TEXT, "
-            "ScreenOnPluggedInTime REAL, ScreenOnTime REAL)"
-        )
-    }
+    SCHEMAS = [
+        {
+            "PLAppTimeService_Aggregate_AppRunTime": (
+                "CREATE TABLE PLAppTimeService_Aggregate_AppRunTime (id INTEGER "
+                "PRIMARY KEY AUTOINCREMENT, timestamp REAL, timeInterval REAL, "
+                "BackgroundAudioNowPlayingPluggedInTime REAL, "
+                "BackgroundAudioNowPlayingTime REAL, BackgroundAudioPlayingTime REAL,"
+                " BackgroundAudioPlayingTimePluggedIn REAL, "
+                "BackgroundLocationAudioPluggedInTime REAL, "
+                "BackgroundLocationAudioTime REAL, "
+                "BackgroundLocationPluggedInTime REAL, BackgroundLocationTime REAL, "
+                "BackgroundPluggedInTime REAL, BackgroundTime REAL, BundleID TEXT, "
+                "ScreenOnPluggedInTime REAL, ScreenOnTime REAL)"
+            )
+        }
+    ]
 
     REQUIRES_SCHEMA_MATCH = False
 

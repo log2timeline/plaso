@@ -105,7 +105,7 @@ class BaseMRUListWindowsRegistryPlugin(
         mrulist_value = registry_key.GetValueByName("MRUList")
 
         # The key exists but does not contain a value named "MRUList".
-        if not mrulist_value:
+        if not mrulist_value or not mrulist_value.data:
             return None
 
         mrulist_entries_map = self._GetDataTypeMap("mrulist_entries")

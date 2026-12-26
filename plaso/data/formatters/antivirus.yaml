@@ -253,7 +253,7 @@ message:
 - 'Action2: {action2_map}'
 - 'Description: {description}'
 - 'Scan ID: {scan_identifier}'
-- 'Event Data: {event_data}'
+- 'Event Data: {event_fields}'
 - 'Remote Machine: {remote_machine}'
 - 'Remote IP: {remote_ip_address}'
 separator: '; '

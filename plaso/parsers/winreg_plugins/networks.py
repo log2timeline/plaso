@@ -81,7 +81,7 @@ class NetworksWindowsRegistryPlugin(
                     continue
 
                 registry_value = signature.GetValueByName("DefaultGatewayMac")
-                if registry_value:
+                if registry_value and registry_value.data:
                     default_gateway_mac_address = ":".join(
                         [f"{octet:02x}" for octet in bytearray(registry_value.data)]
                     )
@@ -114,7 +114,7 @@ class NetworksWindowsRegistryPlugin(
               bool: value to indicate the date and time value was corrupted.
         """
         registry_value = registry_key.GetValueByName(value_name)
-        if not registry_value:
+        if not registry_value or not registry_value.data:
             return None, False
 
         systemtime_map = self._GetDataTypeMap("systemtime")

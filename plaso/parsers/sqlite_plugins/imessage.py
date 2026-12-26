@@ -96,13 +96,17 @@ class IMessagePlugin(interface.SQLitePlugin):
           int: client version or None if the client version cannot be determined.
         """
         cache_results = cache.GetResults("client_version")
-        if not cache_results:
+        if cache_results is None:
             query_result = database.Query(self._CLIENT_VERSION_QUERY)
 
             cache.CacheQueryResults(query_result, "client_version", "key", ("value",))
-            cache_results = cache.GetResults("client_version")
+            cache_results = cache.GetResults("client_version") or {}
 
-        client_version = cache_results.get("_ClientVersion", [])[0]
+        client_version_values = cache_results.get("_ClientVersion")
+        if not client_version_values:
+            return None
+
+        client_version = client_version_values[0]
 
         if isinstance(client_version, str):
             try:

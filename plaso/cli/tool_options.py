@@ -161,10 +161,6 @@ class OutputModuleOptions:
                     f"Output file already exists: {self._output_filename:s}"
                 )
 
-            output_module.Open(path=self._output_filename)
-        else:
-            output_module.Open()
-
         helpers_manager.ArgumentHelperManager.ParseOptions(options, output_module)
 
         # Check if there are parameters that have not been defined and need to
@@ -200,6 +196,11 @@ class OutputModuleOptions:
                 f"output module: {self._output_format:s} does not support custom fields"
             )
 
+        if output_module.WRITES_OUTPUT_FILE:
+            output_module.Open(path=self._output_filename)
+        else:
+            output_module.Open()
+
         return output_module
 
     def _GetOutputModulesInformation(self):
@@ -231,7 +232,7 @@ class OutputModuleOptions:
         if custom_fields:
             for custom_field in custom_fields.split(","):
                 try:
-                    name, value = custom_field.split(":")
+                    name, value = custom_field.split(":", 1)
                 except ValueError:
                     raise errors.BadConfigOption(
                         f"Unsupported custom field: {custom_field:s}"

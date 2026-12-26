@@ -45,6 +45,7 @@ class ArtifactsTrie:
     def __init__(self):
         """Initializes an artifact trie object."""
         super().__init__()
+        self._artifacts_paths_by_separator = {}
         self.artifacts_paths = {}
         self.root = TrieNode(is_root=True)
 
@@ -57,6 +58,7 @@ class ArtifactsTrie:
           path_separator (str): path separator.
         """
         logger.debug(f'Adding path: "{path:s}" to artifact: "{artifact_name:s}"')
+        self._artifacts_paths_by_separator.pop(path_separator, None)
         path_list = self.artifacts_paths.setdefault(artifact_name, [])
         path_list.append(path)
 
@@ -111,8 +113,11 @@ class ArtifactsTrie:
             return list(matching_artifacts)
         path_segments = path.strip(path_separator).split(path_separator)
         matching_artifacts = set()
-        # Update self.artifacts_paths before starting the search.
-        self.artifacts_paths = self._GetArtifactsPaths(sub_root_node)
+        if path_separator not in self._artifacts_paths_by_separator:
+            self._artifacts_paths_by_separator[path_separator] = (
+                self._GetArtifactsPaths(sub_root_node)
+            )
+        self.artifacts_paths = self._artifacts_paths_by_separator[path_separator]
 
         self._SearchTrie(
             sub_root_node, "", path_segments, path_separator, matching_artifacts
@@ -176,9 +181,15 @@ class ArtifactsTrie:
                 )
             # If the child is a glob, see if it matches.
             elif glob.has_magic(child_segment):
-                if self._MatchesGlobPattern(
-                    child_segment, segment, child_node.path_separator
-                ):
+                if child_segment == "**":
+                    # Match 0 segments (skip ** and keep current segment).
+                    self._SearchTrie(
+                        child_node,
+                        current_path,
+                        segments,
+                        path_separator,
+                        matching_artifacts,
+                    )
                     custom_path = self._CustomPathJoin(
                         path_separator, current_path, segment
                     )
@@ -191,6 +202,19 @@ class ArtifactsTrie:
                     )
                     self._SearchTrie(
                         node,
+                        custom_path,
+                        remaining_segments,
+                        path_separator,
+                        matching_artifacts,
+                    )
+                elif self._MatchesGlobPattern(
+                    child_segment, segment, child_node.path_separator
+                ):
+                    custom_path = self._CustomPathJoin(
+                        path_separator, current_path, segment
+                    )
+                    self._SearchTrie(
+                        child_node,
                         custom_path,
                         remaining_segments,
                         path_separator,
@@ -304,29 +328,35 @@ class ArtifactsTrie:
         Returns:
           True if the path matches the glob pattern, False otherwise.
         """
-        # Normalize paths using the appropriate separators
-        glob_pattern = glob_pattern.strip(path_separator).split(path_separator)
-        path = path.strip(path_separator).split(path_separator)
+        # Normalize paths using the appropriate separators.
+        glob_segments = glob_pattern.strip(path_separator).split(path_separator)
+        path_segments = path.strip(path_separator).split(path_separator)
 
-        glob_index = 0
-        path_index = 0
-        while glob_index < len(glob_pattern) and path_index < len(path):
-            if glob_pattern[glob_index] == "**":
-                # If ** is the last part, it matches everything remaining
-                if glob_index == len(glob_pattern) - 1:
-                    return True
-                # Move to the next part after **
-                glob_index += 1
-                # Keep advancing in the path until the next part matches
-                while path_index < len(path) and not fnmatch.fnmatch(
-                    path[path_index], glob_pattern[glob_index]
-                ):
-                    path_index += 1
-            elif not fnmatch.fnmatch(path[path_index], glob_pattern[glob_index]):
-                # Mismatch
-                return False
+        memo = {}
+
+        def _Match(glob_index, path_index):
+            key = (glob_index, path_index)
+            if key in memo:
+                return memo[key]
+
+            if glob_index == len(glob_segments):
+                result = path_index == len(path_segments)
+            elif glob_segments[glob_index] == "**":
+                if glob_index == len(glob_segments) - 1:
+                    result = True
+                else:
+                    result = _Match(glob_index + 1, path_index) or (
+                        path_index < len(path_segments)
+                        and _Match(glob_index, path_index + 1)
+                    )
+            elif path_index < len(path_segments) and fnmatch.fnmatch(
+                path_segments[path_index], glob_segments[glob_index]
+            ):
+                result = _Match(glob_index + 1, path_index + 1)
             else:
-                glob_index += 1
-                path_index += 1
+                result = False
 
-        return glob_index == len(glob_pattern) and path_index == len(path)
+            memo[key] = result
+            return result
+
+        return _Match(0, 0)

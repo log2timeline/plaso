@@ -58,7 +58,7 @@ class BencodeValues:
 
         if isinstance(value, bytes):
             # Work-around for issue in bencode 3.0.1 where string values are bytes.
-            value = value.decode("utf-8")
+            value = value.decode("utf-8", errors="backslashreplace")
 
         return value
 
@@ -71,7 +71,7 @@ class BencodeValues:
         for key, value in self._decoded_values.items():
             if isinstance(key, bytes):
                 # Work-around for issue in bencode 3.0.1 where keys are bytes.
-                key = key.decode("utf-8")
+                key = key.decode("utf-8", errors="backslashreplace")
 
             yield key, value
 
@@ -127,14 +127,17 @@ class BencodeFile:
 
         try:
             self._decoded_values = bencode.bread(file_object)
-        except bencode.BencodeDecodeError as exception:
+        except (bencode.BencodeDecodeError, RecursionError) as exception:
             raise OSError(exception)
+
+        if not isinstance(self._decoded_values, dict):
+            raise OSError("Root bencode value is not a dictionary.")
 
         self._key_names = set()
         for key in self._decoded_values.keys():
             if isinstance(key, bytes):
                 # Work-around for issue in bencode 3.0.1 where keys are bytes.
-                key = key.decode("utf-8")
+                key = key.decode("utf-8", errors="backslashreplace")
 
             self._key_names.add(key)
 
@@ -144,6 +147,8 @@ class BencodeParser(interface.FileObjectParser):
 
     NAME = "bencode"
     DATA_FORMAT = "Bencoded file"
+
+    _MAXIMUM_FILE_SIZE = 64 * 1024 * 1024
 
     # Regex match for a bencode dictionary followed by a field size.
     _BENCODE_RE = re.compile(b"d[0-9]")

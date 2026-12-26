@@ -853,6 +853,16 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
         )
         self.assertEqual(zone_string, "-")
 
+        # Test UTC timestamp during US DST spring-forward local gap
+        # (2020-03-08 02:30:00Z is 2020-03-07 21:30:00 EST in America/New_York).
+        output_mediator.SetTimeZone("America/New_York")
+        event.date_time = None
+        event.timestamp = 1583634600000000
+        zone_string = test_helper._FormatTimeZone(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(zone_string, "EST")
+
     def testFormatValues(self):
         """Tests the _FormatValues function."""
         output_mediator = self._CreateOutputMediator()

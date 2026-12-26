@@ -101,7 +101,9 @@ class BitbucketAuditTextPlugin(interface.TextPlugin):
 
     # Details: JSON object or array, or '-' when not applicable.
     # Use SkipTo to capture everything up to the next ' | ' separator.
-    _DETAILS = pyparsing.SkipTo(pyparsing.Literal("|")).set_results_name("details")
+    _DETAILS = pyparsing.SkipTo(
+        pyparsing.Literal("|"), fail_on=pyparsing.LineEnd()
+    ).set_results_name("details")
 
     # Request identifier, such as '@8KJQAGx969x538x0', '*1APC3V1x...' or '-'.
     _REQUEST_IDENTIFIER = (

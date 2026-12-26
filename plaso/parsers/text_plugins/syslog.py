@@ -1311,6 +1311,8 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         except errors.ParseError:
             return False
 
+        self._sudo_command_event_data = None
+
         return True
 
 
@@ -1559,6 +1561,8 @@ class TraditionalSyslogTextPlugin(
             self._ParseTimeElements(time_elements_structure)
         except errors.ParseError:
             return False
+
+        self._sudo_command_event_data = None
 
         return True
 

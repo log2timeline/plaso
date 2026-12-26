@@ -280,7 +280,7 @@ class ChromeCacheDataBlockFileParser(
                     f"{data_stream.filename:s} (offset: "
                     f"0x{data_stream.block_offset:08x})"
                 )
-                payloads.append(payload)
+            payloads.append(payload)
 
         cache_entry_object = CacheEntry()
 
@@ -428,6 +428,9 @@ class ChromeCacheParser(interface.FileEntryParser):
 
         data_block_files = {}
         for cache_address in index_table:
+            if not cache_address.filename:
+                continue
+
             if cache_address.filename not in data_block_files:
                 # Remove the previous filename from the path segments list and
                 # add one of the data block files.
@@ -475,11 +478,18 @@ class ChromeCacheParser(interface.FileEntryParser):
                             f"{cache_address.filename!s} with error: {exception!s}"
                         )
                         parser_mediator.ProduceWarning(message)
+                        if data_block_file_object:
+                            data_block_file_object.close()
                         data_block_file_object = None
 
                 data_block_files[cache_address.filename] = data_block_file_object
 
-        self._ParseCacheEntries(parser_mediator, index_table, data_block_files)
+        try:
+            self._ParseCacheEntries(parser_mediator, index_table, data_block_files)
+        finally:
+            for data_block_file_object in data_block_files.values():
+                if data_block_file_object:
+                    data_block_file_object.close()
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -520,6 +530,8 @@ class ChromeCacheParser(interface.FileEntryParser):
                 f"[{self.NAME:s}] unable to parse index file {display_name:s} with "
                 f"error: {exception!s}"
             )
+        finally:
+            file_object.close()
 
         # TODO: create event based on index file creation time.
         file_system = file_entry.GetFileSystem()

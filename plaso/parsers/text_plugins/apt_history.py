@@ -136,6 +136,9 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
         Raises:
           ParseError: when the date and time value is missing.
         """
+        if not self._event_data:
+            raise errors.ParseError("Missing record start.")
+
         command, record_body = structure
 
         if command == "Commandline:":
@@ -160,6 +163,9 @@ class APTHistoryLogTextPlugin(interface.TextPlugin):
           structure (pyparsing.ParseResults): structure of tokens derived from
               a log entry.
         """
+        if not self._event_data:
+            raise errors.ParseError("Missing record start.")
+
         time_elements_structure = self._GetValueFromStructure(structure, "date_time")
 
         self._event_data.end_time = self._ParseTimeElements(time_elements_structure)

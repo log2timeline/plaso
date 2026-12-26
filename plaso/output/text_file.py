@@ -211,6 +211,13 @@ class SortedTextFileOutputModule(TextFileOutputModule):
           field_values (dict[str, str]): output field values per name.
         """
         primary_sort_key = field_values.get(self._SORT_KEY_FIELD_NAMES[0])
+        if primary_sort_key is None:
+            self._FlushSortedStringsHeap()
+            output_text = self._GetString(output_mediator, field_values)
+            if output_text:
+                self.WriteText(output_text)
+            return
+
         if self._last_primary_sort_key is None:
             self._last_primary_sort_key = primary_sort_key
 
@@ -219,6 +226,7 @@ class SortedTextFileOutputModule(TextFileOutputModule):
             or self._sorted_strings_heap.IsFull()
         ):
             self._FlushSortedStringsHeap()
+            self._last_primary_sort_key = primary_sort_key
 
         output_text = self._GetString(output_mediator, field_values)
         if output_text:

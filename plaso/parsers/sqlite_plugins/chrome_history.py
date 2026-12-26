@@ -156,11 +156,11 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
             return ""
 
         url_cache_results = cache.GetResults("url")
-        if not url_cache_results:
+        if url_cache_results is None:
             result_set = database.Query(self._URL_CACHE_QUERY)
 
             cache.CacheQueryResults(result_set, "url", "id", ("url", "title"))
-            url_cache_results = cache.GetResults("url")
+            url_cache_results = cache.GetResults("url") or {}
 
         reference_url, reference_title = url_cache_results.get(url, ["", ""])
 
@@ -226,7 +226,11 @@ class BaseGoogleChromeHistoryPlugin(interface.SQLitePlugin):
         )
         event_data.offset = self._GetRowValue(query_hash, row, "id")
         event_data.query = query
-        event_data.page_transition_type = transition & self._PAGE_TRANSITION_CORE_MASK
+        event_data.page_transition_type = (
+            transition & self._PAGE_TRANSITION_CORE_MASK
+            if transition is not None
+            else None
+        )
         event_data.title = self._GetRowValue(query_hash, row, "title")
         event_data.typed_count = self._GetRowValue(query_hash, row, "typed_count")
         event_data.url = self._GetRowValue(query_hash, row, "url")

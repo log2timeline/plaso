@@ -146,7 +146,7 @@ class BodyfileTest(test_lib.ParserTestCase):
             parser._ParseValues(parser_mediator, 0, 0, list(bad_md5), True)
         parser._ParseValues(parser_mediator, 0, 1, list(bad_md5), False)
 
-        # _ParseValues: invalid inode warns (then raises TypeError on compare).
+        # _ParseValues: invalid inode warns without crashing.
         bad_inode = [
             "0",
             "/file",
@@ -160,8 +160,7 @@ class BodyfileTest(test_lib.ParserTestCase):
             "0",
             "0",
         ]
-        with self.assertRaises(TypeError):
-            parser._ParseValues(parser_mediator, 0, 1, bad_inode, False)
+        parser._ParseValues(parser_mediator, 0, 1, bad_inode, False)
 
         # ParseFileObject: more than 10 leading comment lines -> WrongParser.
         many_comments = b"# comment\n" * 11

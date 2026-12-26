@@ -113,7 +113,7 @@ class AndroidWebViewPlugin(
         else:
             date_time = dfdatetime_semantic_time.SemanticTime("Infinity")
 
-        hostname = self._GetRowValue(query_hash, row, "domain")
+        hostname = self._GetRowValue(query_hash, row, "domain") or ""
         if hostname.startswith("."):
             hostname = hostname[1:]
 
@@ -127,7 +127,7 @@ class AndroidWebViewPlugin(
         else:
             scheme = "http"
 
-        url = f"{scheme:s}://{hostname:s}{path:s}"
+        url = f"{scheme:s}://{hostname:s}{path or '':s}"
 
         event_data = AndroidWebViewCookieEventData()
         event_data.cookie_name = cookie_name

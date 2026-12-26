@@ -277,7 +277,7 @@ class BitbucketAccessTextPlugin(interface.TextPlugin):
         + _SEPARATOR
         + _INT_OR_DASH.set_results_name("mesh_out")
         + _SEPARATOR
-        + _INT_OR_DASH.set_results_name("duration_ns")
+        + _INT_OR_DASH.set_results_name("request_time")
         + _SEPARATOR
         + _SESSION_IDENTIFIER.set_results_name("session_identifier")
         + _SEPARATOR

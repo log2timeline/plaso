@@ -54,7 +54,7 @@ class BashHistoryTextPlugin(interface.TextPluginWithLineContinuation):
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
-        self._command_lines = None
+        self._command_lines = []
         self._event_data = None
 
     def _ParseFinalize(self, parser_mediator):

@@ -137,7 +137,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         try:
             top_level_object = plistlib.loads(archive)
 
-        except plistlib.InvalidFileException as exception:
+        except (plistlib.InvalidFileException, ValueError) as exception:
             parser_mediator.ProduceWarning(
                 f"Message: {message_identifier:s} unable to parse archive plist with "
                 f"error: {exception!s}"
@@ -151,17 +151,39 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
             return
 
         decoded_plist = self._plist_decoder.Decode(top_level_object)
+        if not isinstance(decoded_plist, dict):
+            parser_mediator.ProduceWarning(
+                f"Message: {message_identifier:s} unsupported archive plist structure."
+            )
+            return
 
-        content = decoded_plist.get("IGDirectPublishedMessageContent*content", {})
-        metadata = decoded_plist.get("IGDirectPublishedMessageMetadata*metadata", {})
+        content = decoded_plist.get("IGDirectPublishedMessageContent*content")
+        if not isinstance(content, dict):
+            content = {}
 
-        media = content.get("IGDirectPublishedMessageMedia*media", {})
+        metadata = decoded_plist.get("IGDirectPublishedMessageMetadata*metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+
+        media = content.get("IGDirectPublishedMessageMedia*media")
+        if not isinstance(media, dict):
+            media = {}
+
         thread_activity = content.get(
-            "IGDirectThreadActivityAnnouncement*threadActivity", {}
+            "IGDirectThreadActivityAnnouncement*threadActivity"
         )
-        photo = media.get(
-            "IGDirectPublishedMessagePermanentMedia*permanentMedia", {}
-        ).get("IGPhoto*photo", {})
+        if not isinstance(thread_activity, dict):
+            thread_activity = {}
+
+        permanent_media = media.get(
+            "IGDirectPublishedMessagePermanentMedia*permanentMedia"
+        )
+        if not isinstance(permanent_media, dict):
+            permanent_media = {}
+
+        photo = permanent_media.get("IGPhoto*photo")
+        if not isinstance(photo, dict):
+            photo = {}
 
         image_versions = photo.get("imageVersions")
 
@@ -179,7 +201,11 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         if event_data.sender_identifier:
             usernames = cache.GetResults("usernames", default_value={})
             event_data.username = usernames.get(event_data.sender_identifier)
-        if image_versions:
+        if (
+            isinstance(image_versions, list)
+            and image_versions
+            and isinstance(image_versions[0], dict)
+        ):
             event_data.shared_media_url = image_versions[0].get("url")
 
         parser_mediator.ProduceEventData(event_data)
@@ -214,7 +240,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         try:
             top_level_object = plistlib.loads(metadata)
 
-        except plistlib.InvalidFileException as exception:
+        except (plistlib.InvalidFileException, ValueError) as exception:
             parser_mediator.ProduceWarning(
                 f"Thread: {thread_identifier:s} unable to parse metadata plist with "
                 f"error: {exception!s}"
@@ -228,18 +254,28 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
             return
 
         decoded_plist = self._plist_decoder.Decode(top_level_object)
+        if not isinstance(decoded_plist, dict):
+            parser_mediator.ProduceWarning(
+                f"Thread: {thread_identifier:s} unsupported metadata plist structure."
+            )
+            return
 
         usernames = cache.GetResults("usernames", default_value={})
 
-        inviter = decoded_plist.get("IGUser*inviter", {})
-        user_identifier = inviter.get("pk")
-        if user_identifier:
-            usernames[user_identifier] = inviter.get("fullName") or None
-
-        for user in decoded_plist.get("NSArray<IGUser *>*users") or []:
-            user_identifier = user.get("pk")
+        inviter = decoded_plist.get("IGUser*inviter")
+        if isinstance(inviter, dict):
+            user_identifier = inviter.get("pk")
             if user_identifier:
-                usernames[user_identifier] = user.get("fullName") or None
+                usernames[user_identifier] = inviter.get("fullName") or None
+
+        users = decoded_plist.get("NSArray<IGUser *>*users")
+        if isinstance(users, list):
+            for user in users:
+                if not isinstance(user, dict):
+                    continue
+                user_identifier = user.get("pk")
+                if user_identifier:
+                    usernames[user_identifier] = user.get("fullName") or None
 
         cache.SetResults("usernames", usernames)
 

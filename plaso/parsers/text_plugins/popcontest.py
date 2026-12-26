@@ -281,6 +281,9 @@ class PopularityContestTextPlugin(interface.TextPlugin):
                 )
 
             elif key == "footer_line":
+                if not self._session_event_data:
+                    raise errors.ParseError("Missing session header.")
+
                 # TODO: check session
 
                 self._session_event_data.end_time = date_time

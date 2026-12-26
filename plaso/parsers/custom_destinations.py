@@ -123,12 +123,12 @@ class CustomDestinationsParser(
             self._WINLNK_PARSER.ParseFileLNKFile(
                 parser_mediator, lnk_file_object, display_name
             )
+            # We cannot rely on the file size in the LNK data so we get the last
+            # offset that was read instead.
+            return lnk_file_object.get_offset()
         finally:
             parser_mediator.PopFromParserChain()
-
-        # We cannot rely on the file size in the LNK data so we get the last offset that
-        # was read instead.
-        return lnk_file_object.get_offset()
+            lnk_file_object.close()
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -215,6 +215,9 @@ class CustomDestinationsParser(
                         f"unsupported entry: {entry_index:d} at offset: "
                         f"0x{file_offset:08x}"
                     )
+                    break
+
+                else:
                     break
 
                 file_object.seek(file_offset, os.SEEK_SET)

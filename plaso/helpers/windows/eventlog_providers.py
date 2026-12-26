@@ -65,7 +65,9 @@ class WindowsEventLogProvidersHelper:
         if not first_event_log_provider.identifier:
             first_event_log_provider.identifier = second_event_log_provider.identifier
         elif (
-            first_event_log_provider.identifier != second_event_log_provider.identifier
+            second_event_log_provider.identifier
+            and first_event_log_provider.identifier
+            != second_event_log_provider.identifier
         ):
             first_event_log_provider.additional_identifier = (
                 second_event_log_provider.identifier

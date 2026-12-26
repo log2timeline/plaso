@@ -97,21 +97,34 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
 
         resource_list = self._GetJSONValue(json_dict, "Resources", default_value=[])
         # Flatten multiple resources into a string of resource names.
-        resources = ", ".join([resource["ResourceName"] for resource in resource_list])
+        resources = ", ".join(
+            [
+                resource["ResourceName"]
+                for resource in resource_list
+                if isinstance(resource, dict) and resource.get("ResourceName")
+            ]
+        )
 
         cloud_trail_event = self._GetJSONValue(
             json_dict, "CloudTrailEvent", default_value="{}"
         )
         try:
             cloud_trail_event_json = json.loads(cloud_trail_event)
-        except json_decoder.JSONDecodeError as exception:
+        except (json_decoder.JSONDecodeError, TypeError) as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to decode CloudTrail event with error: {exception!s}"
             )
             cloud_trail_event_json = {}
             corrupted = True
 
-        user_identity_json = self._GetJSONValue(cloud_trail_event_json, "userIdentity")
+        if not isinstance(cloud_trail_event_json, dict):
+            cloud_trail_event_json = {}
+
+        user_identity_json = self._GetJSONValue(
+            cloud_trail_event_json, "userIdentity", default_value={}
+        )
+        if not isinstance(user_identity_json, dict):
+            user_identity_json = {}
 
         event_data = AWSCloudTrailEventData()
         event_data.access_key = self._GetJSONValue(json_dict, "AccessKeyId")

@@ -103,7 +103,7 @@ class TaskCacheWindowsRegistryPlugin(
                 # TODO: improve this check to a regex.
                 # The GUID is in the form {%GUID%} and stored an UTF-16 little-endian
                 # string and should be 78 bytes in size.
-                id_value_data_size = len(id_value.data)
+                id_value_data_size = len(id_value.data) if id_value.data else 0
                 if id_value_data_size != 78:
                     parser_mediator.ProduceWarning(
                         f'unsupported "Id" value data size: {id_value_data_size:d}.'
@@ -118,7 +118,7 @@ class TaskCacheWindowsRegistryPlugin(
 
         for sub_key in tasks_key.GetSubkeys():
             dynamic_info_value = sub_key.GetValueByName("DynamicInfo")
-            if not dynamic_info_value:
+            if not dynamic_info_value or not dynamic_info_value.data:
                 continue
 
             dynamic_info_record_map = None

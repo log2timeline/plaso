@@ -243,55 +243,60 @@ class EventExtractionWorker:
 
         file_object.seek(0, os.SEEK_SET)
 
-        data = file_object.read(maximum_read_size)
-        while data:
-            if self._abort:
-                break
-
-            for analyzer_object in self._analyzers:
+        try:
+            data = file_object.read(maximum_read_size)
+            while data:
                 if self._abort:
                     break
 
-                if (
-                    not analyzer_object.INCREMENTAL_ANALYZER
-                    and file_size > analyzer_object.SIZE_LIMIT
-                ):
-                    continue
+                for analyzer_object in self._analyzers:
+                    if self._abort:
+                        break
 
-                if (
-                    isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
-                    and self._hasher_file_size_limit
-                    and file_size > self._hasher_file_size_limit
-                ):
-                    continue
+                    if (
+                        not analyzer_object.INCREMENTAL_ANALYZER
+                        and file_size > analyzer_object.SIZE_LIMIT
+                    ):
+                        continue
 
-                self.processing_status = analyzer_object.PROCESSING_STATUS_HINT
+                    if (
+                        isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
+                        and self._hasher_file_size_limit
+                        and file_size > self._hasher_file_size_limit
+                    ):
+                        continue
 
-                if self._analyzers_profiler:
-                    self._analyzers_profiler.StartTiming(analyzer_object.NAME)
+                    self.processing_status = analyzer_object.PROCESSING_STATUS_HINT
 
-                try:
-                    analyzer_object.Analyze(data)
-                finally:
                     if self._analyzers_profiler:
-                        self._analyzers_profiler.StopTiming(analyzer_object.NAME)
+                        self._analyzers_profiler.StartTiming(analyzer_object.NAME)
 
-                self.last_activity_timestamp = time.time()
+                    try:
+                        analyzer_object.Analyze(data)
+                    finally:
+                        if self._analyzers_profiler:
+                            self._analyzers_profiler.StopTiming(analyzer_object.NAME)
 
-            data = file_object.read(maximum_read_size)
+                    self.last_activity_timestamp = time.time()
 
-        for analyzer_object in self._analyzers:
-            for result in analyzer_object.GetResults():
-                logger.debug(
-                    f"[AnalyzeFileObject] attribute {result.attribute_name:s}:"
-                    f"{result.attribute_value!s} calculated for file: "
-                    f"{display_name:s}"
-                )
-                setattr(
-                    event_data_stream, result.attribute_name, result.attribute_value
-                )
+                data = file_object.read(maximum_read_size)
 
-            analyzer_object.Reset()
+            if not self._abort:
+                for analyzer_object in self._analyzers:
+                    for result in analyzer_object.GetResults():
+                        logger.debug(
+                            f"[AnalyzeFileObject] attribute {result.attribute_name:s}:"
+                            f"{result.attribute_value!s} calculated for file: "
+                            f"{display_name:s}"
+                        )
+                        setattr(
+                            event_data_stream,
+                            result.attribute_name,
+                            result.attribute_value,
+                        )
+        finally:
+            for analyzer_object in self._analyzers:
+                analyzer_object.Reset()
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -480,11 +485,13 @@ class EventExtractionWorker:
         if self._processing_profiler:
             self._processing_profiler.StartTiming("extracting")
 
-        self._event_data_extractor.ParseDataStream(
-            parser_mediator, file_entry, data_stream_name
-        )
-        if self._processing_profiler:
-            self._processing_profiler.StopTiming("extracting")
+        try:
+            self._event_data_extractor.ParseDataStream(
+                parser_mediator, file_entry, data_stream_name
+            )
+        finally:
+            if self._processing_profiler:
+                self._processing_profiler.StopTiming("extracting")
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -522,10 +529,13 @@ class EventExtractionWorker:
         if self._processing_profiler:
             self._processing_profiler.StartTiming("extracting")
 
-        self._event_data_extractor.ParseFileEntryMetadata(parser_mediator, file_entry)
-
-        if self._processing_profiler:
-            self._processing_profiler.StopTiming("extracting")
+        try:
+            self._event_data_extractor.ParseFileEntryMetadata(
+                parser_mediator, file_entry
+            )
+        finally:
+            if self._processing_profiler:
+                self._processing_profiler.StopTiming("extracting")
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -641,9 +651,7 @@ class EventExtractionWorker:
             warning_message = (
                 f"unable to process archive file with error: {exception!s}"
             )
-            parser_mediator.ProduceWarning(
-                warning_message, path_spec=generated_path_spec
-            )
+            parser_mediator.ProduceWarning(warning_message, path_spec=archive_path_spec)
 
     def _ProcessStorageMediaImageType(self, parser_mediator, path_spec, type_indicator):
         """Processes a data stream containing a storage media image type.
@@ -767,40 +775,44 @@ class EventExtractionWorker:
         if self._processing_profiler:
             self._processing_profiler.StartTiming("collecting")
 
-        for sub_file_entry in file_entry.sub_file_entries:
-            if self._abort:
-                break
+        try:
+            for sub_file_entry in file_entry.sub_file_entries:
+                if self._abort:
+                    break
 
-            try:
-                if not sub_file_entry.IsAllocated():
+                try:
+                    if not sub_file_entry.IsAllocated():
+                        continue
+
+                except dfvfs_errors.BackEndError as exception:
+                    warning_message = (
+                        f"unable to process directory entry: {sub_file_entry.name:s} "
+                        f"with error: {exception!s}"
+                    )
+                    parser_mediator.ProduceWarning(
+                        warning_message, path_spec=file_entry.path_spec
+                    )
                     continue
 
-            except dfvfs_errors.BackEndError as exception:
-                warning_message = (
-                    f"unable to process directory entry: {sub_file_entry.name:s} with "
-                    f"error: {exception!s}"
+                # For TSK-based file entries only, ignore the virtual /$OrphanFiles
+                # directory.
+                if (
+                    sub_file_entry.type_indicator
+                    == dfvfs_definitions.TYPE_INDICATOR_TSK
+                ):
+                    if file_entry.IsRoot() and sub_file_entry.name == "$OrphanFiles":
+                        continue
+
+                event_source = event_sources.EventSource(
+                    file_entry_type=sub_file_entry.entry_type,
+                    path_spec=sub_file_entry.path_spec,
                 )
-                parser_mediator.ProduceWarning(
-                    warning_message, path_spec=file_entry.path_spec
-                )
-                continue
+                parser_mediator.ProduceEventSource(event_source)
 
-            # For TSK-based file entries only, ignore the virtual /$OrphanFiles
-            # directory.
-            if sub_file_entry.type_indicator == dfvfs_definitions.TYPE_INDICATOR_TSK:
-                if file_entry.IsRoot() and sub_file_entry.name == "$OrphanFiles":
-                    continue
-
-            event_source = event_sources.EventSource(
-                file_entry_type=sub_file_entry.entry_type,
-                path_spec=sub_file_entry.path_spec,
-            )
-            parser_mediator.ProduceEventSource(event_source)
-
-            self.last_activity_timestamp = time.time()
-
-        if self._processing_profiler:
-            self._processing_profiler.StopTiming("collecting")
+                self.last_activity_timestamp = time.time()
+        finally:
+            if self._processing_profiler:
+                self._processing_profiler.StopTiming("collecting")
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 

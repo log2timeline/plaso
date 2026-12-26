@@ -94,7 +94,15 @@ class DiagnosedApplicationsPlugin(
         """
         for subkey in registry_key.GetSubkeys():
             last_detection_value = subkey.GetValueByName("LastDetectionTime")
-            date_time = self._ParseFiletime(last_detection_value.data)
+            date_time = None
+            if last_detection_value and last_detection_value.data:
+                try:
+                    date_time = self._ParseFiletime(last_detection_value.data)
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse LastDetectionTime in key: {subkey.path:s} "
+                        f"with error: {exception!s}"
+                    )
 
             event_data = DiagnosedApplicationsEventData()
             event_data.key_path = subkey.path

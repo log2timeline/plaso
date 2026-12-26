@@ -44,17 +44,17 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
 
         nsrl_socket = self._GetSocket()
         if not nsrl_socket:
-            self.SignalAbort()
             return []
 
         hash_analyses = []
-        for digest in hashes:
-            response = self._QueryHash(nsrl_socket, digest)
-            if response is not None:
-                hash_analysis = hash_tagging.HashAnalysis(digest, response)
-                hash_analyses.append(hash_analysis)
-
-        nsrl_socket.close()
+        try:
+            for digest in hashes:
+                response = self._QueryHash(nsrl_socket, digest)
+                if response is not None:
+                    hash_analysis = hash_tagging.HashAnalysis(digest, response)
+                    hash_analyses.append(hash_analysis)
+        finally:
+            nsrl_socket.close()
 
         logger.debug(f"Closed connection to {self._host:s}:{self._port:d}")
 
@@ -107,9 +107,9 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         """
         try:
             query = f"QUERY {digest:s}\n".encode("ascii")
-        except UnicodeDecodeError:
+        except UnicodeEncodeError:
             logger.error(f"Unable to encode digest: {digest!s} to ASCII.")
-            return False
+            return None
 
         response = None
 
@@ -119,9 +119,10 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
 
         except socket.error as exception:
             logger.error(f"Unable to query nsrlsvr with error: {exception!s}.")
+            return None
 
         if not response:
-            return False
+            return None
 
         # Strip end-of-line characters since they can differ per platform on which
         # nsrlsvr is running.

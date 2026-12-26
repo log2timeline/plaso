@@ -166,7 +166,6 @@ class OLECFPropertySetStream:
         """
         super().__init__()
         self._properties = {}
-        self.date_time_properties = {}
 
         if olecf_item:
             self._ReadPropertySet(olecf_item.set)
@@ -220,7 +219,7 @@ class OLECFPropertySetStream:
                     property_value.identifier, None
                 )
                 if not property_name:
-                    property_name = f"0x{property_value.identifier:04}"
+                    property_name = f"0x{property_value.identifier:04x}"
 
                 value = self._GetValueAsObject(property_value)
                 if self._PROPERTY_VALUE_MAPPINGS:
@@ -294,6 +293,9 @@ class OLECFDocumentSummaryInformation(OLECFPropertySetStream):
         # The application version consists of 2 16-bit values that make up
         # the version number. Where the upper 16-bit is the major number
         # and the lower 16-bit the minor number.
+        if not isinstance(application_version, int):
+            return None
+
         major_version = application_version >> 16
         minor_version = application_version & 0xFFFF
         return f"{major_version:d}.{minor_version:d}"
@@ -325,6 +327,22 @@ class OLECFSummaryInformation(OLECFPropertySetStream):
         0x0012: "application",  # PIDSI_APPNAME
         0x0013: "security_flags",
     }  # PIDSI_SECURITY
+
+    _PROPERTY_VALUE_MAPPINGS = {"edit_duration": "_FormatEditDuration"}
+
+    def _FormatEditDuration(self, edit_duration):
+        """Formats the edit duration in seconds.
+
+        Args:
+          edit_duration (dfdatetime.Filetime): edit duration as a FILETIME
+              interval or None.
+
+        Returns:
+          int: edit duration in seconds or None if not available.
+        """
+        if isinstance(edit_duration, dfdatetime_filetime.Filetime):
+            return edit_duration.timestamp // 10000000
+        return edit_duration
 
 
 class DocumentSummaryInformationOLECFPlugin(interface.OLECFPlugin):

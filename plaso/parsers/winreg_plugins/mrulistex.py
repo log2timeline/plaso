@@ -118,8 +118,8 @@ class BaseMRUListExWindowsRegistryPlugin(
         """
         mrulistex_value = registry_key.GetValueByName("MRUListEx")
 
-        # The key exists but does not contain a value named "MRUList".
-        if not mrulistex_value:
+        # The key exists but does not contain a value named "MRUListEx".
+        if not mrulistex_value or not mrulistex_value.data:
             return None
 
         mrulistex_entries_map = self._GetDataTypeMap("mrulistex_entries")
@@ -232,7 +232,7 @@ class MRUListExStringWindowsRegistryPlugin(BaseMRUListExWindowsRegistryPlugin):
                 )
             except (ValueError, errors.ParseError) as exception:
                 parser_mediator.ProduceWarning(
-                    f"unable to parse MRUListEx entry value: {0:entry_number} with "
+                    f"unable to parse MRUListEx entry value: {entry_number:d} with "
                     f"error: {exception!s}"
                 )
 

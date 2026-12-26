@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows 10 timeline SQLite database plugin."""
 
+import sqlite3
 import unittest
 
 from plaso.parsers.sqlite_plugins import windows_timeline
@@ -51,6 +52,33 @@ class WindowsTimelinePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 80)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseGenericRowFallbackPackageIdentifier(self):
+        """Tests that ParseGenericRow falls back across AppId platforms."""
+        plugin = windows_timeline.WindowsTimelinePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        query = "SELECT StartTime, Payload, AppId FROM Activity"
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT ? AS StartTime, ? AS Payload, ? AS AppId",
+            (
+                1532520288,
+                b'{"appDisplayName": "TestApp"}',
+                '[{"application": "C:\\\\app.exe", "platform": "windows_win32"}]',
+            ),
+        )
+        row = cursor.fetchone()
+        connection.close()
+
+        plugin.ParseGenericRow(parser_mediator, query, row)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.package_identifier, "C:\\app.exe")
 
 
 if __name__ == "__main__":

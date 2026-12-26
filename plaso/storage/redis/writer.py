@@ -96,16 +96,17 @@ class RedisStorageWriter(writer.StorageWriter):
         if self._store:
             raise OSError("Storage writer already opened.")
 
-        self._store = redis_store.RedisAttributeContainerStore()
+        store = redis_store.RedisAttributeContainerStore()
 
         if self._serializers_profiler:
-            self._store.SetSerializersProfiler(self._serializers_profiler)
+            store.SetSerializersProfiler(self._serializers_profiler)
 
         if self._storage_profiler:
-            self._store.SetStorageProfiler(self._storage_profiler)
+            store.SetStorageProfiler(self._storage_profiler)
 
-        self._store.Open(
+        store.Open(
             redis_client=redis_client,
             session_identifier=session_identifier,
             task_identifier=task_identifier,
         )
+        self._store = store

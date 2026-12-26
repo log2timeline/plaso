@@ -119,7 +119,7 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
 
             try:
                 filter_object.CompileFilter(filter_expression)
-            except errors.ParseError as exception:
+            except (errors.ParseError, ValueError) as exception:
                 raise errors.BadConfigOption(
                     f"Unable to compile filter expression with error: {exception!s}"
                 )

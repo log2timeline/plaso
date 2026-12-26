@@ -14,7 +14,6 @@ class AnalysisPluginManager:
         definitions.PLUGIN_TYPE_REPORT: ("Summary/Report plugin"),
         definitions.PLUGIN_TYPE_STATISTICS: ("Statistics plugin"),
     }
-    _PLUGIN_TYPE_STRINGS.setdefault("Unknown type")
 
     @classmethod
     def DeregisterPlugin(cls, plugin_class):
@@ -50,7 +49,9 @@ class AnalysisPluginManager:
                 plugin_object = plugin_class()
                 # TODO: Use a specific description variable, not the docstring.
                 doc_string, _, _ = plugin_class.__doc__.partition("\n")
-                type_string = cls._PLUGIN_TYPE_STRINGS.get(plugin_object.plugin_type)
+                type_string = cls._PLUGIN_TYPE_STRINGS.get(
+                    plugin_object.plugin_type, "Unknown type"
+                )
                 information_tuple = (plugin_object.NAME, doc_string, type_string)
                 results.append(information_tuple)
 

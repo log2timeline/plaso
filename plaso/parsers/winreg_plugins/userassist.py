@@ -177,7 +177,7 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
                 )
                 continue
 
-            value_data_size = len(registry_value.data)
+            value_data_size = len(registry_value.data) if registry_value.data else 0
             if entry_data_size != value_data_size:
                 parser_mediator.ProduceWarning(
                     f"unsupported value data size: {value_data_size:d}"

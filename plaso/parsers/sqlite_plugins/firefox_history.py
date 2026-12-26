@@ -443,12 +443,16 @@ class FirefoxHistoryPlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        reversed_hostname = self._GetRowValue(query_hash, row, "rev_host")
+
         event_data = FirefoxPlacesBookmarkEventData()
         event_data.added_time = self._GetPosixTimeInMicrosecondsRowValue(
             query_hash, row, "dateAdded"
         )
         event_data.bookmark_type = self._GetRowValue(query_hash, row, "type")
-        event_data.hostname = self._GetRowValue(query_hash, row, "rev_host")
+        event_data.hostname = (
+            self._ReverseHostname(reversed_hostname) if reversed_hostname else None
+        )
         event_data.modification_time = self._GetPosixTimeInMicrosecondsRowValue(
             query_hash, row, "lastModified"
         )
@@ -486,7 +490,9 @@ class FirefoxHistoryPlugin(interface.SQLitePlugin):
         event_data = FirefoxPlacesPageVisitedEventData()
         event_data.from_visit = from_visit
         event_data.hidden = self._GetRowValue(query_hash, row, "hidden")
-        event_data.hostname = self._ReverseHostname(reversed_hostname)
+        event_data.hostname = (
+            self._ReverseHostname(reversed_hostname) if reversed_hostname else None
+        )
         event_data.last_visited_time = self._GetPosixTimeInMicrosecondsRowValue(
             query_hash, row, "visit_date"
         )

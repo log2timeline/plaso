@@ -146,8 +146,6 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
 
     _AMCACHE_P_INSTALLATION_TIME = "a"
 
-    _AMCACHE_P_FILES = "Files"
-
     # Date and time string formatted as: "MM/DD/YYYY hh:mm:ss"
     # for example "04/07/2014 15:18:49"
     # TODO: determine if this is true for other locales.
@@ -204,7 +202,7 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         except dfwinreg_errors.WinRegistryValueError as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to retrieve value data of type: "
-                f"{registry_value.data_type_string,:s} as object from value: "
+                f"{registry_value.data_type_string:s} as object from value: "
                 f"{value_name:s} in key: {key_path:s} with error: {exception!s}"
             )
             value_object = None
@@ -376,7 +374,11 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             value_data = self._GetValueDataAsObject(
                 parser_mediator, file_reference_key.path, value_name, value
             )
-            if attribute_name == "sha1" and value_data.startswith("0000"):
+            if (
+                attribute_name == "sha1"
+                and isinstance(value_data, str)
+                and value_data.startswith("0000")
+            ):
                 # Strip off the 4 leading zero's from the sha1 hash.
                 value_data = value_data[4:]
 

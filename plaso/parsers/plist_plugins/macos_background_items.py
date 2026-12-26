@@ -117,12 +117,20 @@ class MacOSBackgroundItemsPlistPlugin(
                 bookmark_data[data_record_offset:], data_record_offset, data_type_map
             )
             if tagged_value.value_tag == 0x00001004:
+                if not hasattr(data_record, "integers"):
+                    raise errors.ParseError(
+                        "Missing integers attribute in bookmark data record."
+                    )
                 strings_array = self._ParseStringsArray(
                     bookmark_data, header.data_area_offset, data_record.integers
                 )
                 relative_target_path = "/".join(strings_array)
 
             elif tagged_value.value_tag == 0x00001040:
+                if not hasattr(data_record, "data"):
+                    raise errors.ParseError(
+                        "Missing data attribute in bookmark data record."
+                    )
                 data_type_map = self._GetDataTypeMap("float64be")
                 cocoa_timestamp = self._ReadStructureFromByteStream(
                     data_record.data, 0, data_type_map
@@ -131,6 +139,10 @@ class MacOSBackgroundItemsPlistPlugin(
                     timestamp=cocoa_timestamp
                 )
             elif tagged_value.value_tag == 0x00002002:
+                if not hasattr(data_record, "string"):
+                    raise errors.ParseError(
+                        "Missing string attribute in bookmark data record."
+                    )
                 volume_mount_point = data_record.string
                 if relative_target_path:
                     relative_target_path = "".join(
@@ -140,9 +152,17 @@ class MacOSBackgroundItemsPlistPlugin(
                 event_data.volume_mount_point = volume_mount_point
 
             elif tagged_value.value_tag == 0x00002010:
+                if not hasattr(data_record, "string"):
+                    raise errors.ParseError(
+                        "Missing string attribute in bookmark data record."
+                    )
                 event_data.volume_name = data_record.string
 
             elif tagged_value.value_tag == 0x00002013:
+                if not hasattr(data_record, "data"):
+                    raise errors.ParseError(
+                        "Missing data attribute in bookmark data record."
+                    )
                 data_type_map = self._GetDataTypeMap("float64be")
                 cocoa_timestamp = self._ReadStructureFromByteStream(
                     data_record.data, 0, data_type_map
@@ -151,6 +171,10 @@ class MacOSBackgroundItemsPlistPlugin(
                     timestamp=cocoa_timestamp
                 )
             elif tagged_value.value_tag == 0x00002020:
+                if not hasattr(data_record, "data"):
+                    raise errors.ParseError(
+                        "Missing data attribute in bookmark data record."
+                    )
                 data_type_map = self._GetDataTypeMap("bookmark_data_property_flags")
                 property_flags = self._ReadStructureFromByteStream(
                     data_record.data, 0, data_type_map
@@ -159,6 +183,10 @@ class MacOSBackgroundItemsPlistPlugin(
                     property_flags.flags & property_flags.valid_flags_bitmask
                 )
             elif tagged_value.value_tag == 0x0000F017:
+                if not hasattr(data_record, "string"):
+                    raise errors.ParseError(
+                        "Missing string attribute in bookmark data record."
+                    )
                 event_data.name = data_record.string
 
         if relative_target_path:
@@ -175,6 +203,9 @@ class MacOSBackgroundItemsPlistPlugin(
 
         Returns:
           list[int]: integers.
+
+        Raises:
+          ParseError: if an entry data record does not contain an integer.
         """
         data_type_map = self._GetDataTypeMap("bookmark_data_record")
 
@@ -185,6 +216,10 @@ class MacOSBackgroundItemsPlistPlugin(
             data_record = self._ReadStructureFromByteStream(
                 bookmark_data[data_record_offset:], data_record_offset, data_type_map
             )
+            if not hasattr(data_record, "integer"):
+                raise errors.ParseError(
+                    "Missing integer attribute in bookmark data record."
+                )
             integers_array.append(data_record.integer)
 
         return integers_array
@@ -200,6 +235,9 @@ class MacOSBackgroundItemsPlistPlugin(
 
         Returns:
           list[str]: strings.
+
+        Raises:
+          ParseError: if an entry data record does not contain a string.
         """
         data_type_map = self._GetDataTypeMap("bookmark_data_record")
 
@@ -210,6 +248,10 @@ class MacOSBackgroundItemsPlistPlugin(
             data_record = self._ReadStructureFromByteStream(
                 bookmark_data[data_record_offset:], data_record_offset, data_type_map
             )
+            if not hasattr(data_record, "string"):
+                raise errors.ParseError(
+                    "Missing string attribute in bookmark data record."
+                )
             strings_array.append(data_record.string)
 
         return strings_array

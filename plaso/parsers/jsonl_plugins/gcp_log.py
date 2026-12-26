@@ -340,13 +340,13 @@ class GCPLogJSONLPlugin(interface.JSONLPlugin):
         firewall_rules = []
 
         for allowed in self._GetJSONValue(request, "alloweds") or []:
-            ip_protocol = self._GetJSONValue(allowed, "IPProtocol")
+            ip_protocol = self._GetJSONValue(allowed, "IPProtocol", default_value="N/A")
             ports = self._GetJSONValue(allowed, "ports", default_value="all")
 
             firewall_rules.append(f"ALLOW: {ip_protocol:s} {ports!s}")
 
         for denied in self._GetJSONValue(request, "denieds") or []:
-            ip_protocol = self._GetJSONValue(denied, "IPProtocol")
+            ip_protocol = self._GetJSONValue(denied, "IPProtocol", default_value="N/A")
             ports = self._GetJSONValue(denied, "ports", default_value="all")
 
             firewall_rules.append(f"DENY: {ip_protocol:s} {ports!s}")

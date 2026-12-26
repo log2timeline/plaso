@@ -414,7 +414,7 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
         values, size = parser._ReadMetadataAttributeVariableSizeIntegerValue(
             0x02, b"\x02\x05\x06"
         )
-        self.assertEqual(values, [2, 5])
+        self.assertEqual(values, [5, 6])
         self.assertEqual(size, 3)
 
     def testPageAndStreamsMapErrorHandling(self):

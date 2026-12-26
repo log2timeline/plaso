@@ -120,7 +120,7 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
-        if "name" not in match or "uid" not in match:
+        if not match.get("name") or not match.get("uid"):
             return
 
         password_hash = None
@@ -128,30 +128,45 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
         username = match["name"][0]
 
         shadow_hash_data = match.get("ShadowHashData")
-        if isinstance(shadow_hash_data, (list, tuple)):
+        if isinstance(shadow_hash_data, (list, tuple)) and shadow_hash_data:
             # Extract the hash password information, which is stored in the attribute
             # ShadowHashData which is a binary plist data.
             try:
                 property_list = plistlib.loads(shadow_hash_data[0])
-            except plistlib.InvalidFileException as exception:
+            except (plistlib.InvalidFileException, TypeError, ValueError) as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to parse ShadowHashData with error: {exception!s}"
                 )
                 property_list = {}
 
-            salted_hash = property_list.get("SALTED-SHA512-PBKDF2")
-            if salted_hash:
-                salt_hex_bytes = codecs.encode(salted_hash["salt"], "hex")
-                salt_string = codecs.decode(salt_hex_bytes, "ascii")
-                entropy_hex_bytes = codecs.encode(salted_hash["entropy"], "hex")
-                entropy_string = codecs.decode(entropy_hex_bytes, "ascii")
+            salted_hash = (
+                property_list.get("SALTED-SHA512-PBKDF2")
+                if isinstance(property_list, dict)
+                else None
+            )
+            if isinstance(salted_hash, dict):
+                salt = salted_hash.get("salt")
+                entropy = salted_hash.get("entropy")
+                number_of_iterations = salted_hash.get("iterations")
+                if (
+                    isinstance(salt, bytes)
+                    and isinstance(entropy, bytes)
+                    and isinstance(number_of_iterations, int)
+                ):
+                    salt_hex_bytes = codecs.encode(salt, "hex")
+                    salt_string = codecs.decode(salt_hex_bytes, "ascii")
+                    entropy_hex_bytes = codecs.encode(entropy, "hex")
+                    entropy_string = codecs.decode(entropy_hex_bytes, "ascii")
 
-                number_of_iterations = salted_hash["iterations"]
-                password_hash = (
-                    f"$ml${number_of_iterations:d}${salt_string:s}${entropy_string:s}"
-                )
+                    password_hash = (
+                        f"$ml${number_of_iterations:d}${salt_string:s}$"
+                        f"{entropy_string:s}"
+                    )
 
-        for policy in match.get("passwordpolicyoptions", []):
+        realname_values = top_level.get("realname") or []
+        home_values = top_level.get("home") or []
+
+        for policy in match.get("passwordpolicyoptions") or []:
             try:
                 xml_policy = ElementTree.fromstring(policy)
             except (LookupError, ElementTree.ParseError, expat.ExpatError) as exception:
@@ -162,6 +177,7 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
                 )
                 continue
 
+            policy_dict = {}
             for dict_elements in xml_policy.iterfind("dict"):
                 key_values = [value.text for value in dict_elements]
                 # Taking a list and converting it to a dict, using every other item
@@ -171,8 +187,8 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
             corrupted = False
 
             event_data = MacOSUserEventData()
-            event_data.fullname = top_level.get("realname", [None])[0]
-            event_data.home_directory = top_level.get("home", [None])[0]
+            event_data.fullname = realname_values[0] if realname_values else None
+            event_data.home_directory = home_values[0] if home_values else None
             event_data.last_login_attempt_time, value_corrupted = (
                 self._GetDateTimeValueFromTimeString(
                     parser_mediator, policy_dict, "failedLoginTimestamp"

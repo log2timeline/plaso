@@ -50,7 +50,7 @@ class WindowsRegistryKeyPathFilter(BaseWindowsRegistryKeyFilter):
         """
         super().__init__()
 
-        key_path.rstrip("\\")
+        key_path = key_path.rstrip("\\")
         self._key_path = key_path
 
         key_path = key_path.upper()
@@ -174,8 +174,6 @@ class WindowsRegistryKeyPathSuffixFilter(BaseWindowsRegistryKeyFilter):
 
 class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
     """Windows Registry key with values filter."""
-
-    _EMPTY_SET = frozenset()
 
     def __init__(self, value_names):
         """Initializes a Windows Registry key filter.

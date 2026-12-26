@@ -623,11 +623,9 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
             event_data_stream = None
             if event_data_stream_identifier:
-                event_data_stream = (
-                    self._storage_writer.GetAttributeContainerByIdentifier(
-                        self._CONTAINER_TYPE_EVENT_DATA_STREAM,
-                        event_data_stream_identifier,
-                    )
+                event_data_stream = storage_writer.GetAttributeContainerByIdentifier(
+                    self._CONTAINER_TYPE_EVENT_DATA_STREAM,
+                    event_data_stream_identifier,
                 )
 
             # Generate events on merge.
@@ -776,7 +774,9 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     # Limit the number of attribute containers from a single task-based
                     # storage file that are merged per loop to keep tasks flowing.
                     containers_per_second = number_of_containers / merge_duration
-                    maximum_number_of_containers = int(0.5 * containers_per_second)
+                    maximum_number_of_containers = max(
+                        1, int(0.5 * containers_per_second)
+                    )
 
                     if fully_merged:
                         self._maximum_number_of_containers = max(
@@ -798,11 +798,19 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 self._processing_profiler.StopTiming("merge")
 
             if fully_merged:
-                self._task_merge_helper.Close()
+                if self._task_merge_helper:
+                    self._task_merge_helper.Close()
 
-                self._RemoveMergeTaskStorage(
-                    self._task_storage_format, self._merge_task
-                )
+                try:
+                    self._RemoveMergeTaskStorage(
+                        self._task_storage_format, self._merge_task
+                    )
+                except OSError as exception:
+                    logger.error(
+                        f"Unable to remove merge task storage for task: "
+                        f"{self._merge_task.identifier:s} with error: "
+                        f"{exception!s}"
+                    )
                 try:
                     self._task_manager.CompleteTask(self._merge_task)
 
@@ -850,7 +858,11 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         file_system = file_entry.GetFileSystem()
 
-        if not event_source.path_spec.IsSystemLevel():
+        if (
+            not event_source.path_spec.IsSystemLevel()
+            and event_source.path_spec.type_indicator
+            != dfvfs_definitions.TYPE_INDICATOR_GZIP
+        ):
             self._CacheFileSystem(file_system)
 
         if self._CheckExcludedPathSpec(file_system, event_source.path_spec):
@@ -982,7 +994,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             # All exceptions need to be caught here to prevent the foreman
             # from being killed by an uncaught exception.
             except Exception as exception:  # pylint: disable=broad-except
-                path_spec = getattr(event_source, "path_spec", None) or "N/A"
+                path_spec = getattr(event_source, "path_spec", None)
                 warning_message = (
                     f"unable to process path specification with error: {exception!s}"
                 )

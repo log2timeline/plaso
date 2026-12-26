@@ -687,9 +687,11 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(RuntimeError):
             test_queue.Close()
 
-        # PushItem without _closed_event -> RuntimeError.
-        with self.assertRaises(RuntimeError):
-            test_queue.PushItem("item")
+        # PushItem without _closed_event (when socket creation didn't set it) ->
+        # RuntimeError.
+        with _AttributePatch(test_queue, "_CreateZMQSocket", lambda: None):
+            with self.assertRaises(RuntimeError):
+                test_queue.PushItem("item")
 
         # _ZeroMQResponder without events -> RuntimeError.
         with self.assertRaises(RuntimeError):

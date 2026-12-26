@@ -181,7 +181,7 @@ class WinFirewallLogTextPlugin(interface.TextPlugin):
         + _END_OF_LINE
     )
 
-    VERIFICATION_LITERALS = ["#Software: Microsoft Windows Firewall "]
+    VERIFICATION_LITERALS = ["#Software: Microsoft Windows Firewall"]
 
     def __init__(self):
         """Initializes a text parser plugin."""

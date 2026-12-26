@@ -31,7 +31,7 @@ class DSVEventFormattingHelper(formatting_helper.EventFormattingHelper):
         """
         super().__init__()
         self._custom_fields = {}
-        self._field_names = field_names
+        self._field_names = list(field_names)
         self._field_formatting_helper = field_formatting_helper
         self._quote_fields = quote_fields
 

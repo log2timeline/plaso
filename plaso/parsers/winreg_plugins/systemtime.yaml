@@ -8,12 +8,15 @@ urls: ["https://msdn.microsoft.com/en-us/library/windows/desktop/ms724950(v=vs.8
 name: uint16
 type: integer
 attributes:
+  byte_order: little-endian
   format: unsigned
   size: 2
   units: bytes
 ---
 name: systemtime
 type: structure
+attributes:
+  byte_order: little-endian
 members:
 - name: year
   data_type: uint16

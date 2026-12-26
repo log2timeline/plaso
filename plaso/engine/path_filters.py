@@ -112,7 +112,7 @@ class PathCollectionFiltersHelper:
                 # Strip the root path segment.
                 path_segments.pop(0)
 
-                if not path_segments[-1]:
+                if not path_segments or not path_segments[-1]:
                     logger.warning(f"Empty last path segment in path: {path:s}")
                     continue
 

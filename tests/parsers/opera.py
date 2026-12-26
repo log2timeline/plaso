@@ -168,12 +168,13 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
             )
         )
 
-        # Invalid popularity_index integer (produces warning before TypeError).
-        with self.assertRaises(TypeError):
+        # Invalid popularity_index integer produces warning without crashing.
+        self.assertTrue(
             parser._ParseRecord(
                 parser_mediator,
                 _MakeTextFile(b"Title\nhttp://example.com\n1384209946\nnot_int\n"),
             )
+        )
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"

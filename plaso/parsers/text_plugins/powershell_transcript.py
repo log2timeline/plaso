@@ -209,6 +209,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         )
 
         date_time_structure = self._GetStringValueFromStructure(structure, "date_time")
+        if not date_time_structure:
+            raise errors.ParseError("Missing date time.")
 
         try:
             time_elements_structure = self._DATE_TIME.parse_string(date_time_structure)
@@ -257,7 +259,7 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 message_body = self._GetStringValueFromStructure(
                     structure, "message_body"
                 )
-                if ":" in message_body:
+                if message_body and ":" in message_body:
                     date_time_structure = message_body.rsplit(":", maxsplit=1)[
                         -1
                     ].strip()

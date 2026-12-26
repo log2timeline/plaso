@@ -250,25 +250,34 @@ class SQLitePlugin(plugins.BasePlugin):
             )
             return
 
-        for index, row in enumerate(rows):
-            if parser_mediator.abort:
-                break
+        try:
+            for index, row in enumerate(rows):
+                if parser_mediator.abort:
+                    break
 
-            row_hash = self._HashRow(row)
-            if row_hash in row_cache:
-                continue
+                row_hash = self._HashRow(row)
+                if row_hash in row_cache:
+                    continue
 
-            try:
-                callback(parser_mediator, query, row, cache=cache, database=database)
+                try:
+                    callback(
+                        parser_mediator, query, row, cache=cache, database=database
+                    )
 
-            except Exception as exception:  # pylint: disable=broad-except
-                parser_mediator.ProduceWarning(
-                    f"unable to parse row: {index:d} with callback: "
-                    f"{callback.__name__:s} on database with error: {exception!s}"
-                )
-                continue
+                except Exception as exception:  # pylint: disable=broad-except
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse row: {index:d} with callback: "
+                        f"{callback.__name__:s} on database with error: {exception!s}"
+                    )
+                    continue
 
-            row_cache.add(row_hash)
+                row_cache.add(row_hash)
+
+        except sqlite3.DatabaseError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to read rows for query: {query:s} on database with error: "
+                f"{exception!s}"
+            )
 
     def CheckRequiredTablesAndColumns(self, database):
         """Check if the database has the minimal structure required by the plugin.

@@ -86,7 +86,7 @@ class BaseFirefoxCookiePlugin(
         cookie_data = self._GetRowValue(query_hash, row, "value")
         cookie_name = self._GetRowValue(query_hash, row, "name")
 
-        hostname = self._GetRowValue(query_hash, row, "host")
+        hostname = self._GetRowValue(query_hash, row, "host") or ""
         if hostname.startswith("."):
             hostname = hostname[1:]
 
@@ -97,7 +97,7 @@ class BaseFirefoxCookiePlugin(
             url_scheme = "http"
 
         path = self._GetRowValue(query_hash, row, "path")
-        url = f"{url_scheme:s}://{hostname:s}{path:s}"
+        url = f"{url_scheme:s}://{hostname:s}{path or '':s}"
 
         event_data = FirefoxCookieEventData()
         event_data.access_time = self._GetPosixTimeInMicrosecondsRowValue(

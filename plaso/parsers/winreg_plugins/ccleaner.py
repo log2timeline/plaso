@@ -69,7 +69,7 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
     # TODO: determine if this is true for other locales.
     _UPDATE_DATE_TIME_RE = re.compile(
         r"([0-9][0-9])/([0-9][0-9])/([0-9][0-9][0-9][0-9]) "
-        r"([0-9][0-9]):([0-9][0-9]):([0-9][0-9]) ([A|P]M)"
+        r"([0-9][0-9]):([0-9][0-9]):([0-9][0-9]) ([AP]M)"
     )
 
     def _ParseUpdateKeyValue(self, parser_mediator, registry_value):

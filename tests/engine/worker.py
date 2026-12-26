@@ -1890,6 +1890,63 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             self.assertEqual(
                 extraction_worker.processing_status, definitions.STATUS_INDICATOR_IDLE
             )
+
+            # _AnalyzeFileObject resets analyzers even when read raises OSError.
+            reset_calls = []
+
+            class _TrackingAnalyzer:
+                """Stub analyzer that records Reset calls."""
+
+                NAME = "tracking"
+                PROCESSING_STATUS_HINT = definitions.STATUS_INDICATOR_HASHING
+                SIZE_LIMIT = 0
+                INCREMENTAL_ANALYZER = True
+
+                def Analyze(self, unused_data):
+                    """Analyzes data."""
+                    return
+
+                def GetResults(self):
+                    """Retrieves results."""
+                    return []
+
+                def Reset(self):
+                    """Resets analyzer state."""
+                    reset_calls.append(True)
+
+            class _MidReadFailingFileObject:
+                """Stub file-like object that fails on the second read."""
+
+                def __init__(self):
+                    """Initializes a stub file-like object."""
+                    self._calls = 0
+
+                # pylint: disable=invalid-name
+                def get_size(self):
+                    """Retrieves the file size."""
+                    return 64
+
+                # pylint: disable=invalid-name
+                def seek(self, unused_offset, unused_whence=0):
+                    """Seeks to an offset."""
+                    return
+
+                # pylint: disable=invalid-name
+                def read(self, unused_size=-1):
+                    """Reads data or raises OSError on the second call."""
+                    self._calls += 1
+                    if self._calls == 1:
+                        return b"chunk"
+                    raise OSError("mid-read failure")
+
+            extraction_worker._analyzers = [_TrackingAnalyzer()]
+            with self.assertRaises(OSError):
+                extraction_worker._AnalyzeFileObject(
+                    _MidReadFailingFileObject(),
+                    "failing.bin",
+                    events.EventDataStream(),
+                )
+            self.assertEqual(reset_calls, [True])
         finally:
             storage_writer.Close()
 

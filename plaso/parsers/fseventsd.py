@@ -120,7 +120,7 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
 
         return event_data
 
-    def _GetParentModificationTime(self, gzip_file_entry):
+    def _GetParentModificationTime(self, gzip_file_entry, resolver_context=None):
         """Retrieves the modification time of the file entry's parent file.
 
         Note that this retrieves the time from the file entry of the parent of the
@@ -134,13 +134,21 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         Args:
           gzip_file_entry (dfvfs.FileEntry): file entry of the gzip file containing
               the fseventsd data.
+          resolver_context (Optional[dfvfs.Context]): resolver context.
 
         Returns:
           dfdatetime.DateTimeValues: parent modification time, or None if not
               available.
         """
+        if (
+            not gzip_file_entry
+            or not gzip_file_entry.path_spec
+            or not gzip_file_entry.path_spec.parent
+        ):
+            return None
+
         parent_file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-            gzip_file_entry.path_spec.parent
+            gzip_file_entry.path_spec.parent, resolver_context=resolver_context
         )
         if not parent_file_entry:
             return None
@@ -171,7 +179,9 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         current_page_end = page_header.page_size
 
         file_entry = parser_mediator.GetFileEntry()
-        date_time = self._GetParentModificationTime(file_entry)
+        date_time = self._GetParentModificationTime(
+            file_entry, resolver_context=parser_mediator.resolver_context
+        )
 
         file_size = file_object.get_size()
         while file_offset < file_size:

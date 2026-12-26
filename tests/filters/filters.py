@@ -475,6 +475,16 @@ class ContainsOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(["first", "second"], "second")
         self.assertTrue(result)
 
+        result = filter_object._CompareValue(
+            ["Type: REG_SZ, Value: C:\\Temp\\app.exe"], "temp"
+        )
+        self.assertTrue(result)
+
+        result = filter_object._CompareValue(
+            ["Type: REG_SZ, Value: C:\\Windows\\app.exe"], "temp"
+        )
+        self.assertFalse(result)
+
         # Test values that cannot be compared.
         result = filter_object._CompareValue(10, "1")
         self.assertFalse(result)

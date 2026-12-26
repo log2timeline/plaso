@@ -142,11 +142,16 @@ class MacOSSecuritydLogTextPlugin(
 
             message_body = self._GetStringValueFromStructure(structure, "message_body")
         else:
+            if self._repeated_structure is None:
+                raise errors.ParseError("Missing previous log line for repeated entry.")
+
             repeat_count = self._GetValueFromStructure(structure, "times")
 
             structure = self._repeated_structure
 
-            message_body = self._GetStringValueFromStructure(structure, "message_body")
+            message_body = (
+                self._GetStringValueFromStructure(structure, "message_body") or ""
+            )
             message_body = f"Repeated {repeat_count:d} times: {message_body:s}"
 
         event_data = MacOSSecuritydLogEventData()

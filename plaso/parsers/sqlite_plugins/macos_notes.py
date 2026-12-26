@@ -174,8 +174,10 @@ class MacOSNotesPlugin(interface.SQLitePlugin):
 
         zhtmlstring = self._GetRowValue(query_hash, row, "zhtmlstring")
 
-        text_extractor = _ZHTMLStringTextExtractor()
-        text = text_extractor.ExtractText(zhtmlstring)
+        text = None
+        if zhtmlstring:
+            text_extractor = _ZHTMLStringTextExtractor()
+            text = text_extractor.ExtractText(zhtmlstring)
 
         event_data = MacOSNotesEventData()
         event_data.creation_time = self._GetCocoaTimeRowValue(

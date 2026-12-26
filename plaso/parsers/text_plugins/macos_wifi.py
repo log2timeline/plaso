@@ -177,9 +177,15 @@ class MacOSWiFiLogTextPlugin(
            str: a formatted string representing the known (or common) action.
                If the action is not known the original log text is returned.
         """
+        if not text:
+            return None
+
         # TODO: replace "x in y" checks by startswith if possible.
         if "airportdProcessDLILEvent" in action:
-            network_interface = text.split()[0]
+            parts = text.split()
+            if not parts:
+                return None
+            network_interface = parts[0]
             return f"Interface {network_interface:s} turn up."
 
         if "doAutoJoin" in action:

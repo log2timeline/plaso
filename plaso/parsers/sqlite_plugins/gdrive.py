@@ -199,7 +199,7 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
           str: full path, including the filename of the given inode value.
         """
         local_path = cache.GetResults("local_path")
-        if not local_path:
+        if local_path is None:
             results = database.Query(self.LOCAL_PATH_CACHE_QUERY)
 
             cache.CacheQueryResults(
@@ -208,7 +208,7 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
                 "child_inode_number",
                 ("parent_inode_number", "filename"),
             )
-            local_path = cache.GetResults("local_path")
+            local_path = cache.GetResults("local_path") or {}
 
         parent, path = local_path.get(inode, [None, None])
 
@@ -220,8 +220,12 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
             return root_value
 
         path_segments = []
+        visited = {inode}
         while path:
             path_segments.append(path)
+            if parent in visited:
+                break
+            visited.add(parent)
             parent, path = local_path.get(parent, [None, None])
 
         if not path_segments:
@@ -246,23 +250,28 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
           str: full path to the resource value.
         """
         cloud_path = cache.GetResults("cloud_path")
-        if not cloud_path:
+        if cloud_path is None:
             results = database.Query(self.CLOUD_PATH_CACHE_QUERY)
 
             cache.CacheQueryResults(
                 results, "cloud_path", "resource_id", ("filename", "parent")
             )
-            cloud_path = cache.GetResults("cloud_path")
+            cloud_path = cache.GetResults("cloud_path") or {}
 
         if resource_id == "folder:root":
             return "/"
 
         paths = []
+        visited = {resource_id}
         parent_path, parent_id = cloud_path.get(resource_id, ["", ""])
         while parent_path:
-            if parent_path == "folder:root":
+            if parent_id == "folder:root" or parent_path == "folder:root":
+                paths.append(parent_path)
                 break
             paths.append(parent_path)
+            if parent_id in visited:
+                break
+            visited.add(parent_id)
             parent_path, parent_id = cloud_path.get(parent_id, ["", ""])
 
         if not paths:
@@ -293,7 +302,7 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
         parent_resource_id = self._GetRowValue(query_hash, row, "parent_resource_id")
 
         cloud_path = self.GetCloudPath(parent_resource_id, cache, database)
-        filename = self._GetRowValue(query_hash, row, "filename")
+        filename = self._GetRowValue(query_hash, row, "filename") or ""
 
         event_data = GoogleDriveSnapshotCloudEntryEventData()
         event_data.creation_time = self._GetDateTimeRowValue(query_hash, row, "created")

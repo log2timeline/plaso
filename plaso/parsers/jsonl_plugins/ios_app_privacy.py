@@ -67,6 +67,8 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
           IOSAppPrivacyAccessEventData: event data.
         """
         event_accessor = self._GetJSONValue(json_dict, "accessor") or {}
+        if not isinstance(event_accessor, dict):
+            event_accessor = {}
 
         event_data = IOSAppPrivacyAccessEventData()
         event_data.accessor_identifier = self._GetJSONValue(
@@ -145,9 +147,10 @@ class IOSAppPrivacPlugin(interface.JSONLPlugin):
 
         if event_type == "access":
             event_category = self._GetJSONValue(json_dict, "category")
-            event_accessor_identifier = (
-                json_dict.get("accessor").get("identifier") or None
-            )
+            accessor = json_dict.get("accessor")
+            if not isinstance(accessor, dict):
+                return False
+            event_accessor_identifier = accessor.get("identifier") or None
             if None in (event_category, event_accessor_identifier):
                 return False
 

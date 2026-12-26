@@ -422,9 +422,9 @@ class EventObject(interface.AttributeContainer):
         Returns:
           bool: True if the event attribute container is less than the other.
         """
-        return (
-            self.timestamp < other.timestamp
-            or self.timestamp_desc < other.timestamp_desc
+        return (self.timestamp, self.timestamp_desc or "") < (
+            other.timestamp,
+            other.timestamp_desc or "",
         )
 
     def GetEventDataIdentifier(self):

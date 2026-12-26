@@ -192,6 +192,27 @@ class EventObjectTest(shared_test_lib.BaseTestCase):
 
         attribute_container.SetEventDataIdentifier(None)
 
+    def testLessThan(self):
+        """Tests the __lt__ strict weak ordering and None timestamp_desc."""
+        event1 = events.EventObject()
+        event1.timestamp = 200
+        event1.timestamp_desc = "a"
+
+        event2 = events.EventObject()
+        event2.timestamp = 100
+        event2.timestamp_desc = "z"
+
+        self.assertTrue(event2 < event1)
+        self.assertFalse(event1 < event2)
+
+        event3 = events.EventObject()
+        event3.timestamp = 100
+        event3.timestamp_desc = None
+        event4 = events.EventObject()
+        event4.timestamp = 100
+        event4.timestamp_desc = None
+        self.assertFalse(event3 < event4)
+
 
 class EventTagTest(shared_test_lib.BaseTestCase):
     """Tests for the event tag attribute container."""

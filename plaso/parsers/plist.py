@@ -270,6 +270,11 @@ class PlistParser(interface.FileObjectParser):
                 self._default_plugin.UpdateChainAndProcess(
                     parser_mediator, top_level=top_level_object
                 )
+            except Exception as exception:  # pylint: disable=broad-except
+                parser_mediator.ProduceWarning(
+                    f"plugin: {self._default_plugin.NAME:s} unable to parse plist "
+                    f"file with error: {exception!s}"
+                )
             finally:
                 parser_mediator.SampleStopTiming(profiling_name)
 

@@ -288,7 +288,7 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
             ):
                 url = record_values.get("Url", "")
                 # Ignore a URL that start with a binary value.
-                if ord(url[0]) < 0x20 or ord(url[0]) == 0x7F:
+                if url and (ord(url[0]) < 0x20 or ord(url[0]) == 0x7F):
                     url = None
 
                 request_headers = record_values.get("RequestHeaders")

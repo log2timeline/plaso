@@ -81,19 +81,21 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
         )
     ]
 
-    SCHEMAS = {
-        "ZLIVEUSAGE": (
-            "CREATE TABLE ZLIVEUSAGE ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
-            "Z_OPT INTEGER, ZKIND INTEGER, ZMETADATA INTEGER, ZTAG INTEGER, "
-            "ZHASPROCESS INTEGER, ZBILLCYCLEEND TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
-            "ZWIFIIN FLOAT, ZWIFIOUT FLOAT, ZWWANIN FLOAT, ZWWANOUT FLOAT )"
-        ),
-        "ZPROCESS": (
-            "CREATE TABLE ZPROCESS ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
-            "Z_OPT INTEGER, ZFIRSTTIMESTAMP TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
-            "ZBUNDLENAME VARCHAR, ZPROCNAME VARCHAR )"
-        ),
-    }
+    SCHEMAS = [
+        {
+            "ZLIVEUSAGE": (
+                "CREATE TABLE ZLIVEUSAGE ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
+                "Z_OPT INTEGER, ZKIND INTEGER, ZMETADATA INTEGER, ZTAG INTEGER, "
+                "ZHASPROCESS INTEGER, ZBILLCYCLEEND TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
+                "ZWIFIIN FLOAT, ZWIFIOUT FLOAT, ZWWANIN FLOAT, ZWWANOUT FLOAT )"
+            ),
+            "ZPROCESS": (
+                "CREATE TABLE ZPROCESS ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
+                "Z_OPT INTEGER, ZFIRSTTIMESTAMP TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
+                "ZBUNDLENAME VARCHAR, ZPROCNAME VARCHAR )"
+            ),
+        }
+    ]
 
     REQUIRES_SCHEMA_MATCH = False
 
@@ -109,14 +111,25 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        wifi_in = self._GetRowValue(query_hash, row, "ZWIFIIN")
+        wifi_out = self._GetRowValue(query_hash, row, "ZWIFIOUT")
+        wireless_wan_in = self._GetRowValue(query_hash, row, "ZWWANIN")
+        wireless_wan_out = self._GetRowValue(query_hash, row, "ZWWANOUT")
+
         event_data = IOSDatausageEventData()
         event_data.bundle_identifier = self._GetRowValue(query_hash, row, "ZBUNDLENAME")
-        event_data.process_name = self._GetRowValue(self, row, "ZPROCNAME")
-        event_data.start_time = self._GetCocoaTimeRowValue(self, row, "ZTIMESTAMP")
-        event_data.wifi_in = int(self._GetRowValue(self, row, "ZWIFIIN"))
-        event_data.wifi_out = int(self._GetRowValue(self, row, "ZWIFIOUT"))
-        event_data.wireless_wan_in = int(self._GetRowValue(self, row, "ZWWANIN"))
-        event_data.wireless_wan_out = int(self._GetRowValue(self, row, "ZWWANOUT"))
+        event_data.process_name = self._GetRowValue(query_hash, row, "ZPROCNAME")
+        event_data.start_time = self._GetCocoaTimeRowValue(
+            query_hash, row, "ZTIMESTAMP"
+        )
+        event_data.wifi_in = int(wifi_in) if wifi_in is not None else None
+        event_data.wifi_out = int(wifi_out) if wifi_out is not None else None
+        event_data.wireless_wan_in = (
+            int(wireless_wan_in) if wireless_wan_in is not None else None
+        )
+        event_data.wireless_wan_out = (
+            int(wireless_wan_out) if wireless_wan_out is not None else None
+        )
 
         parser_mediator.ProduceEventData(event_data)
 

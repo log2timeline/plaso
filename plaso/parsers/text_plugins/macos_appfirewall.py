@@ -153,6 +153,11 @@ class MacOSAppFirewallTextPlugin(
         if key == "log_line":
             self._repeated_structure = structure
         else:
+            if self._repeated_structure is None:
+                parser_mediator.ProduceWarning(
+                    "repeated log line without a preceding log line"
+                )
+                return
             structure = self._repeated_structure
 
         event_data = MacOSAppFirewallLogEventData()

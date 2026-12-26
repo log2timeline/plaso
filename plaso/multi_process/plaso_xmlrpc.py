@@ -1,5 +1,6 @@
 """XML RPC server and client."""
 
+from http import client as http_client
 import socketserver as SocketServer
 import threading
 from xml.parsers import expat
@@ -33,8 +34,10 @@ class XMLRPCClient(rpc.RPCClient):
             return rpc_call()  # pylint: disable=not-callable
         except (
             expat.ExpatError,
+            http_client.HTTPException,
             SocketServer.socket.error,
             xmlrpclib.Fault,
+            xmlrpclib.ProtocolError,
         ) as exception:
             logger.warning(f"Unable to make RPC call with error: {exception!s}")
             return None

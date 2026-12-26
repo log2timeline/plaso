@@ -95,7 +95,9 @@ class AtlassianJiraTextPlugin(interface.TextPlugin):
     # [com.atlassian.jira.startup.JiraStartupLogger]
     _JIRA_LOGGER = (
         pyparsing.Suppress("[")
-        + pyparsing.SkipTo("]").set_results_name("logger_class")
+        + pyparsing.SkipTo("]", fail_on=pyparsing.LineEnd()).set_results_name(
+            "logger_class"
+        )
         + pyparsing.Suppress("]")
     )
 

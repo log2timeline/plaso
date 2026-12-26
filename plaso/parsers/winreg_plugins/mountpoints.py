@@ -62,9 +62,9 @@ class MountPoints2Plugin(interface.WindowsRegistryPlugin):
             if not name:
                 continue
 
-            server_name = "Drive"
+            server_name = None
             share_name = None
-            source_type = None
+            source_type = "Drive"
 
             if name.startswith("{"):
                 source_type = "Volume"

@@ -171,8 +171,6 @@ class AtlassianBitbucketTextPlugin(interface.TextPlugin):
         + _BITBUCKET_LOG_MESSAGE
     )
 
-    _LINE_STRUCTURES = [("log_entry", _BITBUCKET_LOG_LINE)]
-
     # Sub-patterns for parsing the raw request context string.
     # Request identifier: alphanumeric token with 'x' separators.
     _REQUEST_IDENTIFIER = pyparsing.Regex(r"[0-9A-Za-z]{6,}x[0-9]+x[0-9]+x[0-9]+")

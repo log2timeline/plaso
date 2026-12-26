@@ -156,7 +156,8 @@ class ArtifactDefinitionsFiltersHelper:
                             original_registry_artifact_filter_names
                         ),
                     )
-                    find_specs.extend(specifications)
+                    if specifications:
+                        find_specs.extend(specifications)
 
             else:
                 logger.warning(
@@ -342,7 +343,7 @@ class ArtifactDefinitionsFiltersHelper:
 
         if not path.startswith(path_separator):
             logger.warning(
-                (f"The path filter must be defined as an absolute path: " f'"{path:s}"')
+                f'The path filter must be defined as an absolute path: "{path:s}"'
             )
             return None
         return path

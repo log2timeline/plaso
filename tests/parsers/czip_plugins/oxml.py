@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the OXML plugin."""
 
+import io
 import unittest
 import zipfile
 
@@ -32,6 +33,10 @@ class _FakeZipFile:
     def __init__(self, files):
         """Initializes a fake ZipFile."""
         self._files = files
+
+    def open(self, path):
+        """Opens a member from the fake ZipFile."""
+        return io.BytesIO(self.read(path))
 
     def read(self, path):
         """Reads a member from the fake ZipFile."""

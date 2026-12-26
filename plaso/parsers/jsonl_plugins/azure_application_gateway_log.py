@@ -116,6 +116,8 @@ class AzureApplicationGatewayAccessLogJSONLPlugin(interface.JSONLPlugin):
         properties_json_dict = self._GetJSONValue(
             json_dict, "properties", default_value={}
         )
+        if not isinstance(properties_json_dict, dict):
+            properties_json_dict = {}
         date_time, corrupted = self._ParseISO8601DateTimeString(
             parser_mediator, json_dict, "timeStamp"
         )
@@ -200,6 +202,7 @@ class AzureApplicationGatewayAccessLogJSONLPlugin(interface.JSONLPlugin):
         if (
             None in (operation_name, properties, iso8601_string)
             or operation_name != "ApplicationGatewayAccess"
+            or not isinstance(iso8601_string, str)
         ):
             return False
 

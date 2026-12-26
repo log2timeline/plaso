@@ -4752,6 +4752,9 @@ class _TestTimesyncDatabaseFile:
         super().__init__()
         self._records = list(records)
 
+    def Close(self):
+        """Closes the test timesync database file stub."""
+
     def ReadRecords(self):
         """Yields configured timesync records."""
         return iter(self._records)

@@ -132,7 +132,7 @@ class GoogleLogTextPlugin(
             pyparsing.Regex(r"Application fingerprint: .*\n")
             ^ pyparsing.Regex(r"Binary: .*\n")
         )
-        + pyparsing.Optional(pyparsing.Regex(r"Running duration (h:mm:ss): .*\n"))
+        + pyparsing.Optional(pyparsing.Regex(r"Running duration \(h:mm:ss\): .*\n"))
         + pyparsing.Regex(r"Log line format: (?P<log_line_format>.*)\n")
     )
 

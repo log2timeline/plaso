@@ -206,9 +206,10 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         # has forked otherwise on Windows the "fork" will fail with
         # a PickleError for Python modules that cannot be pickled.
         self._extraction_worker = worker.EventExtractionWorker(
+            force_parser=self._processing_configuration.force_parser,
             parser_filter_expression=(
                 self._processing_configuration.parser_filter_expression
-            )
+            ),
         )
         self._extraction_worker.SetExtractionConfiguration(
             self._processing_configuration.extraction
@@ -393,8 +394,11 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._FinalizeTaskStorageWriter(
                 self._processing_configuration.task_storage_format, task
             )
-        except OSError:
-            pass
+        except OSError as exception:
+            logger.warning(
+                f"Unable to finalize task storage for task: {task.identifier:s} "
+                f"with error: {exception!s}"
+            )
 
         self._task = None
 

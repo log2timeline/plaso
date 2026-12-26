@@ -248,6 +248,16 @@ class BinaryLineReaderTest(shared_test_lib.BaseTestCase):
         self.assertEqual(lines, [b"abcde\r\n", b"ghij"])
         self.assertEqual(line_reader.tell(), 11)
 
+        # Split CRLF directly across the 8-byte read boundary (CR at byte 7, LF at 8).
+        line_reader = self._CreateLineReader(
+            b"1234567\r\nabc\r\n", end_of_line=b"\r\n", small_read_buffer=True
+        )
+        self.assertEqual(line_reader.readline(size=0), b"")
+        self.assertEqual(line_reader.readline(size=4), b"1234")
+        self.assertEqual(line_reader.readline(), b"567\r\n")
+        self.assertEqual(line_reader.readline(), b"abc\r\n")
+        self.assertEqual(line_reader.tell(), 14)
+
 
 class BinaryDSVReaderTest(shared_test_lib.BaseTestCase):
     """Tests for the binary delimited separated values reader."""

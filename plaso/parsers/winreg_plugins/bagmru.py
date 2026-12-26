@@ -135,8 +135,8 @@ class BagMRUWindowsRegistryPlugin(
         """
         mrulistex_value = registry_key.GetValueByName("MRUListEx")
 
-        # The key exists but does not contain a value named "MRUList".
-        if not mrulistex_value:
+        # The key exists but does not contain a value named "MRUListEx".
+        if not mrulistex_value or not mrulistex_value.data:
             return None
 
         mrulistex_entries_map = self._GetDataTypeMap("mrulistex_entries")
@@ -178,6 +178,7 @@ class BagMRUWindowsRegistryPlugin(
         for entry_index, entry_number in enumerate(mrulistex):
             # The MRU list is terminated with -1 (0xffffffff).
             if entry_number == -1:
+                found_terminator = True
                 continue
 
             if found_terminator:

@@ -54,7 +54,7 @@ class XLSXOutputModule(interface.OutputModule):
         self._current_row = 0
         self._custom_fields = {}
         self._field_formatting_helper = dynamic.DynamicFieldFormattingHelper()
-        self._field_names = self._DEFAULT_FIELDS
+        self._field_names = list(self._DEFAULT_FIELDS)
         self._sheet = None
         self._timestamp_format = self._DEFAULT_TIMESTAMP_FORMAT
         self._workbook = None
@@ -234,7 +234,7 @@ class XLSXOutputModule(interface.OutputModule):
         """
         for column_index, field_name in enumerate(self._field_names):
             field_value = field_values.get(field_name)
-            if field_name == "datetime" and field_value:
+            if field_name == "datetime" and isinstance(field_value, datetime.datetime):
                 self._sheet.write_datetime(self._current_row, column_index, field_value)
                 column_width = len(self._timestamp_format) + 2
             else:

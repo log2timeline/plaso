@@ -52,15 +52,6 @@ class BaseChromeCookiePlugin(
 ):
     """Shared functionality for a Google Chrome cookies SQLite parser plugin."""
 
-    # Google Analytics __utmz variable translation.
-    GA_UTMZ_TRANSLATION = {
-        "utmcsr": "Last source used to access.",
-        "utmccn": "Ad campaign information.",
-        "utmcmd": "Last type of visit.",
-        "utmctr": "Keywords used to find site.",
-        "utmcct": "Path to the page of referring link.",
-    }
-
     def _GetDateTimeRowValue(self, query_hash, row, value_name):
         """Retrieves a date and time value from the row.
 

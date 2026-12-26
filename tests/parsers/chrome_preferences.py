@@ -102,19 +102,11 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
                 self._CreateFileObject("Preferences", b"{not valid json"),
             )
 
-        # OSError from json.loads -> WrongParser.
-        def _FailJsonLoads(unused_content):
-            raise OSError("read error")
-
-        original_json_loads = json.loads
-        try:
-            json.loads = _FailJsonLoads
-            with self.assertRaises(errors.WrongParser):
-                parser.ParseFileObject(
-                    parser_mediator, self._CreateFileObject("Preferences", b"{}")
-                )
-        finally:
-            json.loads = original_json_loads
+        # Non-dict JSON root -> WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("Preferences", b"[1, 2]")
+            )
 
         # Missing required keys -> WrongParser.
         with self.assertRaises(errors.WrongParser):

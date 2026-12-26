@@ -111,19 +111,28 @@ class MacOSNotificationCenterPlugin(interface.SQLitePlugin):
         corrupted = False
 
         data_blob = self._GetRowValue(query_hash, row, "dataBlob")
+        req_property = {}
 
-        try:
-            property_list = plistlib.loads(data_blob)
-            # req_property is the 'req' dictionary from the plist containing extra
-            # information about the notification entry.
-            req_property = property_list["req"]
-
-        except (KeyError, plistlib.InvalidFileException) as exception:
-            parser_mediator.ProduceWarning(
-                f"unable to read plist from database with error: {exception!s}"
-            )
-            req_property = {}
-            corrupted = True
+        if data_blob:
+            try:
+                property_list = plistlib.loads(data_blob)
+                # req_property is the 'req' dictionary from the plist containing extra
+                # information about the notification entry.
+                req_value = property_list["req"]
+                if isinstance(req_value, dict):
+                    req_property = req_value
+                else:
+                    corrupted = True
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                plistlib.InvalidFileException,
+            ) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to read plist from database with error: {exception!s}"
+                )
+                corrupted = True
 
         event_data = MacOSNotificationCenterEventData()
         event_data.bundle_name = self._GetRowValue(query_hash, row, "bundle_name")

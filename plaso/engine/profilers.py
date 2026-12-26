@@ -2,6 +2,7 @@
 
 import gzip
 import os
+import threading
 import time
 
 
@@ -53,6 +54,7 @@ class SampleFileProfiler:
         """
         super().__init__()
         self._identifier = identifier
+        self._lock = threading.Lock()
         self._path = configuration.directory
         self._profile_measurements = {}
         self._sample_file = None
@@ -65,7 +67,9 @@ class SampleFileProfiler:
           content (str): content to write to the sample file.
         """
         content_bytes = content.encode("utf-8")
-        self._sample_file.write(content_bytes)
+        with self._lock:
+            if self._sample_file:
+                self._sample_file.write(content_bytes)
 
     @classmethod
     def IsSupported(cls):
@@ -89,8 +93,10 @@ class SampleFileProfiler:
 
     def Stop(self):
         """Stops the profiler."""
-        self._sample_file.close()
-        self._sample_file = None
+        with self._lock:
+            if self._sample_file:
+                self._sample_file.close()
+                self._sample_file = None
 
 
 class CPUTimeProfiler(SampleFileProfiler):

@@ -173,10 +173,19 @@ class USBStorPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabricHel
                                 [property_set_key.name, property_key.name]
                             ).lower()
 
-                            value_type = self._GetPropertyValueType(property_value_key)
-                            properties[lookup_key] = self._GetPropertyValueData(
-                                property_value_key, value_type
-                            )
+                            try:
+                                value_type = self._GetPropertyValueType(
+                                    property_value_key
+                                )
+                                properties[lookup_key] = self._GetPropertyValueData(
+                                    property_value_key, value_type
+                                )
+                            except (ValueError, errors.ParseError) as exception:
+                                parser_mediator.ProduceWarning(
+                                    f"unable to parse property: {lookup_key:s} in key: "
+                                    f"{property_value_key.path:s} with error: "
+                                    f"{exception!s}"
+                                )
 
             event_data = USBStorDeviceInstanceEventData()
             event_data.device_display_name = self._GetValueFromKey(

@@ -13,13 +13,13 @@ class WindowsResourceFileHelper:
     _WHITE_SPACE_SPECIFIER_RE = re.compile(r"(%b|[\r\n])")
 
     # Specifiers that expand to text ("% ", "%.", "%!", "%n", "%r", "%t").
-    _TEXT_SPECIFIER_RE = re.compile(r"%([ .!%nrt])")
+    _TEXT_SPECIFIER_RE = re.compile(r"%([ .!nrt])")
 
     # Curly brackets.
     _CURLY_BRACKETS = re.compile(r"([\{\}])")
 
-    # Specifiers that expand to a variable place holder (e.g. %1 or %12).
-    _PLACE_HOLDER_SPECIFIER_RE = re.compile(r"%([1-9][0-9]?)[!]?[s]?[!]?")
+    # Escaped percent ("%%") or variable place holder (e.g. %1, %1!s!, or %12).
+    _PLACE_HOLDER_SPECIFIER_RE = re.compile(r"(%%)|%([1-9][0-9]?)(?:!s!)?")
 
     @classmethod
     def _MessageStringPlaceHolderSpecifierReplacer(cls, match_object):
@@ -31,18 +31,11 @@ class WindowsResourceFileHelper:
         Returns:
           str: message string with Python format() style place holders.
         """
-        expanded_groups = []
+        if match_object.group(1):
+            return r"\%"
 
-        for group in match_object.groups():
-            try:
-                place_holder_number = int(group, 10) - 1
-                expanded_group = f"{{{place_holder_number:d}:s}}"
-            except ValueError:
-                expanded_group = group
-
-            expanded_groups.append(expanded_group)
-
-        return "".join(expanded_groups)
+        place_holder_number = int(match_object.group(2), 10) - 1
+        return f"{{{place_holder_number:d}:s}}"
 
     @classmethod
     def FormatMessageStringInPEP3101(cls, message_string):

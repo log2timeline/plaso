@@ -84,20 +84,28 @@ class BackgroundActivityModeratorWindowsRegistryPlugin(
           parser_mediator (ParserMediator): mediates interactions between parsers
               and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
-
-        Raises:
-          ParseError: if the value data could not be parsed.
         """
         for sid_key in registry_key.GetSubkeys():
             for value in sid_key.GetValues():
                 if value.name in ("SequenceNumber", "Version"):
                     continue
 
+                if not value.data:
+                    continue
+
+                try:
+                    timestamp = self._ParseValue(value.data)
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse value: {value.name:s} in key: "
+                        f"{sid_key.path:s} with error: {exception!s}"
+                    )
+                    continue
+
                 event_data = BackgroundActivityModeratorEventData()
                 event_data.path = value.name
                 event_data.user_identifier = sid_key.name
 
-                timestamp = self._ParseValue(value.data)
                 if timestamp:
                     event_data.last_run_time = dfdatetime_filetime.Filetime(
                         timestamp=timestamp

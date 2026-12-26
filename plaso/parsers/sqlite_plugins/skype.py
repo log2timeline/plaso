@@ -709,15 +709,15 @@ class SkypePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
-        participants = self._GetRowValue(query_hash, row, "participants")
-        author = self._GetRowValue(query_hash, row, "author")
+        participants = self._GetRowValue(query_hash, row, "participants") or ""
+        author = self._GetRowValue(query_hash, row, "author") or ""
         dialog_partner = self._GetRowValue(query_hash, row, "dialog_partner")
-        from_displayname = self._GetRowValue(query_hash, row, "from_displayname")
+        from_displayname = self._GetRowValue(query_hash, row, "from_displayname") or ""
 
         accounts = []
         participants = participants.split(" ")
         for participant in participants:
-            if participant != author:
+            if participant and participant != author:
                 accounts.append(participant)
 
         to_account = ", ".join(accounts)
@@ -758,22 +758,22 @@ class SkypePlugin(interface.SQLitePlugin):
         query_hash = hash(query)
 
         source_dict = cache.GetResults("source")
-        if not source_dict:
+        if source_dict is None:
             results = database.Query(self.QUERY_SOURCE_FROM_TRANSFER)
 
             cache.CacheQueryResults(
                 results, "source", "pk_id", ("skypeid", "skypename")
             )
-            source_dict = cache.GetResults("source")
+            source_dict = cache.GetResults("source") or {}
 
         destination_dict = cache.GetResults("destination")
-        if not destination_dict:
+        if destination_dict is None:
             results = database.Query(self.QUERY_DEST_FROM_TRANSFER)
 
             cache.CacheQueryResults(
                 results, "destination", "parent_id", ("skypeid", "skypename")
             )
-            destination_dict = cache.GetResults("destination")
+            destination_dict = cache.GetResults("destination") or {}
 
         receiver = None
         receiver_display_name = None
@@ -807,7 +807,7 @@ class SkypePlugin(interface.SQLitePlugin):
             file_size = int(file_size, 10)
         except (ValueError, TypeError):
             parser_mediator.ProduceWarning(
-                f"unable to convert file size: {file_size!s} of file: {filename:s}"
+                f"unable to convert file size: {file_size!s} of file: {filename!s}"
             )
             file_size = None
             corrupted = True

@@ -1,7 +1,6 @@
 """The psteal CLI tool."""
 
 import argparse
-import os
 import textwrap
 
 # The following import makes sure the output modules are registered.
@@ -345,17 +344,6 @@ class PstealTool(
 
         self._output_filename = getattr(options, "write", None)
 
-        if not self._output_filename:
-            raise errors.BadConfigOption(
-                f"Output format: {self._output_format:s} requires an output file "
-                f"(-w OUTPUT_FILE)"
-            )
-
-        if os.path.exists(self._output_filename):
-            raise errors.BadConfigOption(
-                f"Output file: {self._output_filename:s} already exists."
-            )
-
         self._EnforceProcessMemoryLimit(self._process_memory_limit)
 
         self._output_module = self._CreateOutputModule(options)
@@ -406,18 +394,20 @@ class PstealTool(
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
-            output_engine.ExportEvents(
-                storage_reader,
-                self._output_module,
-                configuration,
-                deduplicate_events=self._deduplicate_events,
-                status_update_callback=status_update_callback,
-                time_slice=self._time_slice,
-                use_time_slicer=self._use_time_slicer,
-            )
-
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                output_engine.ExportEvents(
+                    storage_reader,
+                    self._output_module,
+                    configuration,
+                    deduplicate_events=self._deduplicate_events,
+                    status_update_callback=status_update_callback,
+                    time_slice=self._time_slice,
+                    use_time_slicer=self._use_time_slicer,
+                )
+            finally:
+                storage_reader.Close()
+                self._output_module.Close()
+                self._output_module = None
 
         if self._quiet_mode:
             return

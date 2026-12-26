@@ -196,7 +196,13 @@ class FileArtifactPreprocessorPlugin(FileEntryArtifactPreprocessorPlugin):
             )
 
         file_object = file_entry.GetFileObject()
-        self._ParseFileData(mediator, file_object)
+        if not file_object:
+            return
+
+        try:
+            self._ParseFileData(mediator, file_object)
+        finally:
+            file_object.close()
 
 
 class WindowsRegistryKeyArtifactPreprocessorPlugin(ArtifactPreprocessorPlugin):

@@ -47,7 +47,7 @@ class CRITextPlugin(interface.TextPlugin):
 
     # Date and time values are formatted as: 2016-10-06T00:17:09.669794202Z
     _DATE_AND_TIME = (
-        pyparsing.Regex(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.\d{1,9}Z")
+        pyparsing.Regex(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{1,9}Z")
     ).setResultsName("date_time")
 
     _STREAM = (
@@ -80,10 +80,16 @@ class CRITextPlugin(interface.TextPlugin):
           ParseError: if the structure cannot be parsed.
         """
         if key == "log_line":
+            date_time_string = self._GetValueFromStructure(structure, "date_time")
             date_time = time_elements.TimeElementsInNanoseconds()
-            date_time.CopyFromStringISO8601(
-                self._GetValueFromStructure(structure, "date_time")
-            )
+            try:
+                date_time.CopyFromStringISO8601(date_time_string)
+            except ValueError as exception:
+                raise errors.ParseError(
+                    f"Unable to parse date time: {date_time_string!s} with error: "
+                    f"{exception!s}"
+                )
+
             event_data = CRIEventData()
             event_data.flags = self._GetValueFromStructure(structure, "flags")
             event_data.message_body = self._GetValueFromStructure(
@@ -106,8 +112,15 @@ class CRITextPlugin(interface.TextPlugin):
           bool: True if this is the correct parser, False otherwise.
         """
         try:
-            self._VerifyString(text_reader.lines)
+            structure = self._VerifyString(text_reader.lines)
         except errors.ParseError:
+            return False
+
+        date_time_string = self._GetValueFromStructure(structure, "date_time")
+        try:
+            date_time = time_elements.TimeElementsInNanoseconds()
+            date_time.CopyFromStringISO8601(date_time_string)
+        except ValueError:
             return False
 
         return True

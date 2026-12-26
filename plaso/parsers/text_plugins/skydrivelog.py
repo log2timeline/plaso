@@ -370,7 +370,7 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
-        self._detail_lines = None
+        self._detail_lines = []
         self._event_data = None
 
     def _ParseFinalize(self, parser_mediator):
@@ -382,7 +382,7 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
         """
         if self._event_data:
             self._event_data.detail = " ".join(self._detail_lines)
-            self._detail_lines = None
+            self._detail_lines = []
 
             parser_mediator.ProduceEventData(self._event_data)
             self._event_data = None
@@ -506,8 +506,9 @@ class SkyDriveLog2TextPlugin(interface.TextPluginWithLineContinuation):
             self._ParseHeaderLine(parser_mediator, structure)
 
         elif key == "_line_continuation":
-            detail = structure.replace("\n", " ").strip()
-            self._detail_lines.append(detail)
+            if self._event_data:
+                detail = structure.replace("\n", " ").strip()
+                self._detail_lines.append(detail)
 
         else:
             self._ParseLoglineVersion2(structure)

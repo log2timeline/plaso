@@ -6,6 +6,8 @@ and the web reputation (network scan/filtering).
 Currently only the first log is supported.
 """
 
+import itertools
+
 from dfdatetime import definitions as dfdatetime_definitions
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -127,7 +129,7 @@ class TrendMicroBaseParser(dsv_parser.DSVParser):
                     f"Expected at most {number_of_columns:d} values, found "
                     f"{number_of_values:d}"
                 )
-            yield dict(zip(self.COLUMNS, values))
+            yield dict(itertools.zip_longest(self.COLUMNS, values))
 
     def _ConvertToTimestamp(self, date, time):
         """Converts date and time strings into a timestamp.

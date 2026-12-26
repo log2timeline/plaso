@@ -95,7 +95,9 @@ class AtlassianConfluenceTextPlugin(interface.TextPlugin):
     # [confluence.cluster.hazelcast.HazelcastClusterManager]
     _CONFLUENCE_LOGGER = (
         pyparsing.Suppress("[")
-        + pyparsing.SkipTo("]").set_results_name("logger_class")
+        + pyparsing.SkipTo("]", fail_on=pyparsing.LineEnd()).set_results_name(
+            "logger_class"
+        )
         + pyparsing.Suppress("]")
     )
 

@@ -63,6 +63,12 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
         if not iso8601_string:
             return None, False
 
+        if not isinstance(iso8601_string, str):
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s}"
+            )
+            return None, True
+
         # A FinishedAt date and time value of 0001-01-01T00:00:00Z represents
         # that the container is still running.
         if name == "FinishedAt" and iso8601_string == "0001-01-01T00:00:00Z":
@@ -73,7 +79,7 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
             date_time.CopyFromStringISO8601(iso8601_string)
         except ValueError as exception:
             parser_mediator.ProduceWarning(
-                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string:s} "
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s} "
                 f"with error: {exception!s}"
             )
             return None, True
@@ -91,7 +97,12 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
         corrupted = False
 
         json_state = self._GetJSONValue(json_dict, "State", default_value={})
+        if not isinstance(json_state, dict):
+            json_state = {}
+
         configuration = self._GetJSONValue(json_dict, "Config", default_value={})
+        if not isinstance(configuration, dict):
+            configuration = {}
 
         event_data = DockerContainerConfigurationEventData()
         event_data.container_identifier = self._GetJSONValue(json_dict, "ID")

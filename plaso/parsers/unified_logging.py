@@ -2050,6 +2050,7 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
         if not self._file_object:
             raise OSError("File not opened")
 
+        self._file_object.close()
         self._file_object = None
         self._file_entry = None
 
@@ -2068,8 +2069,13 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
         self._file_entry = file_entry
 
         file_object = file_entry.GetFileObject()
-
-        self.ReadFileObject(file_object)
+        opened = False
+        try:
+            self.ReadFileObject(file_object)
+            opened = True
+        finally:
+            if not opened and file_object:
+                file_object.close()
 
         self._file_object = file_object
 
@@ -2382,6 +2388,7 @@ class TimesyncDatabaseFile(BaseUnifiedLoggingFile):
         Raises:
           ParseError: if the file cannot be read.
         """
+        file_object.seek(file_offset, os.SEEK_SET)
         signature = file_object.read(2)
 
         if signature == self._BOOT_RECORD_SIGNATURE:
@@ -2422,6 +2429,11 @@ class TimesyncDatabaseFile(BaseUnifiedLoggingFile):
 
         while file_offset < self._file_entry.size:
             record, _ = self._ReadRecord(self._file_object, file_offset)
+            if record.record_size <= 0:
+                raise errors.ParseError(
+                    f"Invalid timesync record size: {record.record_size:d} at offset: "
+                    f"0x{file_offset:08x}"
+                )
             yield record
 
             file_offset += record.record_size
@@ -3288,11 +3300,22 @@ class TraceV3File(BaseUnifiedLoggingFile):
         )
 
         if lz4_block_header.signature == b"bv41":
+            if lz4_block_header.uncompressed_data_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"LZ4 uncompressed chunk size: "
+                    f"{lz4_block_header.uncompressed_data_size:d} exceeds maximum."
+                )
+
             end_of_data_offset = 12 + lz4_block_header.compressed_data_size
-            uncompressed_data = lz4.block.decompress(
-                chunk_data[12:end_of_data_offset],
-                uncompressed_size=lz4_block_header.uncompressed_data_size,
-            )
+            try:
+                uncompressed_data = lz4.block.decompress(
+                    chunk_data[12:end_of_data_offset],
+                    uncompressed_size=lz4_block_header.uncompressed_data_size,
+                )
+            except (ValueError, lz4.block.LZ4BlockError) as exception:
+                raise errors.ParseError(
+                    f"Unable to decompress LZ4 chunk with error: {exception!s}"
+                )
 
         elif lz4_block_header.signature == b"bv4-":
             end_of_data_offset = 8 + lz4_block_header.uncompressed_data_size
@@ -3869,7 +3892,9 @@ class TraceV3File(BaseUnifiedLoggingFile):
                             name_string_reference,
                             is_dynamic,
                         )
-                        name_string = name_image_values.string
+                        name_string = (
+                            name_image_values.string if name_image_values else None
+                        )
 
                     log_entry.signpost_identifier = getattr(
                         tracepoint_data_object, "signpost_identifier", None
@@ -4399,20 +4424,25 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 continue
 
             timesync_file = self._OpenTimesyncDatabaseFile(sub_file_entry)
+            try:
+                for record in timesync_file.ReadRecords():
+                    record_boot_identifier = getattr(record, "boot_identifier", None)
 
-            for record in timesync_file.ReadRecords():
-                record_boot_identifier = getattr(record, "boot_identifier", None)
+                    if self._timesync_boot_record:
+                        if record_boot_identifier:
+                            break
 
-                if self._timesync_boot_record:
-                    if record_boot_identifier:
-                        break
+                        self._timesync_sync_records.append(record)
 
-                    self._timesync_sync_records.append(record)
-
-                elif record_boot_identifier == boot_identifier:
-                    self._timesync_boot_record = record
+                    elif record_boot_identifier == boot_identifier:
+                        self._timesync_boot_record = record
+            finally:
+                timesync_file.Close()
 
         if self._timesync_boot_record:
+            if not self._timesync_boot_record.timebase_denominator:
+                raise errors.ParseError("Invalid timesync timebase denominator: 0")
+
             self._timesync_timebase = (
                 self._timesync_boot_record.timebase_numerator
                 / self._timesync_boot_record.timebase_denominator
@@ -4458,18 +4488,17 @@ class TraceV3File(BaseUnifiedLoggingFile):
         path_segments = self._file_system.SplitPath(self._file_entry.path_spec.location)
 
         # Remove the filename from the path.
-        path_segments.pop(-1)
-
-        lower_last_path_segment = path_segments[-1].lower()
-        if not lower_last_path_segment.endswith(".logarchive"):
+        if path_segments:
             path_segments.pop(-1)
-            if path_segments:
-                lower_last_path_segment = path_segments[-1].lower()
 
-        if not lower_last_path_segment.endswith(".logarchive"):
+        lower_last_path_segment = path_segments[-1].lower() if path_segments else ""
+        if path_segments and not lower_last_path_segment.endswith(".logarchive"):
             path_segments.pop(-1)
-            if path_segments:
-                lower_last_path_segment = path_segments[-1].lower()
+            lower_last_path_segment = path_segments[-1].lower() if path_segments else ""
+
+        if path_segments and not lower_last_path_segment.endswith(".logarchive"):
+            path_segments.pop(-1)
+            lower_last_path_segment = path_segments[-1].lower() if path_segments else ""
 
         if lower_last_path_segment.endswith(".logarchive"):
             path_segments.append("dsc")
@@ -4540,6 +4569,9 @@ class TraceV3File(BaseUnifiedLoggingFile):
         file_offset += alignment
 
         file_object.seek(file_offset, os.SEEK_SET)
+
+        if not header_chunk.timebase_denominator:
+            raise errors.ParseError("Invalid header timebase denominator: 0")
 
         self._header_timestamp = header_chunk.timestamp * self._NANOSECONDS_PER_SECOND
         self._header_timebase = (
@@ -4814,30 +4846,41 @@ class UnifiedLoggingParser(interface.FileEntryParser):
 
         try:
             for log_entry in tracev3_file.ReadLogEntries():
+                if parser_mediator.abort:
+                    break
+
                 activity_identifier = log_entry.activity_identifier or 0
 
                 event_data = UnifiedLoggingEventData()
                 event_data.activity_identifier = (
                     activity_identifier & tracev3_file.ACTIVITY_IDENTIFIER_BITMASK
                 )
-                event_data.boot_identifier = str(log_entry.boot_identifier).upper()
+                event_data.boot_identifier = (
+                    str(log_entry.boot_identifier).upper()
+                    if log_entry.boot_identifier is not None
+                    else None
+                )
                 event_data.category = log_entry.category
                 event_data.event_message = log_entry.event_message
                 event_data.event_type = log_entry.event_type
                 event_data.message_type = log_entry.message_type
                 event_data.process_identifier = log_entry.process_identifier
-                event_data.process_image_identifier = str(
-                    log_entry.process_image_identifier
-                ).upper()
+                event_data.process_image_identifier = (
+                    str(log_entry.process_image_identifier).upper()
+                    if log_entry.process_image_identifier is not None
+                    else None
+                )
                 event_data.process_image_path = log_entry.process_image_path
                 event_data.recorded_time = dfdatetime_posix_time.PosixTimeInNanoseconds(
                     timestamp=log_entry.timestamp
                 )
                 event_data.signpost_identifier = log_entry.signpost_identifier
                 event_data.signpost_name = log_entry.signpost_name
-                event_data.sender_image_identifier = str(
-                    log_entry.sender_image_identifier
-                ).upper()
+                event_data.sender_image_identifier = (
+                    str(log_entry.sender_image_identifier).upper()
+                    if log_entry.sender_image_identifier is not None
+                    else None
+                )
                 event_data.sender_image_path = log_entry.sender_image_path
                 event_data.subsystem = log_entry.sub_system
                 event_data.thread_identifier = log_entry.thread_identifier
@@ -4845,6 +4888,11 @@ class UnifiedLoggingParser(interface.FileEntryParser):
 
                 parser_mediator.ProduceEventData(event_data)
 
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to read log entries from tracev3 file with error: "
+                f"{exception!s}"
+            )
         finally:
             tracev3_file.Close()
 

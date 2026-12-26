@@ -228,11 +228,22 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         # The data is read separately for performance reasons.
         data_offset = file_offset + data_object_header_size
         data_size = data_object.data_size - data_object_header_size
+        if data_size < 0:
+            raise errors.ParseError(
+                f"Invalid data object size: {data_object.data_size:d} at offset: "
+                f"0x{file_offset:08x}"
+            )
         data = file_object.read(data_size)
 
         if data_object.object_flags & self._OBJECT_COMPRESSED_FLAG_XZ:
             try:
-                data = lzma.decompress(data)
+                decompressor = lzma.LZMADecompressor()
+                data = decompressor.decompress(data, max_length=64 * 1024 * 1024)
+                if not decompressor.eof:
+                    raise errors.ParseError(
+                        f"XZ data at offset: 0x{data_offset:08x} exceeds maximum "
+                        f"uncompressed size."
+                    )
             except (EOFError, lzma.LZMAError) as exception:
                 raise errors.ParseError(
                     f"Unable to decompress XZ at offset: 0x{data_offset:08x} with "
@@ -250,6 +261,12 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 raise errors.ParseError(
                     f"Unable to parse LZ4 uncompressed size at offset: "
                     f"0x{data_offset:08x} with error: {exception!s}"
+                )
+
+            if uncompressed_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"LZ4 uncompressed size: {uncompressed_size:d} at offset: "
+                    f"0x{data_offset:08x} exceeds maximum."
                 )
 
             try:
@@ -546,8 +563,9 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 f"Unsupported file header size: {file_header.header_size:d}"
             )
 
-        if file_header.incompatible_flags & self._HEADER_INCOMPATIBLE_COMPACT:
-            self._is_compact = True
+        self._is_compact = bool(
+            file_header.incompatible_flags & self._HEADER_INCOMPATIBLE_COMPACT
+        )
 
         data_hash_table_end_offset = (
             file_header.data_hash_table_offset + file_header.data_hash_table_size
@@ -635,7 +653,7 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
             # field and should be numeric microseconds, so a malformed value is
             # surfaced rather than dropped.
             source_realtime = fields.get("_SOURCE_REALTIME_TIMESTAMP")
-            if source_realtime is not None:
+            if isinstance(source_realtime, int):
                 event_data.recorded_time = (
                     dfdatetime_posix_time.PosixTimeInMicroseconds(
                         timestamp=source_realtime

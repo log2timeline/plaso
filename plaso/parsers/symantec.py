@@ -271,6 +271,16 @@ class SymantecParser(dsv_parser.DSVParser):
         """
         timestamp = self._GetRowValue(row, "timestamp")
 
+        corrupted = False
+        try:
+            last_written_time = self._ParseTimestamp(timestamp)
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to parse timestamp: {timestamp!s} with error: {exception!s}"
+            )
+            last_written_time = None
+            corrupted = True
+
         # TODO: remove unused attributes.
         event_data = SymantecEventData()
         event_data.access = self._GetRowValue(row, "access")
@@ -301,7 +311,7 @@ class SymantecParser(dsv_parser.DSVParser):
         event_data.group_identifier = self._GetRowValue(row, "group_identifier")
         event_data.hostname = self._GetRowValue(row, "hostname")
         event_data.identifier = self._GetRowValue(row, "identifier")
-        event_data.last_written_time = self._ParseTimestamp(timestamp)
+        event_data.last_written_time = last_written_time
         event_data.license_expiration_date = self._GetRowValue(
             row, "license_expiration_date"
         )
@@ -347,7 +357,7 @@ class SymantecParser(dsv_parser.DSVParser):
         event_data.virus = self._GetRowValue(row, "virus")
         event_data.virustype = self._GetRowValue(row, "virustype")
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def VerifyRow(self, parser_mediator, row):
         """Verifies if a line of the file is in the expected format.

@@ -129,8 +129,8 @@ class MacOSDocumentVersionsPlugin(interface.SQLitePlugin):
 
         # version_path = "PerUser/UserID/xx/client_id/version_file"
         # where PerUser and UserID are a real directories.
-        version_path = self._GetRowValue(query_hash, row, "version_path")
-        path = self._GetRowValue(query_hash, row, "path")
+        version_path = self._GetRowValue(query_hash, row, "version_path") or ""
+        path = self._GetRowValue(query_hash, row, "path") or ""
 
         paths = version_path.split("/")
         if len(paths) < 2 or not paths[1].isdigit():

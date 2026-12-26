@@ -43,7 +43,7 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
         try:
             response = requests.get(web_store_url, timeout=self._REQUEST_TIMEOUT)
 
-        except (requests.ConnectionError, requests.HTTPError) as exception:
+        except requests.RequestException as exception:
             logger.warning(
                 (
                     f"[{self.NAME:s}] unable to retrieve URL: {web_store_url:s} with "
@@ -164,12 +164,13 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
         if "chrome" not in path_segments and "chromium" not in path_segments:
             return
 
-        if path_segments[-2] != "extensions":
+        if len(path_segments) < 2 or path_segments[-2] != "extensions":
             return
 
-        # TODO: use a regex to check extension identifier
         extension_identifier = path_segments[-1]
-        if extension_identifier == "Temp":
+        if extension_identifier == "temp" or not re.fullmatch(
+            r"[a-z0-9_-]+", extension_identifier
+        ):
             return
 
         username = analysis_mediator.GetUsernameForPath(filename)

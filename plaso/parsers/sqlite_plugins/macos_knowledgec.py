@@ -566,6 +566,8 @@ class MacOSKnowledgeCPlugin(interface.SQLitePlugin):
         query_hash = hash(query)
 
         action = self._GetRowValue(query_hash, row, "action")
+        if not action:
+            return
 
         if action.startswith("/safari/"):
             event_data = MacOSKnowledgeCSafariEventData()
@@ -581,7 +583,7 @@ class MacOSKnowledgeCPlugin(interface.SQLitePlugin):
         # TODO: Add support for additional action types.
         else:
             if action not in self._KNOWN_ACTION_TYPES:
-                parser_mediator.ProduceWarning(f"unsupported action type: {action:s}")
+                parser_mediator.ProduceWarning(f"unsupported action type: {action!s}")
             return
 
         event_data.creation_time = self._GetCocoaTimeRowValue(

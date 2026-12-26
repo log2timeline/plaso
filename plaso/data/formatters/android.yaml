@@ -17,7 +17,6 @@ message:
 - 'Latitude: {latitude}'
 - 'Longitude: {longitude}'
 - 'Device name: {device_name}'
-- 'First discovery: {first_discovery}'
 short_message:
 - 'Device address: {device_address}'
 - 'Signal strength: {rssi}'

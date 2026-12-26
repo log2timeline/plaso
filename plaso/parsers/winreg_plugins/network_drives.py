@@ -58,7 +58,7 @@ class NetworkDrivesPlugin(interface.WindowsRegistryPlugin):
             remote_path_value = subkey.GetValueByName("RemotePath")
             if remote_path_value:
                 remote_path = remote_path_value.GetDataAsObject()
-                if remote_path.startswith("\\\\"):
+                if isinstance(remote_path, str) and remote_path.startswith("\\\\"):
                     server_name, _, share_name = remote_path[2:].partition("\\")
                     share_name = share_name.replace("#", "\\")
                     share_name = f"\\{share_name:s}"

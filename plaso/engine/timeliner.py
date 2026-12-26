@@ -213,16 +213,21 @@ class EventDataTimeliner:
                 )
                 base_date = current_date
 
-            elif last_date < current_date:
+            elif last_date is not None and last_date < current_date:
                 base_date = earliest_date
 
-            elif latest_date < current_date:
+            elif latest_date is not None and latest_date < current_date:
+                relative_date = last_relative_date or (0, 0, 0)
+                earliest_str = (
+                    f"{earliest_date[0]:d}-{earliest_date[1]:d}-{earliest_date[2]:d}"
+                    if earliest_date is not None
+                    else "None"
+                )
                 message = (
-                    f"earliest date: {earliest_date[0]:d}-{earliest_date[1]:d}-"
-                    f"{earliest_date[2]:d} as base date would exceed : "
+                    f"earliest date: {earliest_str:s} as base date would exceed : "
                     f"{current_date[0]:d}-{current_date[1]:d}-{current_date[2]:d} + "
-                    f"{last_relative_date[0]:d}-{last_relative_date[1]:d}-"
-                    f"{last_relative_date[2]:d}, using latest date: {latest_date[0]:d}-"
+                    f"{relative_date[0]:d}-{relative_date[1]:d}-"
+                    f"{relative_date[2]:d}, using latest date: {latest_date[0]:d}-"
                     f"{latest_date[1]:d}-{latest_date[2]:d}"
                 )
                 self._ProduceTimeliningWarning(
@@ -234,18 +239,28 @@ class EventDataTimeliner:
                     map(
                         lambda latest, last_relative: latest - last_relative,
                         latest_date,
-                        last_relative_date,
+                        relative_date,
                     )
                 )
 
             else:
+                relative_date = last_relative_date or (0, 0, 0)
+                earliest_str = (
+                    f"{earliest_date[0]:d}-{earliest_date[1]:d}-{earliest_date[2]:d}"
+                    if earliest_date is not None
+                    else "None"
+                )
+                latest_str = (
+                    f"{latest_date[0]:d}-{latest_date[1]:d}-{latest_date[2]:d}"
+                    if latest_date is not None
+                    else "None"
+                )
                 message = (
-                    f"earliest date: {earliest_date[0]:d}-{earliest_date[1]:d}-"
-                    f"{earliest_date[2]:d} and latest date: {latest_date[0]:d}-"
-                    f"{latest_date[1]:d}-{latest_date[2]:d} as base date would exceed "
+                    f"earliest date: {earliest_str:s} and latest date: {latest_str:s} "
+                    f"as base date would exceed "
                     f"date: {current_date[0]:d}-{current_date[1]:d}-"
-                    f"{current_date[2]:d} + {last_relative_date[0]:d}-"
-                    f"{last_relative_date[1]:d}-{last_relative_date[2]:d}, using date: "
+                    f"{current_date[2]:d} + {relative_date[0]:d}-"
+                    f"{relative_date[1]:d}-{relative_date[2]:d}, using date: "
                     f"{current_date[0]:d}-{current_date[1]:d}-{current_date[2]:d}"
                 )
                 self._ProduceTimeliningWarning(
@@ -257,7 +272,7 @@ class EventDataTimeliner:
                     map(
                         lambda current, last_relative: current - last_relative,
                         current_date,
-                        last_relative_date,
+                        relative_date,
                     )
                 )
 
@@ -367,10 +382,10 @@ class EventDataTimeliner:
                         time_zone = self._GetTimeZoneByPathSpec(
                             event_data_stream.path_spec
                         )
-                    except pytz.UnknownTimeZoneError:
+                    except pytz.UnknownTimeZoneError as exception:
                         message = (
                             f"unsupported system time zone: "
-                            f"{date_time.time_zone_hint:s}, using default time zone"
+                            f"{exception!s}, using default time zone"
                         )
                         self._ProduceTimeliningWarning(
                             storage_writer,
@@ -385,16 +400,25 @@ class EventDataTimeliner:
                 date_time.is_local_time = False
 
                 if time_zone != pytz.UTC:
-                    datetime_object = datetime.datetime(
-                        1970, 1, 1, 0, 0, 0, 0, tzinfo=None
-                    )
-                    datetime_object += datetime.timedelta(microseconds=timestamp)
+                    try:
+                        datetime_object = datetime.datetime(
+                            1970, 1, 1, 0, 0, 0, 0, tzinfo=None
+                        )
+                        datetime_object += datetime.timedelta(microseconds=timestamp)
 
-                    datetime_delta = time_zone.utcoffset(datetime_object, is_dst=False)
-                    seconds_delta = int(datetime_delta.total_seconds())
-                    timestamp -= seconds_delta * definitions.MICROSECONDS_PER_SECOND
+                        datetime_delta = time_zone.utcoffset(
+                            datetime_object, is_dst=False
+                        )
+                        seconds_delta = int(datetime_delta.total_seconds())
+                        timestamp -= seconds_delta * definitions.MICROSECONDS_PER_SECOND
 
-                    date_time.time_zone_offset = seconds_delta // 60
+                        date_time.time_zone_offset = seconds_delta // 60
+                    except OverflowError:
+                        self._ProduceTimeliningWarning(
+                            storage_writer, event_data, "timestamp out of bounds"
+                        )
+                        date_time = dfdatetime_semantic_time.InvalidTime()
+                        timestamp = 0
 
         event = events.EventObject()
         event.date_time = date_time

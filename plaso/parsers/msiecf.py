@@ -91,7 +91,6 @@ class MSIECFURLEventData(events.EventData):
         """Initializes event data."""
         super().__init__(data_type=self.DATA_TYPE)
         self.access_time = None
-        self.creation_time = None
         self.cached_filename = None
         self.cached_file_size = None
         self.cache_directory_index = None

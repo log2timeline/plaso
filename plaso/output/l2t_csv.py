@@ -346,6 +346,7 @@ class L2TCSVOutputModule(text_file.SortedTextFileOutputModule):
               group of event, event_data, event_data_stream and event_tag objects
               with identical timestamps, attributes and values.
         """
+        self._FlushSortedStringsHeap()
         output_text = self._event_formatting_helper.GetFormattedMACBGroup(
             output_mediator, macb_group
         )

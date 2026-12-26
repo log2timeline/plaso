@@ -261,20 +261,22 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         display_name = path_helper.PathHelper.GetDisplayNameForPathSpec(
             file_entry.path_spec
         )
-        try:
-            digest = self._CalculateDigestHash(file_entry, data_stream_name)
-        except (OSError, dfvfs_errors.BackEndError) as exception:
-            logger.error(
-                f"[skipping] unable to read content of file entry: {display_name:s} "
-                f"with error: {exception!s}"
-            )
-            return
+        digest = None
+        if skip_duplicates or not self._no_hashes:
+            try:
+                digest = self._CalculateDigestHash(file_entry, data_stream_name)
+            except (OSError, dfvfs_errors.BackEndError) as exception:
+                logger.error(
+                    f"[skipping] unable to read content of file entry: "
+                    f"{display_name:s} with error: {exception!s}"
+                )
+                return
 
-        if not digest:
-            logger.error(
-                f"[skipping] unable to read content of file entry: {display_name:s}"
-            )
-            return
+            if not digest:
+                logger.error(
+                    f"[skipping] unable to read content of file entry: {display_name:s}"
+                )
+                return
 
         target_directory, target_filename = self._CreateSanitizedDestination(
             file_entry, file_entry.path_spec, data_stream_name, destination_path
@@ -311,18 +313,16 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             )
             return
 
-        self._paths_by_hash[digest].append(path)
-
         if skip_duplicates:
             duplicate_display_name = self._digests.get(digest)
             if duplicate_display_name:
+                if not self._no_hashes:
+                    self._paths_by_hash[digest].append(path)
                 logger.warning(
                     f"[skipping] file entry: {display_name:s} is a duplicate of: "
                     f"{duplicate_display_name:s} with digest: {digest:s}"
                 )
                 return
-
-            self._digests[digest] = display_name
 
         try:
             if not os.path.isdir(target_directory):
@@ -342,14 +342,6 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             )
             return
 
-        # Generate a map between artifacts and extracted paths.
-        if self._enable_artifacts_map:
-            for artifact_name in self._filter_collection.GetMatchingArtifacts(
-                path, os.sep
-            ):
-                path_list = self._artifacts_paths_map.setdefault(artifact_name, [])
-                path_list.append(path)
-
         try:
             self._WriteFileEntry(file_entry, data_stream_name, target_path)
         except (OSError, dfvfs_errors.BackEndError) as exception:
@@ -361,6 +353,21 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 os.remove(target_path)
             except OSError:
                 pass
+            return
+
+        # Generate a map between artifacts and extracted paths.
+        if self._enable_artifacts_map:
+            for artifact_name in self._filter_collection.GetMatchingArtifacts(
+                path, os.sep
+            ):
+                path_list = self._artifacts_paths_map.setdefault(artifact_name, [])
+                path_list.append(path)
+
+        if skip_duplicates and digest is not None:
+            self._digests[digest] = display_name
+
+        if not self._no_hashes and digest is not None:
+            self._paths_by_hash[digest].append(path)
 
     def _ExtractFileEntry(self, file_entry, destination_path, skip_duplicates=True):
         """Extracts a file entry.
