@@ -63,7 +63,8 @@ class ArtifactsTrie:
         logger.debug(f'Adding path: "{path:s}" to artifact: "{artifact_name:s}"')
         self._artifacts_paths_by_separator.pop(path_separator, None)
         path_list = self.artifacts_paths.setdefault(artifact_name, [])
-        path_list.append(path)
+        if path not in path_list:
+            path_list.append(path)
 
         current_node = self.root
 
@@ -76,7 +77,8 @@ class ArtifactsTrie:
 
         # Handle the case when the input path is equal to the path separator.
         if path == path_separator:
-            current_node.artifacts_names.append(artifact_name)
+            if artifact_name not in current_node.artifacts_names:
+                current_node.artifacts_names.append(artifact_name)
             current_node.directory_artifacts_names.add(artifact_name)
             return
 
@@ -91,7 +93,8 @@ class ArtifactsTrie:
                     path_separator=path_separator
                 )
             current_node = current_node.children[path_segment]
-        current_node.artifacts_names.append(artifact_name)
+        if artifact_name not in current_node.artifacts_names:
+            current_node.artifacts_names.append(artifact_name)
         if path.endswith(path_separator):
             current_node.directory_artifacts_names.add(artifact_name)
 

@@ -1,6 +1,5 @@
 """The task-based multi-process processing extraction engine."""
 
-import collections
 import heapq
 import logging
 import multiprocessing
@@ -206,10 +205,8 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             worker_timeout = definitions.DEFAULT_WORKER_TIMEOUT
 
         super().__init__()
-        self._data_types_counter = collections.Counter()
         self._enable_sigsegv_handler = False
         self._event_data_timeliner = None
-        self._extraction_worker = None
         self._file_system_cache = []
         self._maximum_number_of_containers = 50
         self._maximum_number_of_tasks = maximum_number_of_tasks
@@ -717,7 +714,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     self._PrepareMergeTaskStorage(self._task_storage_format, task)
                     self._task_manager.UpdateTaskAsPendingMerge(task)
 
-            except KeyError as exception:
+            except (KeyError, OSError, ValueError) as exception:
                 logger.error(
                     f"Unable to retrieve task: {task_identifier:s} to prepare it to "
                     f"be merged with error: {exception!s}."

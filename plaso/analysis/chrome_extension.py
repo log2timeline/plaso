@@ -15,7 +15,9 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
 
     NAME = "chrome_extension"
 
-    _SUPPORTED_EVENT_DATA_TYPES = frozenset(["fs:stat"])
+    _EXTENSION_IDENTIFIER_RE = re.compile(r"\A[a-p]{32}\Z")
+
+    _SUPPORTED_EVENT_DATA_TYPES = frozenset(["fs:stat", "fs:stat:ntfs"])
 
     _TITLE_RE = re.compile(r"<title>([^<]+)</title>")
     _WEB_STORE_URL = "https://chrome.google.com/webstore/detail/{xid}?hl=en-US"
@@ -42,6 +44,7 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
         web_store_url = self._WEB_STORE_URL.format(xid=extension_identifier)
         try:
             response = requests.get(web_store_url, timeout=self._REQUEST_TIMEOUT)
+            response.raise_for_status()
 
         except requests.RequestException as exception:
             logger.warning(
@@ -99,14 +102,13 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
             )
             return None
 
-        first_line, _, _ = page_content.partition("\n")
-        match = self._TITLE_RE.search(first_line)
+        match = self._TITLE_RE.search(page_content[:65536])
         name = None
         if match:
             title = match.group(1)
             if title.startswith("Chrome Web Store - "):
                 name = title[19:]
-            elif title.endswith("- Chrome Web Store"):
+            elif title.endswith(" - Chrome Web Store"):
                 name = title[:-19]
 
         if not name:
@@ -168,9 +170,7 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
             return
 
         extension_identifier = path_segments[-1]
-        if extension_identifier == "temp" or not re.fullmatch(
-            r"[a-z0-9_-]+", extension_identifier
-        ):
+        if not self._EXTENSION_IDENTIFIER_RE.match(extension_identifier):
             return
 
         username = analysis_mediator.GetUsernameForPath(filename)

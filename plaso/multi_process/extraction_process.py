@@ -46,7 +46,6 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         """
         super().__init__(processing_configuration, **kwargs)
         self._abort = False
-        self._buffer_size = 0
         self._current_display_name = ""
         self._extraction_worker = None
         self._file_system_cache = []
@@ -245,7 +244,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     )
                     break
 
-                if isinstance(task, plaso_queue.QueueAbort):
+                if task is None or isinstance(task, plaso_queue.QueueAbort):
                     logger.debug("ConsumeItems exiting, dequeued QueueAbort object.")
                     break
 
@@ -416,3 +415,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._extraction_worker.SignalAbort()
         if self._parser_mediator:
             self._parser_mediator.SignalAbort()
+        if self._task_queue:
+            try:
+                self._task_queue.Close(abort=True)
+            except (errors.QueueAlreadyClosed, RuntimeError):
+                pass

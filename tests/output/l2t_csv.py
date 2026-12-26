@@ -368,6 +368,31 @@ class L2TCSVTest(test_lib.OutputModuleTestCase):
         self.assertTrue(lines[0].startswith("01/01/2020,"))
         self.assertTrue(lines[1].startswith("01/02/2020,"))
 
+    def testGetFormattedMACBGroupMergesEventTags(self):
+        """Tests GetFormattedMACBGroup preserves tags on non-first group entries."""
+        output_mediator = self._CreateOutputMediator()
+        formatters_directory_path = self._GetTestFilePath(["formatters"])
+        output_mediator.ReadMessageFormattersFromDirectory(formatters_directory_path)
+
+        output_module = l2t_csv.L2TCSVOutputModule()
+        event1, event_data1, event_data_stream1 = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event2, event_data2, event_data_stream2 = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event_tag2 = events.EventTag()
+        event_tag2.AddLabel("TaggedSecond")
+
+        macb_group = [
+            (event1, event_data1, event_data_stream1, None),
+            (event2, event_data2, event_data_stream2, event_tag2),
+        ]
+        formatted_line = output_module._event_formatting_helper.GetFormattedMACBGroup(
+            output_mediator, macb_group
+        )
+        self.assertIn("TaggedSecond", formatted_line)
+
 
 if __name__ == "__main__":
     unittest.main()

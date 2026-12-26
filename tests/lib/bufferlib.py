@@ -48,6 +48,12 @@ class CircularBufferTest(unittest.TestCase):
         items = list(circular_buffer)
         self.assertEqual(items, expected_items)
 
+        with self.assertRaises(ValueError):
+            bufferlib.CircularBuffer(0)
+
+        with self.assertRaises(ValueError):
+            bufferlib.CircularBuffer(-5)
+
 
 if __name__ == "__main__":
     unittest.main()

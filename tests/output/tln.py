@@ -176,6 +176,12 @@ class TLNOutputModuleTest(test_lib.OutputModuleTestCase):
         )
         self.assertEqual(sanitized_field, 'say "hello"')
 
+        # Pre-1970 negative POSIX timestamps must not be prefixed with a quote.
+        sanitized_time = output_module._event_formatting_helper._SanitizeField(
+            "-31536000"
+        )
+        self.assertEqual(sanitized_time, "-31536000")
+
     def testWriteHeader(self):
         """Tests the WriteHeader function."""
         test_file_object = io.StringIO()

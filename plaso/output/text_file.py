@@ -182,6 +182,12 @@ class SortedTextFileOutputModule(TextFileOutputModule):
           str: output string.
         """
 
+    def Close(self):
+        """Flushes buffered strings and closes the output file."""
+        if self._file_object:
+            self._FlushSortedStringsHeap()
+        super().Close()
+
     def GetFieldValues(
         self, output_mediator, event, event_data, event_data_stream, event_tag
     ):

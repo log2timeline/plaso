@@ -1063,7 +1063,10 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
               file system.
           UserAbort: if the user initiated an abort.
         """
-        if os.path.islink(self._destination_path):
+        normalized_destination = os.path.normpath(self._destination_path)
+        if os.path.islink(self._destination_path) or os.path.islink(
+            normalized_destination
+        ):
             raise errors.BadConfigOption(
                 f"Destination directory: {self._destination_path:s} is a "
                 "symbolic link, choose a destination directory that is not a "
@@ -1116,11 +1119,22 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                     f"[skipping] unable to write the {self._HASHES_FILENAME:s} "
                     "file because it is a symbolic link."
                 )
+            elif os.path.isdir(hashes_file_path):
+                logger.warning(
+                    f"[skipping] unable to write the {self._HASHES_FILENAME:s} "
+                    "file because a directory with that name exists."
+                )
             else:
-                with open(hashes_file_path, "w", encoding="utf-8") as file_object:
-                    for sha256, paths in self._paths_by_hash.items():
-                        json_data.append({"sha256": sha256, "paths": paths})
-                    json.dump(json_data, file_object)
+                try:
+                    with open(hashes_file_path, "w", encoding="utf-8") as file_object:
+                        for sha256, paths in self._paths_by_hash.items():
+                            json_data.append({"sha256": sha256, "paths": paths})
+                        json.dump(json_data, file_object)
+                except OSError as exception:
+                    logger.warning(
+                        f"[skipping] unable to write the {self._HASHES_FILENAME:s} "
+                        f"file with error: {exception!s}"
+                    )
 
         if self._enable_artifacts_map:
             artifacts_map_file = os.path.join(
@@ -1131,9 +1145,20 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                     "[skipping] unable to write the artifacts_map.json file "
                     "because it is a symbolic link."
                 )
+            elif os.path.isdir(artifacts_map_file):
+                logger.warning(
+                    "[skipping] unable to write the artifacts_map.json file "
+                    "because a directory with that name exists."
+                )
             else:
-                with open(artifacts_map_file, "w", encoding="utf-8") as file_object:
-                    json.dump(self._artifacts_paths_map, file_object)
+                try:
+                    with open(artifacts_map_file, "w", encoding="utf-8") as file_object:
+                        json.dump(self._artifacts_paths_map, file_object)
+                except OSError as exception:
+                    logger.warning(
+                        f"[skipping] unable to write the artifacts_map.json file "
+                        f"with error: {exception!s}"
+                    )
 
         self._output_writer.Write("Export completed.\n")
         self._output_writer.Write("\n")

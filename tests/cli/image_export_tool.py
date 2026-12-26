@@ -2075,6 +2075,34 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 test_tool.ProcessSource()
             self.assertFalse(os.path.exists(outside_map))
 
+            # Trailing slash on a symlinked destination directory must still be
+            # rejected by ProcessSource.
+            real_dest = os.path.join(temp_directory, "real_dest")
+            os.mkdir(real_dest)
+            symlink_dest = os.path.join(temp_directory, "symlink_dest")
+            os.symlink(real_dest, symlink_dest)
+
+            test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+            test_tool._destination_path = f"{symlink_dest:s}{os.sep:s}"
+            test_tool._source_path = test_file_path
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ProcessSource()
+
+            # A directory named hashes.json inside destination must warn instead
+            # of crashing with IsADirectoryError.
+            os.mkdir(os.path.join(real_dest, "hashes.json"))
+            test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+            test_tool._destination_path = real_dest
+            test_tool._source_path = test_file_path
+            test_tool._source_type = dfvfs_definitions.SOURCE_TYPE_STORAGE_MEDIA_IMAGE
+            test_tool._no_hashes = False
+            with (
+                _AttributeOverride(test_tool, "ScanSource", _NoOp),
+                _AttributeOverride(test_tool, "_Extract", _NoOp),
+                self.assertLogs("cli", level="WARNING"),
+            ):
+                test_tool.ProcessSource()
+
 
 if __name__ == "__main__":
     unittest.main()

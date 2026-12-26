@@ -417,6 +417,61 @@ class ParsersManagerTest(shared_test_lib.BaseTestCase):
 
         TestParserWithPlugins.DeregisterPlugin(TestPlugin)
 
+    def testPluginExclusionsAndCombinedFilters(self):
+        """Tests plugin exclusions and combined include/exclude filter expressions."""
+
+        class _OtherTestPlugin(TestPlugin):
+            """Second test plugin."""
+
+            NAME = "other_test_plugin"
+
+        TestParserWithPlugins.RegisterPlugins([TestPlugin, _OtherTestPlugin])
+        manager.ParsersManager.RegisterParser(TestParserWithPlugins)
+        manager.ParsersManager.RegisterParser(TestParser)
+        try:
+            # Include parser while excluding one of its plugins.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser_with_plugins,!test_parser_with_plugins/test_plugin"
+                )
+            )
+            self.assertEqual(list(parsers.keys()), ["test_parser_with_plugins"])
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertNotIn("test_plugin", enabled)
+            self.assertIn("other_test_plugin", enabled)
+
+            # Combined include and whole-parser exclusion.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser,test_parser_with_plugins,!test_parser_with_plugins"
+                )
+            )
+            self.assertEqual(list(parsers.keys()), ["test_parser"])
+
+            # Standalone plugin exclusion keeps the parser with remaining plugins.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression="!test_parser_with_plugins/test_plugin"
+            )
+            self.assertIn("test_parser_with_plugins", parsers)
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertNotIn("test_plugin", enabled)
+            self.assertIn("other_test_plugin", enabled)
+
+            # Including both parser and one specific plugin keeps all plugins.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser_with_plugins,test_parser_with_plugins/test_plugin"
+                )
+            )
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertIn("test_plugin", enabled)
+            self.assertIn("other_test_plugin", enabled)
+        finally:
+            TestParserWithPlugins.DeregisterPlugin(_OtherTestPlugin)
+            TestParserWithPlugins.DeregisterPlugin(TestPlugin)
+            manager.ParsersManager.DeregisterParser(TestParserWithPlugins)
+            manager.ParsersManager.DeregisterParser(TestParser)
+
 
 if __name__ == "__main__":
     unittest.main()

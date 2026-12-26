@@ -233,7 +233,7 @@ class BaseEngine:
                     environment_variables=environment_variables,
                     user_accounts=user_accounts,
                     enable_artifacts_map=enable_artifacts_map,
-                    original_registry_artifact_filter_names=(
+                    original_registry_artifact_filter_names=set(
                         filters_helper.registry_find_specs_artifact_names
                     ),
                 )

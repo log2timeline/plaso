@@ -50,7 +50,7 @@ class EventHeap:
         event_string = event.GetAttributeValuesString()
         heap_values = (
             event.timestamp,
-            event.timestamp_desc,
+            event.timestamp_desc or "",
             event_index,
             event_string,
             event,

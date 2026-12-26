@@ -184,6 +184,13 @@ class BodyfileTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 6)
 
+        # Comment-only file with <= 10 comments must raise WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator,
+                self._CreateFileObject("comments.txt", b"# comment 1\n# comment 2\n"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

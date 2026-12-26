@@ -145,6 +145,15 @@ class NativePythonOutputTest(test_lib.OutputModuleTestCase):
         # Compare the output as list of lines which makes it easier to spot differences.
         self.assertEqual(event_body.split("\n"), expected_event_body_lines)
 
+        # Out-of-range timestamps must not crash formatting with TypeError.
+        event.timestamp = -9223372036854775808
+        field_values = output_module.GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, event_tag
+        )
+        self.assertEqual(field_values["_timestamp"], "0000-00-00T00:00:00.000000+00:00")
+        output_text = output_module._GetString(field_values)
+        self.assertIn("0000-00-00T00:00:00.000000+00:00", output_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ class HashingAnalyzer(interface.BaseAnalyzer):
     def __init__(self):
         """Initializes a hashing analyzer."""
         super().__init__()
+        self._hasher_names = []
         self._hasher_names_string = ""
         self._hashers = []
 
@@ -59,10 +60,7 @@ class HashingAnalyzer(interface.BaseAnalyzer):
 
     def Reset(self):
         """Resets the internal state of the analyzer."""
-        hasher_names = hashers_manager.HashersManager.GetHasherNamesFromString(
-            self._hasher_names_string
-        )
-        self._hashers = hashers_manager.HashersManager.GetHashers(hasher_names)
+        self._hashers = hashers_manager.HashersManager.GetHashers(self._hasher_names)
 
     def SetHasherNames(self, hasher_names_string):
         """Sets the hashers that should be enabled.
@@ -77,6 +75,7 @@ class HashingAnalyzer(interface.BaseAnalyzer):
         hasher_names_string = ", ".join(hasher_names)
         logger.debug(f"[SetHasherNames] hasher names: {hasher_names_string:s}")
 
+        self._hasher_names = hasher_names
         self._hashers = hashers_manager.HashersManager.GetHashers(hasher_names)
         self._hasher_names_string = hasher_names_string
 

@@ -192,8 +192,11 @@ class CLITableView(BaseTableView):
                 f"Unsupported number of columns: {self._number_of_columns:d}."
             )
 
-        if self._column_width < 0 or self._column_width >= self._MAXIMUM_WIDTH:
+        if self._column_width < 0:
             raise RuntimeError("Column width out of bounds.")
+
+        if self._column_width >= self._MAXIMUM_WIDTH:
+            self._column_width = self._MAXIMUM_WIDTH - 4
 
         output_writer.Write("\n")
 
@@ -272,8 +275,11 @@ class CLITabularTableView(BaseTableView):
         if self._number_of_columns and len(values) != self._number_of_columns:
             raise ValueError("Number of values is out of bounds.")
 
-        if not self._column_sizes and self._columns:
-            self._column_sizes = [len(column) for column in self._columns]
+        if not self._column_sizes:
+            if self._columns:
+                self._column_sizes = [len(column) for column in self._columns]
+            else:
+                self._column_sizes = [0] * len(values)
 
         value_strings = []
         for value_index, value_string in enumerate(values):

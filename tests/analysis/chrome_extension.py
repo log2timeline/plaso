@@ -174,7 +174,8 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
         plugin = chrome_extension.ChromeExtensionPlugin()
 
         fake_response = types.SimpleNamespace(
-            text="<title>Chrome Web Store - Test Extension</title>"
+            raise_for_status=lambda: None,
+            text="<title>Chrome Web Store - Test Extension</title>",
         )
         get_calls = []
 
@@ -245,11 +246,13 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
         """Tests ExamineEvent with unsupported types, missing fields, and unknowns."""
         plugin = _NullTitleChromeExtensionPlugin()
 
+        valid_id_1 = "a" * 32
+        valid_id_2 = "b" * 32
         event_values_list = [
             # Unsupported data type.
             {
                 "data_type": "test:event",
-                "filename": "/Users/dude/Chrome/Extensions/ext1",
+                "filename": f"/Users/dude/Chrome/Extensions/{valid_id_1:s}",
                 "timestamp": "2015-01-01 17:00:00",
                 "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
             },
@@ -259,17 +262,27 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
                 "timestamp": "2015-01-01 17:00:00",
                 "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
             },
-            # Short path without matching user account (<= 25 chars) and unknown title.
+            # Non-extension filename must be ignored (no outbound web lookup).
             {
                 "data_type": "fs:stat",
-                "filename": "/chrome/extensions/abc",
+                "filename": "/chrome/extensions/not_an_extension_id",
                 "timestamp": "2015-01-01 17:00:00",
                 "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
             },
-            # Long path without matching user account (> 25 chars).
+            # Short path without matching user account (<= 25 chars prefix)
+            # and unknown title.
             {
                 "data_type": "fs:stat",
-                "filename": "/Users/unknown_user/Library/Chrome/Extensions/def",
+                "filename": f"/chrome/extensions/{valid_id_1:s}",
+                "timestamp": "2015-01-01 17:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+            # NTFS stat entry with long path without matching user account.
+            {
+                "data_type": "fs:stat:ntfs",
+                "filename": (
+                    f"/Users/unknown_user/Library/Chrome/Extensions/{valid_id_2:s}"
+                ),
                 "timestamp": "2015-01-01 17:00:00",
                 "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
             },
@@ -286,11 +299,12 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
             for result in analysis_results
         }
         self.assertEqual(
-            results_by_id["abc"], ("abc", "Not found (/chrome/extensions/abc)")
+            results_by_id[valid_id_1],
+            (valid_id_1, "Not found (/chrome/extensions/aaaaaa...)"),
         )
         self.assertEqual(
-            results_by_id["def"],
-            ("def", "Not found (/Users/unknown_user/Libra...)"),
+            results_by_id[valid_id_2],
+            (valid_id_2, "Not found (/Users/unknown_user/Libra...)"),
         )
 
     def testExamineEventAndCompileReportMacOSPaths(self):

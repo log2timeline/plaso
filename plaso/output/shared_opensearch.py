@@ -65,7 +65,10 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
             timestamp=event.timestamp
         )
-        return date_time.CopyToDateTimeStringISO8601()
+        return (
+            date_time.CopyToDateTimeStringISO8601()
+            or "0000-00-00T00:00:00.000000+00:00"
+        )
 
     def _FormatTag(self, output_mediator, event_tag):
         """Formats an event tag field.
@@ -171,14 +174,18 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         Returns:
           object: value of the field or None if not set.
         """
-        callback_name = self._FIELD_FORMAT_CALLBACKS.get(field_name)
-        if callback_name == "_FormatTag":
+        if field_name in self._event_tag_field_names:
             return self._FormatTag(output_mediator, event_tag)
 
-        callback_function = None
-        if callback_name:
-            callback_function = getattr(self, callback_name, None)
+        field_values = None
+        if field_name in self._event_data_field_names:
+            field_values = self._formatted_field_values_cache.GetFieldValues(
+                output_mediator, event_data
+            )
+            if field_values is not None and field_name in field_values:
+                return field_values[field_name]
 
+        callback_function = self._callback_functions.get(field_name)
         if callback_function:
             output_value = callback_function(
                 output_mediator, event, event_data, event_data_stream
@@ -187,6 +194,9 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
             output_value = getattr(event_data_stream, field_name, None)
         else:
             output_value = getattr(event_data, field_name, None)
+
+        if field_values is not None:
+            field_values[field_name] = output_value
 
         return output_value
 
@@ -354,13 +364,30 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         Returns:
           object: sanitized value of the field.
         """
-        # Some parsers have written bytes values to storage.
+        # Some parsers have written bytes values (including inside lists,
+        # tuples, or dicts) to storage.
         if isinstance(field, bytes):
             logger.warning(
                 f"Found bytes value for attribute '{attribute_name:s}' for data type: "
                 f"{data_type!s}. Unsupported UTF-8 code points are escaped."
             )
-            field = field.decode("utf-8", "backslashreplace")
+            return field.decode("utf-8", "backslashreplace")
+
+        if isinstance(field, list):
+            return [
+                self._SanitizeField(data_type, attribute_name, item) for item in field
+            ]
+
+        if isinstance(field, tuple):
+            return tuple(
+                self._SanitizeField(data_type, attribute_name, item) for item in field
+            )
+
+        if isinstance(field, dict):
+            return {
+                key: self._SanitizeField(data_type, attribute_name, value)
+                for key, value in field.items()
+            }
 
         return field
 

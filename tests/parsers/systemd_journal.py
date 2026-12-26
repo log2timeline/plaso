@@ -584,6 +584,39 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 2)
 
+    def testGetZSTDFramesContentSizeRejectsMultiFrameBomb(self):
+        """Tests _GetZSTDFramesContentSize validates every concatenated frame."""
+        parser = systemd_journal.SystemdJournalParser()
+
+        # Frame 1: single-segment 1-byte raw block (last_block=1, type=0, size=1).
+        # Block header: (1 << 3) | (0 << 1) | 1 = 9 -> b"\x09\x00\x00" + b"A".
+        small_frame = b"\x28\xb5\x2f\xfd\x20\x01\x09\x00\x00A"
+        self.assertEqual(parser._GetZSTDFramesContentSize(small_frame, 0), 1)
+
+        # Frame 2: single-segment frame declaring 1 GiB appended after small frame.
+        oversized_second_frame = (
+            b"\x28\xb5\x2f\xfd\xa0"
+            + (1024 * 1024 * 1024).to_bytes(4, "little")
+            + b"\x01\x00\x00"
+        )
+        total_size = parser._GetZSTDFramesContentSize(
+            small_frame + oversized_second_frame, 0
+        )
+        self.assertGreater(total_size, 64 * 1024 * 1024)
+
+        # Reject invalid/empty payload and oversized raw data object size.
+        with self.assertRaises(errors.ParseError):
+            parser._GetZSTDFramesContentSize(b"", 0)
+
+        oversized_data_obj = (
+            bytes([1, 0])
+            + (b"\x00" * 6)
+            + (65 * 1024 * 1024).to_bytes(8, "little")
+            + (b"\x00" * 48)
+        )
+        with self.assertRaises(errors.ParseError):
+            parser._ParseDataObject(io.BytesIO(oversized_data_obj), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

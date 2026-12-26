@@ -193,6 +193,10 @@ class OpenSearchOutputArgumentsHelper(interface.ArgumentsHelper):
             )
 
         if opensearch_user is not None and opensearch_password is None:
+            if getattr(options, "unattended", False):
+                raise errors.BadConfigOption(
+                    "OpenSearch password must be provided in unattended mode."
+                )
             opensearch_password = getpass.getpass("Enter your OpenSearch password: ")
 
         server = cls._ParseStringOption(
@@ -230,8 +234,14 @@ class OpenSearchOutputArgumentsHelper(interface.ArgumentsHelper):
                 f"No such OpenSearch mappings file: {mappings_file_path!s}"
             )
 
-        with open(mappings_file_path, "r", encoding="utf-8") as file_object:
-            mappings_json = json.load(file_object)
+        try:
+            with open(mappings_file_path, "r", encoding="utf-8") as file_object:
+                mappings_json = json.load(file_object)
+        except (OSError, json.JSONDecodeError) as exception:
+            raise errors.BadConfigOption(
+                f"Unable to read OpenSearch mappings file: {mappings_file_path:s} "
+                f"with error: {exception!s}"
+            )
 
         output_module.SetMappings(mappings_json)
 

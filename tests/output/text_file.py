@@ -62,6 +62,29 @@ class TextFileOutputModuleTest(test_lib.OutputModuleTestCase):
 
         self.assertEqual(output, "x\\udab3\n")
 
+    def testSortedTextFileOutputModuleCloseFlushesHeap(self):
+        """Tests SortedTextFileOutputModule.Close flushes buffered strings."""
+
+        class _TestSortedOutputModule(text_file.SortedTextFileOutputModule):
+            """Minimal sorted text file output module for testing."""
+
+            def _GetString(self, unused_output_mediator, field_values):
+                """Returns a formatted line."""
+                return f"{field_values['time']:s}|{field_values['value']:s}\n"
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "sorted.out")
+            output_module = _TestSortedOutputModule(None)
+            output_module.Open(path=test_path)
+            output_module.WriteFieldValues(None, {"time": "10:00:00", "value": "row1"})
+            # Closing without calling WriteFooter must still flush buffered lines.
+            output_module.Close()
+
+            with open(test_path, "rt", encoding="utf-8") as file_object:
+                output = file_object.read()
+
+        self.assertEqual(output, "10:00:00|row1\n")
+
 
 if __name__ == "__main__":
     unittest.main()

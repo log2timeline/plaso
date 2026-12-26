@@ -187,18 +187,14 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query or None if no query was found.
         """
-        if "p=" not in url:
-            return None
-
-        _, _, line = url.partition("p=")
-        before_and, _, _ = line.partition("&")
-        before_and = before_and.strip()
-        if not before_and:
-            return None
-
-        yahoo_search_url = before_and.split()[0]
-
-        return yahoo_search_url.replace("+", " ")
+        _, _, query = url.partition("?")
+        query, _, _ = query.partition("#")
+        for parameter in query.split("&"):
+            if parameter.startswith("p="):
+                value = parameter[2:].strip()
+                if value:
+                    return value.replace("+", " ")
+        return None
 
     def _ExtractYandexSearchQuery(self, url):
         """Extracts a search query from a Yandex search URL.
@@ -211,18 +207,14 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query or None if no query was found.
         """
-        if "text=" not in url:
-            return None
-
-        _, _, line = url.partition("text=")
-        before_and, _, _ = line.partition("&")
-        before_and = before_and.strip()
-        if not before_and:
-            return None
-
-        yandex_search_url = before_and.split()[0]
-
-        return yandex_search_url.replace("+", " ")
+        _, _, query = url.partition("?")
+        query, _, _ = query.partition("#")
+        for parameter in query.split("&"):
+            if parameter.startswith("text="):
+                value = parameter[5:].strip()
+                if value:
+                    return value.replace("+", " ")
+        return None
 
     def _ExtractYouTubeSearchQuery(self, url):
         """Extracts a search query from a YouTube search URL.
@@ -235,14 +227,13 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query.
         """
-        if "search_query=" in url:
-            _, _, line = url.partition("search_query=")
-            before_and, _, _ = line.partition("&")
-            before_and = before_and.strip()
-            if not before_and:
-                return None
-
-            return before_and.split()[0].replace("+", " ")
+        _, _, query = url.partition("?")
+        query, _, _ = query.partition("#")
+        for parameter in query.split("&"):
+            if parameter.startswith("search_query="):
+                value = parameter[13:].strip()
+                if value:
+                    return value.replace("+", " ")
 
         return self._ExtractSearchQueryFromURL(url)
 
@@ -274,8 +265,9 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
           str: search query, the value between 'q=' and '&'  or None if no query
           was found.
         """
-        # Make sure we're analyzing the query part of the URL.
+        # Make sure we're analyzing the query part of the URL without fragment.
         _, _, query = url.partition("?")
+        query, _, _ = query.partition("#")
         for parameter in query.split("&"):
             if parameter.startswith("q="):
                 return parameter[2:]
@@ -321,6 +313,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         if not url:
             return
 
+        url_without_query, _, _ = url.partition("?")
         for engine, url_expression, method_name in self._URL_FILTERS:
             callback_method = getattr(self, method_name, None)
             if not callback_method:
@@ -329,7 +322,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                 )
                 continue
 
-            match = url_expression.search(url)
+            match = url_expression.search(url_without_query)
             if not match:
                 continue
 
@@ -339,7 +332,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                     f"Unable to determine search query: {method_name:s} in URL: {url:s}"
                 )
                 analysis_mediator.ProduceAnalysisWarning(message, self.NAME)
-                continue
+                break
 
             try:
                 search_query = urlparse.unquote(search_query)
@@ -351,13 +344,14 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                     f"Unable to decode search query: {method_name:s} in URL: {url:s}"
                 )
                 analysis_mediator.ProduceAnalysisWarning(message, self.NAME)
-                continue
+                break
 
             event_tag = self._CreateEventTag(event, self._EVENT_TAG_LABELS)
             analysis_mediator.ProduceEventTag(event_tag)
 
             lookup_key = ":".join([engine, search_query])
             self._analysis_counter[lookup_key] += 1
+            break
 
 
 manager.AnalysisPluginManager.RegisterPlugin(BrowserSearchPlugin)

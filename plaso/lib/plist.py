@@ -2,6 +2,7 @@
 
 import binascii
 import plistlib
+import struct
 from xml.parsers import expat
 
 
@@ -11,6 +12,9 @@ class PlistFile:
     Attributes:
       root_key (dict): the plist root key.
     """
+
+    # 50 MB is 10x larger than any plist file seen to date.
+    _MAXIMUM_FILE_SIZE = 50000000
 
     def __init__(self):
         """Initializes the plist file object."""
@@ -59,15 +63,35 @@ class PlistFile:
         Raises:
           OSError: if the plist file-like object cannot be read.
         """
+        get_size = getattr(file_object, "get_size", None)
+        if callable(get_size):
+            file_size = get_size()
+            if file_size > self._MAXIMUM_FILE_SIZE:
+                raise OSError(
+                    f"Plist file size: {file_size:d} exceeds maximum supported "
+                    f"size: {self._MAXIMUM_FILE_SIZE:d}."
+                )
+
+        plist_data = file_object.read(self._MAXIMUM_FILE_SIZE + 1)
+        if len(plist_data) > self._MAXIMUM_FILE_SIZE:
+            raise OSError(
+                f"Plist data size exceeds maximum supported size: "
+                f"{self._MAXIMUM_FILE_SIZE:d}."
+            )
+
         try:
-            self.root_key = plistlib.load(file_object)
+            self.root_key = plistlib.loads(plist_data)
 
         except (
             AttributeError,
             binascii.Error,
             expat.ExpatError,
             LookupError,
+            OverflowError,
             plistlib.InvalidFileException,
+            RecursionError,
+            struct.error,
+            TypeError,
             ValueError,
         ) as exception:
             raise OSError(exception)

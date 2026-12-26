@@ -356,6 +356,26 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
             )
         self.assertEqual(sanitized, "abc\\xff")
 
+        # Nested bytes inside lists, tuples, and dicts are also sanitized.
+        with self.assertLogs("output", level="WARNING"):
+            sanitized_nested = output_module._SanitizeField(
+                "windows:registry:key_value",
+                "values",
+                [("BinVal", "REG_BINARY", b"\x01\xff")],
+            )
+        self.assertEqual(sanitized_nested, [("BinVal", "REG_BINARY", "\x01\\xff")])
+
+        # Out-of-range timestamps fall back to a valid ISO 8601 date string.
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event.timestamp = -9223372036854775808
+        helper = shared_opensearch.SharedOpenSearchFieldFormattingHelper()
+        self.assertEqual(
+            helper._FormatDateTime(None, event, event_data, event_data_stream),
+            "0000-00-00T00:00:00.000000+00:00",
+        )
+
     def testGetFieldValues(self):
         """Tests the GetFieldValues function."""
         output_mediator = self._CreateOutputMediator()

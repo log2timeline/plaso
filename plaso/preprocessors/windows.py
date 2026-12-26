@@ -490,13 +490,20 @@ class WindowsEventLogPublishersPlugin(
         event_message_files = None
         registry_value = registry_key.GetValueByName("MessageFileName")
         if registry_value:
-            event_message_files = registry_value.GetDataAsObject()
-            event_message_files = sorted(
-                filter(
-                    None,
-                    [path.strip().lower() for path in event_message_files.split(";")],
+            value_data = registry_value.GetDataAsObject()
+            if isinstance(value_data, str):
+                event_message_files = sorted(
+                    filter(
+                        None,
+                        [path.strip().lower() for path in value_data.split(";")],
+                    )
                 )
-            )
+            else:
+                type_string = type(value_data)
+                mediator.ProducePreprocessingWarning(
+                    self.ARTIFACT_DEFINITION_NAME,
+                    f"Unsupported MessageFileName value type: {type_string!s}.",
+                )
 
         provider_identifier = registry_key.name.lower()
 
@@ -541,47 +548,69 @@ class WindowsEventLogSourcesPlugin(
         category_message_files = None
         registry_value = registry_key.GetValueByName("CategoryMessageFile")
         if registry_value:
-            category_message_files = registry_value.GetDataAsObject()
-            category_message_files = sorted(
-                filter(
-                    None,
-                    [
-                        path.strip().lower()
-                        for path in category_message_files.split(";")
-                    ],
+            value_data = registry_value.GetDataAsObject()
+            if isinstance(value_data, str):
+                category_message_files = sorted(
+                    filter(
+                        None,
+                        [path.strip().lower() for path in value_data.split(";")],
+                    )
                 )
-            )
+            else:
+                type_string = type(value_data)
+                mediator.ProducePreprocessingWarning(
+                    self.ARTIFACT_DEFINITION_NAME,
+                    f"Unsupported CategoryMessageFile value type: {type_string!s}.",
+                )
 
         event_message_files = None
         registry_value = registry_key.GetValueByName("EventMessageFile")
         if registry_value:
-            event_message_files = registry_value.GetDataAsObject()
-            event_message_files = sorted(
-                filter(
-                    None,
-                    [path.strip().lower() for path in event_message_files.split(";")],
+            value_data = registry_value.GetDataAsObject()
+            if isinstance(value_data, str):
+                event_message_files = sorted(
+                    filter(
+                        None,
+                        [path.strip().lower() for path in value_data.split(";")],
+                    )
                 )
-            )
+            else:
+                type_string = type(value_data)
+                mediator.ProducePreprocessingWarning(
+                    self.ARTIFACT_DEFINITION_NAME,
+                    f"Unsupported EventMessageFile value type: {type_string!s}.",
+                )
 
         parameter_message_files = None
         registry_value = registry_key.GetValueByName("ParameterMessageFile")
         if registry_value:
-            parameter_message_files = registry_value.GetDataAsObject()
-            parameter_message_files = sorted(
-                filter(
-                    None,
-                    [
-                        path.strip().lower()
-                        for path in parameter_message_files.split(";")
-                    ],
+            value_data = registry_value.GetDataAsObject()
+            if isinstance(value_data, str):
+                parameter_message_files = sorted(
+                    filter(
+                        None,
+                        [path.strip().lower() for path in value_data.split(";")],
+                    )
                 )
-            )
+            else:
+                type_string = type(value_data)
+                mediator.ProducePreprocessingWarning(
+                    self.ARTIFACT_DEFINITION_NAME,
+                    f"Unsupported ParameterMessageFile value type: {type_string!s}.",
+                )
 
         provider_identifier = None
         registry_value = registry_key.GetValueByName("ProviderGuid")
         if registry_value:
-            provider_identifier = registry_value.GetDataAsObject()
-            provider_identifier = provider_identifier.lower()
+            value_data = registry_value.GetDataAsObject()
+            if isinstance(value_data, str):
+                provider_identifier = value_data.lower()
+            else:
+                type_string = type(value_data)
+                mediator.ProducePreprocessingWarning(
+                    self.ARTIFACT_DEFINITION_NAME,
+                    f"Unsupported ProviderGuid value type: {type_string!s}.",
+                )
 
         key_path_segments = registry_key.path.split("\\")
 
@@ -632,7 +661,11 @@ class WindowsHostnamePlugin(interface.WindowsRegistryValueArtifactPreprocessorPl
           errors.PreProcessFail: if the preprocessing fails.
         """
         if not isinstance(value_data, str):
-            if not hasattr(value_data, "__iter__"):
+            if (
+                not isinstance(value_data, (list, tuple))
+                or not value_data
+                or not isinstance(value_data[0], str)
+            ):
                 type_string = type(value_data)
                 raise errors.PreProcessFail(
                     f"Unsupported Windows Registry value type: {type_string!s} for "
@@ -1073,20 +1106,26 @@ class WindowsUserAccountsPlugin(interface.WindowsRegistryKeyArtifactPreprocessor
         registry_value = registry_key.GetValueByName("ProfileImagePath")
         if registry_value:
             profile_path = registry_value.GetDataAsObject()
-
-            username = self._GetUsernameFromProfilePath(profile_path)
-            if profile_path and not username:
-                message = (
-                    f"Unable to determine username from profile path: "
-                    f'"{profile_path!s}"'
-                )
+            if not isinstance(profile_path, str):
+                type_string = type(profile_path)
                 mediator.ProducePreprocessingWarning(
                     self.ARTIFACT_DEFINITION_NAME,
-                    message,
+                    f"Unsupported ProfileImagePath value type: {type_string!s}.",
                 )
+            else:
+                username = self._GetUsernameFromProfilePath(profile_path)
+                if profile_path and not username:
+                    message = (
+                        f"Unable to determine username from profile path: "
+                        f'"{profile_path!s}"'
+                    )
+                    mediator.ProducePreprocessingWarning(
+                        self.ARTIFACT_DEFINITION_NAME,
+                        message,
+                    )
 
-            user_account.user_directory = profile_path or None
-            user_account.username = username or None
+                user_account.user_directory = profile_path or None
+                user_account.username = username or None
 
         try:
             mediator.AddUserAccount(user_account)

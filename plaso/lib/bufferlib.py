@@ -9,7 +9,13 @@ class CircularBuffer:
 
         Args:
           size (int): number of elements in the buffer.
+
+        Raises:
+          ValueError: if size is not greater than zero.
         """
+        if size <= 0:
+            raise ValueError("Invalid size value must be greater than zero.")
+
         super().__init__()
         self._index = 0
         self._list = []

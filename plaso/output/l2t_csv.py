@@ -11,6 +11,7 @@ from acstore.containers import interface as containers_interface
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import posix_time as dfdatetime_posix_time
 
+from plaso.containers import events
 from plaso.output import formatting_helper
 from plaso.output import logger
 from plaso.output import manager
@@ -45,6 +46,30 @@ class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
             elif field_name == "type":
                 # TODO: fix timestamp description in source.
                 field_value = "; ".join(timestamp_descriptions)
+            elif field_name == "notes":
+                merged_labels = []
+                seen_labels = set()
+                for _, _, _, group_event_tag in macb_group:
+                    if group_event_tag:
+                        for label in group_event_tag.labels:
+                            if label not in seen_labels:
+                                seen_labels.add(label)
+                                merged_labels.append(label)
+
+                merged_event_tag = None
+                if merged_labels:
+                    merged_event_tag = events.EventTag()
+                    merged_event_tag.AddLabels(merged_labels)
+
+                event, event_data, event_data_stream, _ = macb_group[0]
+                field_value = self._field_formatting_helper.GetFormattedField(
+                    output_mediator,
+                    field_name,
+                    event,
+                    event_data,
+                    event_data_stream,
+                    merged_event_tag,
+                )
             else:
                 event, event_data, event_data_stream, event_tag = macb_group[0]
                 field_value = self._field_formatting_helper.GetFormattedField(
@@ -67,6 +92,13 @@ class L2TCSVEventFormattingHelper(shared_dsv.DSVEventFormattingHelper):
 
 class L2TCSVFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
     """L2T CSV output module field formatting helper."""
+
+    # pylint: disable=protected-access
+    _EVENT_DATA_FIELD_FORMAT_CALLBACKS = (
+        formatting_helper.FieldFormattingHelper._EVENT_DATA_FIELD_FORMAT_CALLBACKS
+        | frozenset(["_FormatExtraAttributes", "_FormatInode"])
+    )
+    # pylint: enable=protected-access
 
     # Maps the name of a fields to a a callback function that formats the field value.
     _FIELD_FORMAT_CALLBACKS = {

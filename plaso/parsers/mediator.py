@@ -61,8 +61,6 @@ class ParserMediator:
         self._file_entry = None
         self._format_checks_cpu_time_profiler = None
         self._language_tag = None
-        self._last_event_data_hash = None
-        self._last_event_data_identifier = None
         self._lcid = None
         self._number_of_event_data = 0
         self._number_of_event_sources = 0
@@ -151,7 +149,7 @@ class ParserMediator:
         self._windows_event_log_providers_per_filename = {}
         self._windows_event_log_providers_per_path = {}
 
-        for provider in self._windows_event_log_providers:
+        for provider in self._windows_event_log_providers or []:
             self._FillEventLogMessageFileLookupTablesWithMessageFiles(
                 environment_variables, provider, provider.event_message_files
             )
@@ -625,11 +623,13 @@ class ParserMediator:
     def SetWindowsEventLogProviders(self, windows_event_log_providers):
         """Sets the Windows EventLog providers.
 
-        Rags:
+        Args:
           windows_event_log_providers (list[WindowsEventLogProviderArtifact]):
               Windows EventLog providers.
         """
         self._windows_event_log_providers = windows_event_log_providers
+        self._windows_event_log_providers_per_filename = None
+        self._windows_event_log_providers_per_path = None
 
     def ResetFileEntry(self):
         """Resets the active file entry."""
@@ -750,10 +750,6 @@ class ParserMediator:
           storage_writer (StorageWriter): storage writer.
         """
         self._storage_writer = storage_writer
-
-        # Reset the last event data information. Each storage file should
-        # contain event data for their events.
-        self._last_event_data_hash = None
 
     def SetTemporaryDirectory(self, temporary_directory):
         """Sets the directory to store temporary files.

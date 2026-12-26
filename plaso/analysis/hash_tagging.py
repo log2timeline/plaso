@@ -116,6 +116,10 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
                 response = requests.post(url, timeout=self._REQUEST_TIMEOUT, **kwargs)
 
             response.raise_for_status()
+            if getattr(response, "status_code", None) == 204:
+                raise errors.ConnectionError(
+                    f"Rate limit exceeded (HTTP 204) querying: {url:s}"
+                )
             return response.json()
 
         except requests.ConnectionError as exception:
@@ -183,10 +187,12 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
         """
         labels = self._GenerateLabels(hash_analysis.hash_information)
 
+        subject_hash = hash_analysis.subject_hash
+        if isinstance(subject_hash, str):
+            subject_hash = subject_hash.lower()
+
         try:
-            data_stream_identifiers = self._data_streams_by_hash.pop(
-                hash_analysis.subject_hash
-            )
+            data_stream_identifiers = self._data_streams_by_hash.pop(subject_hash)
         except KeyError:
             data_stream_identifiers = []
             logger.error(
@@ -311,6 +317,9 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
                 )
                 self._labels_by_data_stream[data_stream_lookup_key] = []
                 return
+
+            if isinstance(lookup_hash, str):
+                lookup_hash = lookup_hash.lower()
 
             if lookup_hash not in self._data_streams_by_hash:
                 self._batch_of_lookup_hashes.append(lookup_hash)

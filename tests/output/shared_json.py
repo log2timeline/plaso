@@ -310,6 +310,15 @@ class SharedJSONOutputModuleTest(test_lib.OutputModuleTestCase):
                 },
             )
 
+            # Bytes values on event_data attributes are sanitized for JSON output.
+            event_data.raw_payload = b"hello\xff"
+            event_data.nested_payload = [b"nested\xfe"]
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, event_tag
+            )
+            self.assertEqual(field_values["raw_payload"], "hello\\xff")
+            self.assertEqual(field_values["nested_payload"], ["nested\\xfe"])
+
         finally:
             storage_writer.Close()
 

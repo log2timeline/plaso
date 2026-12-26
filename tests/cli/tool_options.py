@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the CLI tool options mix-ins."""
 
+import io
 import os
 import sys
 import unittest
@@ -460,6 +461,26 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertIn("Disabled Output Modules", output)
         self.assertIn("fake_disabled : Fake disabled output module.", output)
+
+    def testPromptUserForMissingOutputModuleParametersEOFAndStrip(self):
+        """Tests _PromptUserForMissingOutputModuleParameters EOF and stripping."""
+        eof_reader = tools.FileObjectInputReader(io.BytesIO(b""))
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = TestToolWithOutputModuleOptions(
+            input_reader=eof_reader, output_writer=output_writer
+        )
+        options = test_lib.TestOptions()
+        with self.assertRaises(errors.UserAbort):
+            test_tool._PromptUserForMissingOutputModuleParameters(
+                options, ["index_name"]
+            )
+
+        value_reader = tools.FileObjectInputReader(io.BytesIO(b"  my_index \n"))
+        test_tool = TestToolWithOutputModuleOptions(
+            input_reader=value_reader, output_writer=output_writer
+        )
+        test_tool._PromptUserForMissingOutputModuleParameters(options, ["index_name"])
+        self.assertEqual(getattr(options, "index_name", None), "my_index")
 
 
 class TestToolWithProfilingOptions(tools.CLITool, tool_options.ProfilingOptions):

@@ -515,7 +515,13 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             if offset is None or size is None:
                 continue
 
-            data = pefile_object.get_memory_mapped_image()[offset : offset + size]
+            try:
+                data = pefile_object.get_data(offset, size)
+            except pefile.PEFormatError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to read message table data with error: {exception!s}"
+                )
+                continue
 
             try:
                 self._ParseMessageTable(parser_mediator, message_table, data)
@@ -641,7 +647,13 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             if offset is None or size is None:
                 continue
 
-            data = pefile_object.get_memory_mapped_image()[offset : offset + size]
+            try:
+                data = pefile_object.get_data(offset, size)
+            except pefile.PEFormatError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to read WEVT_TEMPLATE data with error: {exception!s}"
+                )
+                continue
 
             try:
                 self._ParseWevtTemplate(parser_mediator, message_file, data)

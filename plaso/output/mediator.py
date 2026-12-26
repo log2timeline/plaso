@@ -29,8 +29,6 @@ class OutputMediator:
 
     _DEFAULT_TIME_ZONE = pytz.UTC
 
-    _WINEVT_RC_DATABASE = "winevt-rc.db"
-
     def __init__(
         self,
         storage_reader,

@@ -348,6 +348,49 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("Unable to decode search query", warnings[0].message)
 
+    def testNoCrossEngineMatchAndExactParameterExtraction(self):
+        """Tests query strings do not cross-match engines and exact params parse."""
+        # pylint: disable=protected-access
+        plugin = browser_search.BrowserSearchPlugin()
+
+        # Yahoo/Yandex must match exact parameter names, not substrings like
+        # app= or context=.
+        self.assertEqual(
+            plugin._ExtractYahooSearchQuery(
+                "https://search.yahoo.com/search?app=123&p=funny+cats#top"
+            ),
+            "funny cats",
+        )
+        self.assertEqual(
+            plugin._ExtractYandexSearchQuery(
+                "https://www.yandex.com/search/?context=123&text=funny+cats#top"
+            ),
+            "funny cats",
+        )
+        self.assertEqual(
+            plugin._ExtractGoogleSearchQuery(
+                "https://www.google.com/search?q=funny+cats#imgrc=1"
+            ),
+            "funny cats",
+        )
+
+        # Google search for "youtube.com" must only match Google Search once.
+        event_values_list = [
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.google.com/search?q=youtube.com",
+            }
+        ]
+        storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+        analysis_results = list(
+            storage_writer.GetAttributeContainers("browser_search_analysis_result")
+        )
+        self.assertEqual(len(analysis_results), 1)
+        self.assertEqual(analysis_results[0].search_engine, "Google Search")
+        self.assertEqual(analysis_results[0].search_term, "youtube.com")
+
 
 if __name__ == "__main__":
     unittest.main()

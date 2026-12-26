@@ -257,6 +257,12 @@ class GenericBinaryOperator(BinaryOperator):
         self._event_data_stream = None
         self._event_data_stream_attribute_names = frozenset()
 
+        if self.left_operand in self._UNSUPPORTED_ATTRIBUTE_NAMES:
+            logger.warning(
+                f"Expansion of {self.left_operand:s} in event filter no longer "
+                f"supported"
+            )
+
     @abc.abstractmethod
     def _CompareValue(self, event_value, filter_value):
         """Compares two values with the operator.
@@ -304,12 +310,6 @@ class GenericBinaryOperator(BinaryOperator):
         Returns:
           object: attribute value or None if not available.
         """
-        if attribute_name in self._UNSUPPORTED_ATTRIBUTE_NAMES:
-            logger.warning(
-                f"Expansion of {attribute_name:s} in event filter no longer "
-                f"supported"
-            )
-
         if attribute_name in self._EVENT_ATTRIBUTE_NAMES:
             attribute_value = getattr(event, attribute_name, None)
             if attribute_value is not None:
@@ -624,7 +624,7 @@ class Regexp(GenericBinaryOperator):
         try:
             expression = self._CopyValueToString(self.right_operand)
             compiled_re = re.compile(expression, re.DOTALL)
-        except re.error:
+        except (re.error, TypeError):
             raise ValueError(
                 f'Regular expression "{self.right_operand!s}" is malformed.'
             )

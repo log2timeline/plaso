@@ -65,6 +65,43 @@ class WindowsEventLogMessageFormatterHelperTest(test_lib.EventFormatterTestCase)
         )
         self.assertEqual(event_values["message_string"], expected_string)
 
+        # Event ID 0 must not be skipped as falsy.
+        calls = []
+
+        class _RecordingHelper:
+            """Records GetMessageString calls."""
+
+            def GetMessageString(
+                self,
+                provider_identifier,
+                source_name,
+                message_identifier,
+                event_version,
+            ):
+                """Records arguments and returns a message template."""
+                calls.append(
+                    (
+                        provider_identifier,
+                        source_name,
+                        message_identifier,
+                        event_version,
+                    )
+                )
+                return "Event zero: {0:s}"
+
+        formatter_helper._output_mediator = output_mediator
+        formatter_helper._winevt_resources_helper = _RecordingHelper()
+        zero_values = {
+            "event_version": 0,
+            "message_identifier": 0,
+            "source_name": "TestSource",
+            "strings": ["ok"],
+        }
+        formatter_helper.FormatEventValues(output_mediator, zero_values)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2], 0)
+        self.assertEqual(zero_values["message_string"], "Event zero: ok")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -262,6 +262,25 @@ class FakeRedisClient:
         """
         return True
 
+    def zadd(self, name, mapping):
+        """Sets member scores in a sorted set.
+
+        Args:
+          name (str): sorted set name.
+          mapping (dict[str, float]): member-to-score mapping.
+
+        Returns:
+          int: number of new members added.
+        """
+        sorted_set = self._sorted_sets.setdefault(self._ToBytes(name), {})
+        added = 0
+        for value, score in mapping.items():
+            member = self._ToBytes(value)
+            if member not in sorted_set:
+                added += 1
+            sorted_set[member] = float(score)
+        return added
+
     def zincrby(self, name, amount, value):
         """Increments the score of a member in a sorted set.
 

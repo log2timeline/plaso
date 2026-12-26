@@ -63,10 +63,10 @@ class PlistFileArtifactPreprocessorPlugin(interface.FileArtifactPreprocessorPlug
                 f"{exception!s}"
             )
 
-        if not plist_file.root_key:
+        if not plist_file.root_key or not isinstance(plist_file.root_key, dict):
             raise errors.PreProcessFail(
                 f"Unable to read: {self.ARTIFACT_DEFINITION_NAME:s} with error: "
-                f"missing root key"
+                f"missing or unsupported root key"
             )
 
         matches = []
@@ -85,7 +85,7 @@ class PlistFileArtifactPreprocessorPlugin(interface.FileArtifactPreprocessorPlug
             if value:
                 break
 
-        if value is None:
+        if not value:
             plist_keys_string = ", ".join(self._PLIST_KEYS)
             raise errors.PreProcessFail(
                 f"Unable to read: {self.ARTIFACT_DEFINITION_NAME:s} with error: no "
@@ -145,7 +145,19 @@ class MacOSKeyboardLayoutPlugin(PlistFileArtifactPreprocessorPlugin):
         """
         if name in self._PLIST_KEYS:
             if isinstance(value, (list, tuple)):
+                if not value:
+                    raise errors.PreProcessFail(
+                        f"Unable to read: {self.ARTIFACT_DEFINITION_NAME:s} with "
+                        f"error: empty keyboard layout value."
+                    )
                 value = value[0]
+
+            if not isinstance(value, str):
+                type_string = type(value)
+                raise errors.PreProcessFail(
+                    f"Unable to read: {self.ARTIFACT_DEFINITION_NAME:s} with "
+                    f"error: unsupported value type: {type_string!s}."
+                )
 
             _, _, keyboard_layout = value.rpartition(".")
 
@@ -283,11 +295,26 @@ class MacOSUserAccountsPlugin(interface.FileEntryArtifactPreprocessorPlugin):
             )
             return
 
+        if not isinstance(name, str) or not isinstance(uid, str):
+            mediator.ProducePreprocessingWarning(
+                self.ARTIFACT_DEFINITION_NAME,
+                "Unsupported name or user identifier",
+            )
+            return
+
         user_account = artifacts.UserAccountArtifact(identifier=uid, username=name)
-        user_account.group_identifier = _GetFirstValue("gid")
-        user_account.full_name = _GetFirstValue("realname")
-        user_account.shell = _GetFirstValue("shell")
-        user_account.user_directory = _GetFirstValue("home")
+        gid = _GetFirstValue("gid")
+        if isinstance(gid, str):
+            user_account.group_identifier = gid
+        realname = _GetFirstValue("realname")
+        if isinstance(realname, str):
+            user_account.full_name = realname
+        shell = _GetFirstValue("shell")
+        if isinstance(shell, str):
+            user_account.shell = shell
+        home = _GetFirstValue("home")
+        if isinstance(home, str):
+            user_account.user_directory = home
 
         try:
             mediator.AddUserAccount(user_account)

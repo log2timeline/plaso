@@ -292,13 +292,22 @@ class OutputModuleOptions:
         Args:
           options (argparse.Namespace): command line arguments.
           missing_parameters (list[str]): names of missing output module parameters.
+
+        Raises:
+          UserAbort: if input reaches end of file before a value is provided.
         """
         for parameter in missing_parameters:
             value = None
             while not value:
-                value = self._PromptUserForInput(
+                raw_value = self._PromptUserForInput(
                     f"Please provide a value for {parameter:s}"
                 )
+                if not raw_value:
+                    raise errors.UserAbort(
+                        f"Missing required value for output module parameter: "
+                        f"{parameter:s}."
+                    )
+                value = raw_value.strip()
 
             setattr(options, parameter, value)
 
