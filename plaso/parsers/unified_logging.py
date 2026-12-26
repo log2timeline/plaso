@@ -305,6 +305,8 @@ class FormatStringOperator:
             flags = self.flags or ""
             precision = self.precision or ""
             width = self.width or ""
+            if width == "*":
+                width = ""
 
             python_specifier = self._PYTHON_SPECIFIERS.get(
                 self.specifier, self.specifier
@@ -339,17 +341,28 @@ class FormatStringOperator:
                 else:
                     flags = flags.replace("-", "<")
 
+                # Strings only accept alignment flags in Python format specs.
+                flags = "".join(flag for flag in flags if flag in ("<", ">"))[:1]
+
                 # Prevent: "%.0s" formatting as an empty string.
                 if precision == ".0":
                     precision = ""
 
+            if python_specifier != "s":
+                flags = flags.replace("-", "<")
+                align = "<" if "<" in flags else (">" if ">" in flags else "")
+                sign = "+" if "+" in flags else (" " if " " in flags else "")
+                alternate = "#" if "#" in flags and python_specifier != "d" else ""
+                zero_pad = "0" if "0" in flags and not align else ""
+                flags = f"{align:s}{sign:s}{alternate:s}{zero_pad:s}"
+
             if self.specifier == "p":
                 self._format_string = (
-                    f"0x{{0:{flags:s}{precision:s}{width:s}{python_specifier:s}}}"
+                    f"0x{{0:{flags:s}{width:s}{precision:s}{python_specifier:s}}}"
                 )
             else:
                 self._format_string = (
-                    f"{{0:{flags:s}{precision:s}{width:s}{python_specifier:s}}}"
+                    f"{{0:{flags:s}{width:s}{precision:s}{python_specifier:s}}}"
                 )
 
         return self._format_string
@@ -1515,6 +1528,9 @@ class OpenDirectoryMembershipDetailsFormatStringDecoder(
         if not data_type_map_name:
             return f"ERROR: unsupported type: 0x{type_indicator:02x}"
 
+        if len(value) < 2:
+            return "<decode: unsupported value>"
+
         data_type_map = self._GetDataTypeMap(data_type_map_name)
 
         membership_details = self._ReadStructureFromByteStream(
@@ -1987,6 +2003,9 @@ class UUIDFormatStringDecoder(BaseFormatStringDecoder):
         Returns:
           str: formatted UUID value.
         """
+        if len(value) != 16:
+            return "<decode: unsupported value>"
+
         uuid_value = uuid.UUID(bytes=value)
         return f"{uuid_value!s}".upper()
 
@@ -2352,6 +2371,11 @@ class DSCFile(BaseUnifiedLoggingFile):
         )
 
         for dsc_range in self.ranges:
+            if dsc_range.uuid_index < 0 or dsc_range.uuid_index >= len(self.uuids):
+                raise errors.ParseError(
+                    f"Invalid DSC UUID index: {dsc_range.uuid_index:d}"
+                )
+
             dsc_uuid = self.uuids[dsc_range.uuid_index]
 
             dsc_range.image_identifier = dsc_uuid.image_identifier
@@ -2627,11 +2651,21 @@ class TraceV3File(BaseUnifiedLoggingFile):
 
         for process_information_entry in catalog.process_information_entries:
             if process_information_entry.main_uuid_index >= 0:
+                if process_information_entry.main_uuid_index >= len(catalog.uuids):
+                    raise errors.ParseError(
+                        f"Invalid main UUID index: "
+                        f"{process_information_entry.main_uuid_index:d}"
+                    )
                 process_information_entry.main_uuid = catalog.uuids[
                     process_information_entry.main_uuid_index
                 ]
 
             if process_information_entry.dsc_uuid_index >= 0:
+                if process_information_entry.dsc_uuid_index >= len(catalog.uuids):
+                    raise errors.ParseError(
+                        f"Invalid DSC UUID index: "
+                        f"{process_information_entry.dsc_uuid_index:d}"
+                    )
                 process_information_entry.dsc_uuid = catalog.uuids[
                     process_information_entry.dsc_uuid_index
                 ]
@@ -2929,6 +2963,12 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 if load_address_lower <= (
                     uuid_entry.load_address_lower + uuid_entry.size
                 ):
+                    if uuid_entry.uuid_index < 0 or uuid_entry.uuid_index >= len(
+                        self._catalog.uuids
+                    ):
+                        raise errors.ParseError(
+                            f"Invalid catalog UUID index: {uuid_entry.uuid_index:d}"
+                        )
                     strings_file_identifier = self._catalog.uuids[uuid_entry.uuid_index]
 
                     image_text_offset = uuid_entry.load_address_lower | (
@@ -3334,7 +3374,7 @@ class TraceV3File(BaseUnifiedLoggingFile):
         data_type_map = self._GetDataTypeMap("tracev3_chunk_header")
 
         data_offset = 0
-        while data_offset < lz4_block_header.uncompressed_data_size:
+        while data_offset < len(uncompressed_data):
             chunkset_chunk_header = self._ReadStructureFromByteStream(
                 uncompressed_data[data_offset:], data_offset, data_type_map
             )
@@ -3415,10 +3455,14 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 backtrace_frame.image_identifier = uuid.UUID(
                     "00000000-0000-0000-0000-000000000000"
                 )
-            else:
+            elif identifier_index < len(backtrace_data.identifiers):
                 backtrace_frame.image_identifier = backtrace_data.identifiers[
                     identifier_index
                 ]
+            else:
+                raise errors.ParseError(
+                    f"Invalid backtrace identifier index: {identifier_index:d}"
+                )
 
             backtrace_frames.append(backtrace_frame)
 
@@ -3564,6 +3608,12 @@ class TraceV3File(BaseUnifiedLoggingFile):
                     f"Unable to retrieve process information entry: {proc_id:s} from "
                     f"catalog"
                 )
+            )
+
+        if firehose_header.public_data_size > len(chunk_data):
+            raise errors.ParseError(
+                f"Firehose public data size: {firehose_header.public_data_size:d} "
+                f"exceeds chunk data size: {len(chunk_data):d}"
             )
 
         chunk_data_offset = 32
@@ -4158,6 +4208,12 @@ class TraceV3File(BaseUnifiedLoggingFile):
         if not trace.number_of_values:
             return []
 
+        if trace.number_of_values >= len(values_data):
+            raise errors.ParseError(
+                f"Number of trace values: {trace.number_of_values:d} exceeds "
+                f"values data size: {len(values_data):d}"
+            )
+
         values = []
 
         value_data_offset = 0
@@ -4348,12 +4404,17 @@ class TraceV3File(BaseUnifiedLoggingFile):
         event_message = ""
         if statedump_chunk.state_data_type == 0x03:
             library_data = statedump_chunk.library.split(b"\x00", maxsplit=1)[0]
-            library = library_data.decode("utf8")
-
             decoder_type_data = statedump_chunk.decoder_type.split(b"\x00", maxsplit=1)[
                 0
             ]
-            decoder_type = decoder_type_data.decode("utf8")
+            try:
+                library = library_data.decode("utf8")
+                decoder_type = decoder_type_data.decode("utf8")
+            except UnicodeDecodeError as exception:
+                raise errors.ParseError(
+                    f"Unable to decode statedump decoder name as UTF-8 with error: "
+                    f"{exception!s}"
+                )
 
             decoder_name = f"{library:s}:{decoder_type:s}"
             decoder_class = self._FORMAT_STRING_DECODERS.get(decoder_name)

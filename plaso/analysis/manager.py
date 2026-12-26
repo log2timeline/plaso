@@ -116,19 +116,3 @@ class AnalysisPluginManager:
             raise KeyError(f"Plugin class already set for name: {plugin_class.NAME:s}.")
 
         cls._plugin_classes[plugin_name] = plugin_class
-
-    @classmethod
-    def RegisterPlugins(cls, plugin_classes):
-        """Registers analysis plugin classes.
-
-        The analysis plugin classes are identified based on their lower case name.
-
-        Args:
-          plugin_classes (list[type]): classes of the analysis plugin.
-
-        Raises:
-          KeyError: if an analysis plugin class is already set for the corresponding
-              name.
-        """
-        for plugin_class in plugin_classes:
-            cls.RegisterPlugin(plugin_class)

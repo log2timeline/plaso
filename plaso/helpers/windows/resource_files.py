@@ -6,36 +6,40 @@ import re
 class WindowsResourceFileHelper:
     """Windows PE/COFF resource file helper."""
 
-    # Specifiers that mark end-of-string ("%0").
-    _END_OF_STRING_SPECIFIER_RE = re.compile(r"%0(?!\d)")
-
-    # Specifiers that are considered white space ("%b", "\r" and "\n").
-    _WHITE_SPACE_SPECIFIER_RE = re.compile(r"(%b|[\r\n])")
-
-    # Specifiers that expand to text ("% ", "%.", "%!", "%n", "%r", "%t").
-    _TEXT_SPECIFIER_RE = re.compile(r"%([ .!nrt])")
+    # Specifiers that mark end-of-string ("%0"), skipping escaped "%%".
+    _END_OF_STRING_SPECIFIER_RE = re.compile(r"%%|%0(?!\d)")
 
     # Curly brackets.
     _CURLY_BRACKETS = re.compile(r"([\{\}])")
 
-    # Escaped percent ("%%") or variable place holder (e.g. %1, %1!s!, or %12).
-    _PLACE_HOLDER_SPECIFIER_RE = re.compile(r"(%%)|%([1-9][0-9]?)(?:!s!)?")
+    # Single-pass replacement for escaped percent ("%%"), white space ("%b",
+    # "\r", "\n"), text ("% ", "%.", "%!", "%n", "%r", "%t"), and variable
+    # place holders (e.g. %1, %1!s!, or %12).
+    _SPECIFIER_RE = re.compile(r"(%%)|(?:%b|[\r\n])|%([ .!nrt])|%([1-9][0-9]?)(?:!s!)?")
 
     @classmethod
-    def _MessageStringPlaceHolderSpecifierReplacer(cls, match_object):
-        """Replaces message string place holders into Python format() style.
+    def _MessageStringSpecifierReplacer(cls, match_object):
+        """Replaces message string specifiers into Python format() style.
 
         Args:
           match_object (re.Match): regular expression match object.
 
         Returns:
-          str: message string with Python format() style place holders.
+          str: message string fragment with Python format() style specifiers.
         """
         if match_object.group(1):
             return r"\%"
 
-        place_holder_number = int(match_object.group(2), 10) - 1
-        return f"{{{place_holder_number:d}:s}}"
+        text_specifier = match_object.group(2)
+        if text_specifier:
+            return f"\\{text_specifier:s}"
+
+        place_holder = match_object.group(3)
+        if place_holder:
+            place_holder_number = int(place_holder, 10) - 1
+            return f"{{{place_holder_number:d}:s}}"
+
+        return ""
 
     @classmethod
     def FormatMessageStringInPEP3101(cls, message_string):
@@ -50,13 +54,13 @@ class WindowsResourceFileHelper:
         if not message_string:
             return None
 
-        message_string = cls._END_OF_STRING_SPECIFIER_RE.split(
-            message_string, maxsplit=1
-        )[0]
+        for match_object in cls._END_OF_STRING_SPECIFIER_RE.finditer(message_string):
+            if match_object.group(0) == "%0":
+                message_string = message_string[: match_object.start()]
+                break
+
         message_string = message_string.rstrip("\0")
-        message_string = cls._WHITE_SPACE_SPECIFIER_RE.sub(r"", message_string)
-        message_string = cls._TEXT_SPECIFIER_RE.sub(r"\\\1", message_string)
         message_string = cls._CURLY_BRACKETS.sub(r"\1\1", message_string)
-        return cls._PLACE_HOLDER_SPECIFIER_RE.sub(
-            cls._MessageStringPlaceHolderSpecifierReplacer, message_string
+        return cls._SPECIFIER_RE.sub(
+            cls._MessageStringSpecifierReplacer, message_string
         )

@@ -290,6 +290,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._task_queue.Close(abort=self._abort)
         except errors.QueueAlreadyClosed:
             logger.error(f"Queue for {self.name:s} was already closed.")
+        except RuntimeError:
+            logger.debug(f"Queue for {self.name:s} was not opened.")
 
     def _ProcessPathSpec(self, extraction_worker, parser_mediator, path_spec):
         """Processes a path specification.

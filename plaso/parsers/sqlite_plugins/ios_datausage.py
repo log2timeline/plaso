@@ -1,5 +1,7 @@
 """SQLite parser plugin for iOS datausage.sqlite database files."""
 
+import math
+
 from plaso.containers import events
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
@@ -99,6 +101,24 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
 
     REQUIRES_SCHEMA_MATCH = False
 
+    @staticmethod
+    def _ParseByteCount(value):
+        """Converts a numeric byte count value to an integer.
+
+        Args:
+          value (object): column value.
+
+        Returns:
+          int: integer byte count or None if not a finite number.
+        """
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            return int(value)
+        return None
+
     # pylint: disable=unused-argument
     def ParseDatausageEventRow(self, parser_mediator, query, row, **unused_kwargs):
         """Parses a row from the Datausage sqlite file.
@@ -122,14 +142,10 @@ class IOSDatausagePlugin(interface.SQLitePlugin):
         event_data.start_time = self._GetCocoaTimeRowValue(
             query_hash, row, "ZTIMESTAMP"
         )
-        event_data.wifi_in = int(wifi_in) if wifi_in is not None else None
-        event_data.wifi_out = int(wifi_out) if wifi_out is not None else None
-        event_data.wireless_wan_in = (
-            int(wireless_wan_in) if wireless_wan_in is not None else None
-        )
-        event_data.wireless_wan_out = (
-            int(wireless_wan_out) if wireless_wan_out is not None else None
-        )
+        event_data.wifi_in = self._ParseByteCount(wifi_in)
+        event_data.wifi_out = self._ParseByteCount(wifi_out)
+        event_data.wireless_wan_in = self._ParseByteCount(wireless_wan_in)
+        event_data.wireless_wan_out = self._ParseByteCount(wireless_wan_out)
 
         parser_mediator.ProduceEventData(event_data)
 

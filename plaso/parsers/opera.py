@@ -157,7 +157,11 @@ class OperaGlobalHistoryParser(interface.FileObjectParser):
         Returns:
           bool: True if the URL is valid.
         """
-        parsed_url = urlparse.urlparse(url)
+        try:
+            parsed_url = urlparse.urlparse(url)
+        except ValueError:
+            return False
+
         return parsed_url.scheme in self._SUPPORTED_URL_SCHEMES
 
     def _ParseRecord(self, parser_mediator, text_file_object):

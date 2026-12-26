@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the analysis plugins CLI arguments helper."""
 
+import sys
 import unittest
+from unittest import mock
 
 from plaso.cli import tools
 from plaso.cli.helpers import analysis_plugins
@@ -35,6 +37,17 @@ Test argument parser.
 
         output = self._RunArgparseFormatHelp(argument_parser)
         self.assertEqual(output, self._EXPECTED_OUTPUT)
+
+        # --analysis <names> and --analysis=<names> register plugin arguments.
+        for argv in (
+            ["cli_helper.py", "--analysis", "tagging"],
+            ["cli_helper.py", "--analysis=tagging"],
+        ):
+            with mock.patch.object(sys, "argv", argv):
+                parser = self._GetTestArgumentParser("cli_helper.py")
+                analysis_plugins.AnalysisPluginsArgumentsHelper.AddArguments(parser)
+                help_output = self._RunArgparseFormatHelp(parser)
+                self.assertIn("--tagging-file", help_output)
 
     def testParseOptions(self):
         """Tests the ParseOptions function."""

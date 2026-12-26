@@ -1,6 +1,7 @@
 """SQLite parser plugin for MacOS Notification Center database files."""
 
 import plistlib
+from xml.parsers import expat
 
 from plaso.containers import events
 from plaso.parsers import sqlite
@@ -127,6 +128,7 @@ class MacOSNotificationCenterPlugin(interface.SQLitePlugin):
                 KeyError,
                 TypeError,
                 ValueError,
+                expat.ExpatError,
                 plistlib.InvalidFileException,
             ) as exception:
                 parser_mediator.ProduceWarning(

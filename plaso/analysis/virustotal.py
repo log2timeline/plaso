@@ -60,9 +60,18 @@ class VirusTotalAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         # and a list when multiple hashes are queried.
         if isinstance(json_response, dict):
             json_response = [json_response]
+        elif not isinstance(json_response, list):
+            logger.warning("Unexpected VirusTotal response format.")
+            return hash_analyses
 
         for result in json_response:
-            resource = result["resource"]
+            if not isinstance(result, dict):
+                continue
+
+            resource = result.get("resource")
+            if not resource:
+                continue
+
             hash_analysis = hash_tagging.HashAnalysis(resource, result)
             hash_analyses.append(hash_analysis)
 
@@ -78,23 +87,30 @@ class VirusTotalAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         Returns:
           list[str]: strings describing the results from VirusTotal.
         """
-        response_code = hash_information["response_code"]
+        if not isinstance(hash_information, dict):
+            return []
+
+        response_code = hash_information.get("response_code")
         if response_code == self._VIRUSTOTAL_RESPONSE_CODE_NOT_PRESENT:
             return ["virustotal_not_present"]
 
         if response_code == self._VIRUSTOTAL_RESPONSE_CODE_PRESENT:
-            positives = hash_information["positives"]
-            if positives > 0:
-                return [f"virustotal_detections_{positives:d}"]
+            positives = hash_information.get("positives")
+            if isinstance(positives, int) and not isinstance(positives, bool):
+                if positives > 0:
+                    return [f"virustotal_detections_{positives:d}"]
 
-            return ["virustotal_no_detections"]
+                return ["virustotal_no_detections"]
+
+            logger.error(f"VirusTotal returned invalid positives value: {positives!s}")
+            return ["virustotal_invalid_positives"]
 
         if response_code == self._VIRUSTOTAL_RESPONSE_CODE_ANALYSIS_PENDING:
             return ["virustotal_analysis_pending"]
 
         logger.error(f"VirusTotal returned unknown response code {response_code!s}")
 
-        return [f"virustotal_unknown_response_code_{response_code:d}"]
+        return [f"virustotal_unknown_response_code_{response_code!s}"]
 
     def _QueryHashes(self, hashes):
         """Queries VirusTotal for a specific hashes.

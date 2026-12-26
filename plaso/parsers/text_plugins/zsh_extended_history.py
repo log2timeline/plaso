@@ -53,7 +53,8 @@ class ZshExtendedHistoryTextPlugin(interface.TextPluginWithLineContinuation):
     )
 
     _LOG_LINE = (
-        _LOG_LINE_START
+        pyparsing.LineStart()
+        + _LOG_LINE_START
         + pyparsing.restOfLine().set_results_name("command")
         + _END_OF_LINE
     )

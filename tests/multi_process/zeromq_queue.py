@@ -663,6 +663,13 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
             with self.assertRaises(errors.QueueEmpty):
                 test_queue.PopItem()
 
+        # Once REQ is sent, receive keeps polling past timeout_seconds until an
+        # item arrives instead of dropping the request.
+        fake_socket.send_error = None
+        receive_outcomes = [errors.QueueEmpty(), errors.QueueEmpty(), "delayed"]
+        with _AttributePatch(test_queue, "_ReceiveItemOnActivity", _ReceiveOutcome):
+            self.assertEqual(test_queue.PopItem(), "delayed")
+
         # KeyboardInterrupt during receive closes with abort and re-raises.
         fake_socket.send_error = None
         with _AttributePatch(

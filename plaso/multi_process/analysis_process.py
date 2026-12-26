@@ -246,6 +246,8 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
             self._event_queue.Close(abort=self._abort)
         except errors.QueueAlreadyClosed:
             logger.error(f"Queue for {self.name:s} was already closed.")
+        except RuntimeError:
+            logger.debug(f"Queue for {self.name:s} was not opened.")
 
     def _ProcessEventTriple(self, mediator, event_triple):
         """Processes an event triple.

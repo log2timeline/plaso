@@ -235,7 +235,7 @@ class WindowsPushNotificationPlugin(interface.SQLitePlugin):
         payload = None
         payload_type = self._GetRowValue(query_hash, row, "PayloadType")
 
-        if not payload_type or payload_type.lower() != "xml":
+        if not isinstance(payload_type, str) or payload_type.lower() != "xml":
             parser_mediator.ProduceWarning(
                 f"unsupported payload type: {payload_type!s}"
             )

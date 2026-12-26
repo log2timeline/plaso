@@ -71,15 +71,6 @@ class SampleFileProfiler:
             if self._sample_file:
                 self._sample_file.write(content_bytes)
 
-    @classmethod
-    def IsSupported(cls):
-        """Determines if the profiler is supported.
-
-        Returns:
-          bool: True if the profiler is supported.
-        """
-        return True
-
     def Start(self):
         """Starts the profiler."""
         filename = f"{self._FILENAME_PREFIX:s}-{self._identifier:s}.csv.gz"

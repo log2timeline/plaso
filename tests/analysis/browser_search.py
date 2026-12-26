@@ -161,6 +161,18 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
         self.assertIsNone(
             plugin._ExtractGoogleSearchQuery("https://www.google.com/search?q=")
         )
+        self.assertEqual(
+            plugin._ExtractGoogleSearchQuery(
+                "https://www.google.com/search?oq=draft&q=actual+query"
+            ),
+            "actual query",
+        )
+        self.assertEqual(
+            plugin._ExtractGoogleSearchQuery(
+                "https://www.google.com/search?client=firefox-b-d&oq=&q=funny+cats"
+            ),
+            "funny cats",
+        )
 
         # Yahoo
         self.assertIsNone(

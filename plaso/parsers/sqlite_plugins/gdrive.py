@@ -181,7 +181,7 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -222,7 +222,8 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
         path_segments = []
         visited = {inode}
         while path:
-            path_segments.append(path)
+            if isinstance(path, str):
+                path_segments.append(path)
             if parent in visited:
                 break
             visited.add(parent)
@@ -266,9 +267,11 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
         parent_path, parent_id = cloud_path.get(resource_id, ["", ""])
         while parent_path:
             if parent_id == "folder:root" or parent_path == "folder:root":
-                paths.append(parent_path)
+                if isinstance(parent_path, str):
+                    paths.append(parent_path)
                 break
-            paths.append(parent_path)
+            if isinstance(parent_path, str):
+                paths.append(parent_path)
             if parent_id in visited:
                 break
             visited.add(parent_id)
@@ -302,7 +305,9 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
         parent_resource_id = self._GetRowValue(query_hash, row, "parent_resource_id")
 
         cloud_path = self.GetCloudPath(parent_resource_id, cache, database)
-        filename = self._GetRowValue(query_hash, row, "filename") or ""
+        filename = self._GetRowValue(query_hash, row, "filename")
+        if not isinstance(filename, str):
+            filename = ""
 
         event_data = GoogleDriveSnapshotCloudEntryEventData()
         event_data.creation_time = self._GetDateTimeRowValue(query_hash, row, "created")

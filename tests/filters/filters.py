@@ -391,6 +391,8 @@ class LessThanOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(20, 10)
         self.assertFalse(result)
 
+        self.assertFalse(filter_object._CompareValue("a", 10))
+
 
 class LessEqualOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the less equal operator."""
@@ -409,6 +411,8 @@ class LessEqualOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue(20, 10)
         self.assertFalse(result)
+
+        self.assertFalse(filter_object._CompareValue("a", 10))
 
 
 class GreaterThanOperatorTest(shared_test_lib.BaseTestCase):
@@ -429,6 +433,8 @@ class GreaterThanOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(20, 10)
         self.assertTrue(result)
 
+        self.assertFalse(filter_object._CompareValue("a", 10))
+
 
 class GreaterEqualOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the greater equal operator."""
@@ -447,6 +453,8 @@ class GreaterEqualOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue(20, 10)
         self.assertTrue(result)
+
+        self.assertFalse(filter_object._CompareValue("a", 10))
 
 
 class ContainsOperatorTest(shared_test_lib.BaseTestCase):
@@ -491,6 +499,10 @@ class ContainsOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue("Some Text", 1)
         self.assertFalse(result)
+
+        # InSet fallback for non-iterable filter_value.
+        in_set = filters.InSet(arguments=["first", "second"])
+        self.assertFalse(in_set._CompareValue("a", 123))
 
         # Test a path artifact.
         path_artifact = artifacts.PathArtifact(

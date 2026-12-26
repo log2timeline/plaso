@@ -76,7 +76,7 @@ class IOSMobileBackupPlistPlugin(interface.PlistPlugin):
         # TODO: add support for RemoteConfigurationExpiration
 
         backup_state_info = top_level.get("BackupStateInfo")
-        if backup_state_info:
+        if isinstance(backup_state_info, dict):
             event_data.backup_state = backup_state_info.get("state")
             # TODO: determine what this time represents.
             event_data.backup_state_time = self._GetDateTimeValueFromPlistKey(
@@ -85,16 +85,20 @@ class IOSMobileBackupPlistPlugin(interface.PlistPlugin):
 
         parser_mediator.ProduceEventData(event_data)
 
-        if backup_state_info:
-            for error in backup_state_info.get("errors", []):
-                event_data = IOSMobileBackupStateEventData()
-                event_data.description = error.get("localizedDescription")
-                # TODO: determine if this is the start or end time of the backup.
-                event_data.backup_time = self._GetDateTimeValueFromPlistKey(
-                    error, "date"
-                )
+        if isinstance(backup_state_info, dict):
+            backup_errors = backup_state_info.get("errors")
+            if isinstance(backup_errors, list):
+                for error in backup_errors:
+                    if not isinstance(error, dict):
+                        continue
+                    event_data = IOSMobileBackupStateEventData()
+                    event_data.description = error.get("localizedDescription")
+                    # TODO: determine if this is the start or end time of the backup.
+                    event_data.backup_time = self._GetDateTimeValueFromPlistKey(
+                        error, "date"
+                    )
 
-                parser_mediator.ProduceEventData(event_data)
+                    parser_mediator.ProduceEventData(event_data)
 
 
 plist.PlistParser.RegisterPlugin(IOSMobileBackupPlistPlugin)

@@ -80,6 +80,60 @@ class WindowsTimelinePluginTest(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.assertEqual(event_data.package_identifier, "C:\\app.exe")
 
+    def testParseMalformedPayloadAndAppId(self):
+        """Tests ParseGenericRow and ParseUserEngagedRow on malformed columns."""
+        plugin = windows_timeline.WindowsTimelinePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        generic_query = "SELECT StartTime, Payload, AppId FROM Activity"
+        engaged_query = "SELECT StartTime, Payload, PackageName FROM Activity"
+
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        try:
+            # Generic rows: str Payload, non-dict JSON Payload, unsupported type,
+            # invalid JSON Payload, non-list AppId, invalid JSON AppId.
+            generic_cases = [
+                (1532520288, '{"displayText": "StrApp"}', '["not-a-dict"]'),
+                (1532520288, b"[1, 2]", '{"not": "list"}'),
+                (1532520288, 12345, "{bad-json"),
+                (1532520288, b"{bad-json", "[]"),
+            ]
+            for start_time, payload, app_id in generic_cases:
+                cursor.execute(
+                    "SELECT ? AS StartTime, ? AS Payload, ? AS AppId",
+                    (start_time, payload, app_id),
+                )
+                plugin.ParseGenericRow(
+                    parser_mediator, generic_query, cursor.fetchone()
+                )
+
+            # UserEngaged rows: str Payload with bad duration, non-dict JSON,
+            # unsupported Payload type, invalid JSON Payload.
+            engaged_cases = [
+                (1532520288, '{"activeDurationSeconds": "bad"}', "pkg1"),
+                (1532520288, b"[1, 2]", "pkg2"),
+                (1532520288, 999, "pkg3"),
+                (1532520288, b"\xff\xfe", "pkg4"),
+            ]
+            for start_time, payload, package_name in engaged_cases:
+                cursor.execute(
+                    "SELECT ? AS StartTime, ? AS Payload, ? AS PackageName",
+                    (start_time, payload, package_name),
+                )
+                plugin.ParseUserEngagedRow(
+                    parser_mediator, engaged_query, cursor.fetchone()
+                )
+        finally:
+            connection.close()
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 8)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 6
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

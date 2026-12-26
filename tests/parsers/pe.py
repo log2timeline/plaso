@@ -299,7 +299,9 @@ class PECOFFTest(test_lib.ParserTestCase):
         resource_entry = types.SimpleNamespace(
             id=16,
             name="VERSION",
-            directory=types.SimpleNamespace(TimeDateStamp=1429628036),
+            directory=types.SimpleNamespace(
+                struct=types.SimpleNamespace(TimeDateStamp=1429628036)
+            ),
         )
         test_pe.DIRECTORY_ENTRY_RESOURCE = types.SimpleNamespace(
             entries=[resource_entry]
@@ -433,6 +435,54 @@ class PECOFFTest(test_lib.ParserTestCase):
         )
         parser._ParseWevtTemplateResource(
             parser_mediator, TestPEObject(), message_file, resource
+        )
+
+        # Missing data/struct, oversized data, and bad payload in both
+        # _ParseMessageTableResource and _ParseWevtTemplateResource.
+        class _BadDataPEObject(TestPEObject):
+            """PE stub returning invalid data for get_data."""
+
+            def get_data(self, rva, length):  # pylint: disable=invalid-name
+                """Returns invalid resource bytes."""
+                _ = (rva, length)
+                return b"BAD!"
+
+            def get_memory_mapped_image(self):  # pylint: disable=invalid-name
+                """Returns invalid memory mapped image bytes."""
+                return b"BAD!"
+
+        matching_entries = [
+            types.SimpleNamespace(id=0x0409),
+            types.SimpleNamespace(
+                id=0x0409,
+                data=types.SimpleNamespace(
+                    struct=types.SimpleNamespace(OffsetToData=0, Size=999999999)
+                ),
+            ),
+            types.SimpleNamespace(
+                id=0x0409,
+                data=types.SimpleNamespace(
+                    struct=types.SimpleNamespace(OffsetToData=0, Size=4)
+                ),
+            ),
+        ]
+        bad_resource = types.SimpleNamespace(
+            directory=types.SimpleNamespace(
+                entries=[
+                    types.SimpleNamespace(
+                        directory=types.SimpleNamespace(entries=matching_entries)
+                    )
+                ]
+            )
+        )
+        parser._ParseMessageTableResource(
+            parser_mediator, _BadDataPEObject(), message_file, bad_resource
+        )
+        parser._ParseWevtTemplateResource(
+            parser_mediator, _BadDataPEObject(), message_file, bad_resource
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 4
         )
 
     def testParseFileObjectInvalidPE(self):

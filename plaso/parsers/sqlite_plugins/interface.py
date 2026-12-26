@@ -1,5 +1,6 @@
 """Interface for SQLite database file parser plugins."""
 
+import math
 import sqlite3
 
 from dfdatetime import cocoa_time as dfdatetime_cocoa_time
@@ -84,7 +85,11 @@ class SQLitePlugin(plugins.BasePlugin):
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+        if (
+            not isinstance(timestamp, (int, float))
+            or isinstance(timestamp, bool)
+            or not math.isfinite(timestamp)
+        ):
             return None
 
         return dfdatetime_cocoa_time.CocoaTime(timestamp=timestamp)

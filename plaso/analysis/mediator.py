@@ -38,7 +38,6 @@ class AnalysisMediator:
         self._abort = False
         self._data_location = data_location
         self._event_filter_expression = None
-        self._number_of_warnings = 0
         self._storage_writer = None
         self._user_accounts = user_accounts
 
@@ -142,8 +141,6 @@ class AnalysisMediator:
         if self._storage_writer:
             warning = warnings.AnalysisWarning(message=message, plugin_name=plugin_name)
             self._storage_writer.AddAttributeContainer(warning)
-
-        self._number_of_warnings += 1
 
         self.last_activity_timestamp = time.time()
 

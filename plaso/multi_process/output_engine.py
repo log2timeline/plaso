@@ -728,13 +728,12 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
+            self._StopProfiling()
 
         output_module.WriteFooter()
 
         # Update the status view one last time.
         self._UpdateStatus()
-
-        self._StopProfiling()
 
         # Reset values.
         self._events_status = None

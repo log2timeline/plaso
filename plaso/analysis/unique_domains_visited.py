@@ -50,7 +50,11 @@ class UniqueDomainsVisitedPlugin(interface.AnalysisPlugin):
 
         url = getattr(event_data, "url", None)
         if url:
-            parsed_url = urlparse.urlparse(url)
+            try:
+                parsed_url = urlparse.urlparse(url)
+            except ValueError:
+                return
+
             domain = getattr(parsed_url, "netloc", None)
             if domain:
                 self._analysis_counter[domain] += 1

@@ -280,6 +280,13 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 )
 
         elif data_object.object_flags & self._OBJECT_COMPRESSED_FLAG_ZSTD:
+            uncompressed_size = self._GetZSTDFrameContentSize(data, data_offset)
+            if uncompressed_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"ZSTD uncompressed size: {uncompressed_size:d} at offset: "
+                    f"0x{data_offset:08x} exceeds maximum."
+                )
+
             try:
                 data = zstd.decompress(data)
             except zstd.Error as exception:
@@ -289,6 +296,57 @@ class SystemdJournalParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 )
 
         return data
+
+    def _GetZSTDFrameContentSize(self, data, data_offset):
+        """Extracts the declared content size from a ZSTD frame header.
+
+        Args:
+          data (bytes): ZSTD compressed frame data.
+          data_offset (int): offset of the data object for error reporting.
+
+        Returns:
+          int: declared uncompressed content size in bytes.
+
+        Raises:
+          ParseError: if the ZSTD frame header is invalid or has no known
+              content size.
+        """
+        if len(data) < 5 or data[:4] != b"\x28\xb5\x2f\xfd":
+            raise errors.ParseError(
+                f"Invalid ZSTD frame header at offset: 0x{data_offset:08x}."
+            )
+
+        descriptor = data[4]
+        fcs_flag = (descriptor >> 6) & 0x03
+        single_segment = bool(descriptor & 0x20)
+        dict_id_size = (0, 1, 2, 4)[descriptor & 0x03]
+
+        header_offset = 5 + (0 if single_segment else 1) + dict_id_size
+        if fcs_flag == 0:
+            if not single_segment:
+                raise errors.ParseError(
+                    f"ZSTD frame at offset: 0x{data_offset:08x} missing content size."
+                )
+            fcs_size = 1
+        elif fcs_flag == 1:
+            fcs_size = 2
+        elif fcs_flag == 2:
+            fcs_size = 4
+        else:
+            fcs_size = 8
+
+        if len(data) < header_offset + fcs_size:
+            raise errors.ParseError(
+                f"Truncated ZSTD frame header at offset: 0x{data_offset:08x}."
+            )
+
+        content_size = int.from_bytes(
+            data[header_offset : header_offset + fcs_size], "little"
+        )
+        if fcs_flag == 1:
+            content_size += 256
+
+        return content_size
 
     def _ParseEntryArrayObject(self, file_object, file_offset):
         """Parses an entry array object.

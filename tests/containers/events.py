@@ -42,6 +42,19 @@ class DateLessLogHelperTest(shared_test_lib.BaseTestCase):
 
         attribute_container.SetEventDataStreamIdentifier(None)
 
+    def testGetDatesReturnTuples(self):
+        """Tests GetEarliestDate, GetLastRelativeDate, and GetLatestDate."""
+        helper = events.DateLessLogHelper()
+        helper.granularity = events.DateLessLogHelper.GRANULARITY_NO_DATE
+        helper.earliest_date = [2024, 5, 1]
+        helper.last_relative_date = [2024, 5, 2]
+        helper.latest_date = [2024, 5, 3]
+
+        self.assertEqual(helper.GetEarliestDate(), (2024, 5, 1))
+        self.assertEqual(helper.GetLastRelativeDate(), (2024, 5, 2))
+        self.assertEqual(helper.GetLatestDate(), (2024, 5, 3))
+        self.assertIsInstance(helper.GetLatestDate(), tuple)
+
 
 class EventValuesHelperTest(shared_test_lib.BaseTestCase):
     """Tests for the event values helper functions."""

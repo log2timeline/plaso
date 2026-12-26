@@ -125,7 +125,7 @@ class FishHistoryParser(interface.FileObjectParser):
                 try:
                     timestamp = int(timestamp)
                     date_time = dfdatetime_posix_time.PosixTime(timestamp=timestamp)
-                except (TypeError, ValueError):
+                except (OverflowError, TypeError, ValueError):
                     parser_mediator.ProduceWarning(
                         f"Unsupported timestamp: {timestamp!s} in entry: "
                         f"{entry_index:d}"

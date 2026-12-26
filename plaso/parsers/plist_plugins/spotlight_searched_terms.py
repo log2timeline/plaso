@@ -56,8 +56,13 @@ class SpotlightSearchedTermsPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        shortcuts = match.get("UserShortcuts", {})
+        shortcuts = match.get("UserShortcuts")
+        if not isinstance(shortcuts, dict):
+            return
+
         for search_term, plist_key in shortcuts.items():
+            if not isinstance(plist_key, dict):
+                continue
             event_data = SpotlightSearchedTermsEventData()
             event_data.application_display_name = plist_key.get("DISPLAY_NAME")
             event_data.last_used_time = self._GetDateTimeValueFromPlistKey(

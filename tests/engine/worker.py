@@ -1698,33 +1698,6 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
                 )
             self.assertEqual(res, [])
 
-            # _GetStorageMediaImageTypes success and OSError.
-            def _RaiseImgError(*unused_args, **unused_kwargs):
-                raise OSError("img err")
-
-            with _PatchAttribute(
-                dfvfs_analyzer.Analyzer,
-                "GetStorageMediaImageTypeIndicators",
-                staticmethod(lambda *unused_args, **unused_kwargs: ["modi"]),
-            ):
-                self.assertEqual(
-                    extraction_worker._GetStorageMediaImageTypes(
-                        parser_mediator, dummy_spec
-                    ),
-                    ["modi"],
-                )
-            with _PatchAttribute(
-                dfvfs_analyzer.Analyzer,
-                "GetStorageMediaImageTypeIndicators",
-                staticmethod(_RaiseImgError),
-            ):
-                self.assertEqual(
-                    extraction_worker._GetStorageMediaImageTypes(
-                        parser_mediator, dummy_spec
-                    ),
-                    [],
-                )
-
             # _ProcessArchiveType abort and MaximumRecursionDepth warning.
             def _YieldThenRaise(*unused_args, **unused_kwargs):
                 yield dummy_spec

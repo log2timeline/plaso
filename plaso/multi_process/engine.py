@@ -333,8 +333,14 @@ class MultiProcessEngine(engine.BaseEngine):
                 )
             )
 
+        try:
+            process_information = process_info.ProcessInfo(pid)
+        except OSError:
+            rpc_client.Close()
+            raise
+
         self._rpc_clients_per_pid[pid] = rpc_client
-        self._process_information_per_pid[pid] = process_info.ProcessInfo(pid)
+        self._process_information_per_pid[pid] = process_information
 
     def _StartStatusUpdateThread(self):
         """Starts the status update thread."""

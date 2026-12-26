@@ -566,34 +566,6 @@ class EventExtractionWorker:
 
         return type_indicators
 
-    def _GetStorageMediaImageTypes(self, parser_mediator, path_spec):
-        """Determines if a data stream contains a storage media image such as: DMG.
-
-        Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers
-              and other components, such as storage and dfVFS.
-          path_spec (dfvfs.PathSpec): path specification of the data stream.
-
-        Returns:
-          list[str]: dfVFS archive type indicators found in the data stream.
-        """
-        try:
-            type_indicators = (
-                dfvfs_analyzer.Analyzer.GetStorageMediaImageTypeIndicators(
-                    path_spec, resolver_context=parser_mediator.resolver_context
-                )
-            )
-        except OSError as exception:
-            type_indicators = []
-
-            warning_message = (
-                f"analyzer failed to determine storage media image type indicators "
-                f"with error: {exception!s}"
-            )
-            parser_mediator.ProduceWarning(warning_message, path_spec=path_spec)
-
-        return type_indicators
-
     def _IsMetadataFile(self, file_entry):
         """Determines if the file entry is a metadata file.
 

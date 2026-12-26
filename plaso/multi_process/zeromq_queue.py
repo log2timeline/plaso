@@ -526,13 +526,13 @@ class ZeroMQRequestQueue(ZeroMQQueue):
 
                 continue
 
+        # Once the REQ frame is sent, keep polling until a reply arrives or
+        # the queue is terminated; aborting early breaks REQ/REP lockstep and
+        # causes the server's next reply (e.g. a task) to be lost.
         while not self._terminate_event.is_set():
             try:
                 return self._ReceiveItemOnActivity(self._zmq_socket)
             except errors.QueueEmpty:
-                if time.time() > last_retry_time:
-                    logger.warning(f"{self.name:s} timeout waiting for item.")
-                    raise
                 continue
 
             except KeyboardInterrupt:

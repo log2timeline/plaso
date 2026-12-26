@@ -48,6 +48,27 @@ class WindowsResourceFileHelperTest(shared_test_lib.BaseTestCase):
             test_helper.FormatMessageStringInPEP3101("Reason: %%1053 for %1"),
             r"Reason: \%1053 for {0:s}",
         )
+        # Escaped percent before whitespace, text, and end-of-string specifiers.
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%% of %1"),
+            r"100\% of {0:s}",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%. Done"),
+            r"100\%. Done",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%n"),
+            r"100\%n",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%b"),
+            r"100\%b",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%0 remaining"),
+            r"100\%0 remaining",
+        )
 
 
 if __name__ == "__main__":

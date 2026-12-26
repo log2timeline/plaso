@@ -1,5 +1,7 @@
 """SQLite parser plugin for MacOS Duet/KnowledgeC database files."""
 
+import math
+
 from dfdatetime import cocoa_time as dfdatetime_cocoa_time
 
 from plaso.containers import events
@@ -569,6 +571,9 @@ class MacOSKnowledgeCPlugin(interface.SQLitePlugin):
         if not action:
             return
 
+        if not isinstance(action, str):
+            return
+
         if action.startswith("/safari/"):
             event_data = MacOSKnowledgeCSafariEventData()
             event_data.url = self._GetRowValue(query_hash, row, "zvaluestring")
@@ -590,13 +595,25 @@ class MacOSKnowledgeCPlugin(interface.SQLitePlugin):
             query_hash, row, "entry_creation"
         )
         activity_starts = self._GetRowValue(query_hash, row, "start")
-        if activity_starts:
+        if (
+            not isinstance(activity_starts, (int, float))
+            or isinstance(activity_starts, bool)
+            or not math.isfinite(activity_starts)
+        ):
+            activity_starts = None
+        elif activity_starts:
             event_data.start_time = dfdatetime_cocoa_time.CocoaTime(
                 timestamp=activity_starts
             )
 
         activity_ends = self._GetRowValue(query_hash, row, "end")
-        if activity_ends:
+        if (
+            not isinstance(activity_ends, (int, float))
+            or isinstance(activity_ends, bool)
+            or not math.isfinite(activity_ends)
+        ):
+            activity_ends = None
+        elif activity_ends:
             event_data.end_time = dfdatetime_cocoa_time.CocoaTime(
                 timestamp=activity_ends
             )

@@ -67,7 +67,13 @@ class AppleAccountPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        for account_name, plist_key in match.get("Accounts", {}).items():
+        accounts = match.get("Accounts")
+        if not isinstance(accounts, dict):
+            return
+
+        for account_name, plist_key in accounts.items():
+            if not isinstance(plist_key, dict):
+                continue
             event_data = AppleAccountEventData()
             event_data.account_name = account_name
             event_data.creation_time = self._GetDateTimeValueFromPlistKey(

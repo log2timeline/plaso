@@ -9,6 +9,7 @@ import time
 import traceback
 
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 
@@ -341,7 +342,9 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     file_system_path_spec,
                 )
 
-    def _AddEventSourcesToTask(self, storage_writer, event_source_heap, task, size):
+    def _AddEventSourcesToTask(
+        self, storage_writer, event_source_heap, path_specs, size
+    ):
         """Adds regular file event sources from the event source heap to a task.
 
         Regular file event sources are added while they are the first in the heap,
@@ -351,7 +354,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         Args:
           storage_writer (StorageWriter): storage writer for a session storage.
           event_source_heap (_EventSourceHeap): event source heap.
-          task (Task): task of a regular file event source.
+          path_specs (list[dfvfs.PathSpec]): path specifications of the task.
           size (int): size of the data of the regular file of the task.
         """
         # Leave event sources in the heap for the other worker processes.
@@ -361,7 +364,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         )
 
         while (
-            len(task.path_specs) < maximum_number_of_path_specs
+            len(path_specs) < maximum_number_of_path_specs
             and size < self._MAXIMUM_TASK_DATA_SIZE
         ):
             event_source = event_source_heap.PeekEventSource()
@@ -377,7 +380,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
             file_entry = self._OpenFileEntryToProcess(storage_writer, event_source)
             if file_entry:
-                task.path_specs.append(event_source.path_spec)
+                path_specs.append(event_source.path_spec)
                 size += file_entry.size or 0
 
     def _CreateTask(
@@ -401,19 +404,21 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         if not file_entry:
             return None
 
-        task = self._task_manager.CreateTask(
-            session_identifier, storage_format=self._task_storage_format
-        )
-        task.file_entry_type = event_source.file_entry_type
-        task.path_specs = [event_source.path_spec]
+        path_specs = [event_source.path_spec]
 
         if (
             event_source_heap is not None
             and event_source.file_entry_type == dfvfs_definitions.FILE_ENTRY_TYPE_FILE
         ):
             self._AddEventSourcesToTask(
-                storage_writer, event_source_heap, task, file_entry.size or 0
+                storage_writer, event_source_heap, path_specs, file_entry.size or 0
             )
+
+        task = self._task_manager.CreateTask(
+            session_identifier, storage_format=self._task_storage_format
+        )
+        task.file_entry_type = event_source.file_entry_type
+        task.path_specs = path_specs
 
         return task
 
@@ -732,70 +737,74 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             if self._processing_profiler:
                 self._processing_profiler.StartTiming("merge")
 
-            if task:
+            try:
+                if task:
+                    if self._task_merge_helper:
+                        self._merge_task_on_hold = self._merge_task
+                        self._task_merge_helper_on_hold = self._task_merge_helper
+
+                        self._task_manager.SampleTaskStatus(
+                            self._merge_task_on_hold, "merge_on_hold"
+                        )
+
+                    self._merge_task = task
+                    try:
+                        task_storage_reader = self._GetMergeTaskStorage(
+                            self._task_storage_format, task
+                        )
+                        self._task_merge_helper = (
+                            merge_helpers.ExtractionTaskMergeHelper(
+                                task_storage_reader, task.identifier
+                            )
+                        )
+                        self._task_manager.SampleTaskStatus(task, "merge_started")
+
+                    except OSError as exception:
+                        logger.error(
+                            f"Unable to merge results of task: {task.identifier:s} "
+                            f"with error: {exception!s}"
+                        )
+                        self._task_merge_helper = None
+
                 if self._task_merge_helper:
-                    self._merge_task_on_hold = self._merge_task
-                    self._task_merge_helper_on_hold = self._task_merge_helper
+                    merge_duration = time.time()
 
-                    self._task_manager.SampleTaskStatus(
-                        self._merge_task_on_hold, "merge_on_hold"
+                    number_of_containers = self._MergeAttributeContainers(
+                        storage_writer,
+                        self._task_merge_helper,
+                        maximum_number_of_containers=self._maximum_number_of_containers,
                     )
+                    merge_duration = time.time() - merge_duration
 
-                self._merge_task = task
-                try:
-                    task_storage_reader = self._GetMergeTaskStorage(
-                        self._task_storage_format, task
-                    )
-                    self._task_merge_helper = merge_helpers.ExtractionTaskMergeHelper(
-                        task_storage_reader, task.identifier
-                    )
-                    self._task_manager.SampleTaskStatus(task, "merge_started")
+                    fully_merged = self._task_merge_helper.fully_merged
 
-                except OSError as exception:
-                    logger.error(
-                        f"Unable to merge results of task: {task.identifier:s} with "
-                        f"error: {exception!s}"
-                    )
-                    self._task_merge_helper = None
-
-            if self._task_merge_helper:
-                merge_duration = time.time()
-
-                number_of_containers = self._MergeAttributeContainers(
-                    storage_writer,
-                    self._task_merge_helper,
-                    maximum_number_of_containers=self._maximum_number_of_containers,
-                )
-                merge_duration = time.time() - merge_duration
-
-                fully_merged = self._task_merge_helper.fully_merged
-
-                if merge_duration > 0.0 and number_of_containers > 0:
-                    # Limit the number of attribute containers from a single task-based
-                    # storage file that are merged per loop to keep tasks flowing.
-                    containers_per_second = number_of_containers / merge_duration
-                    maximum_number_of_containers = max(
-                        1, int(0.5 * containers_per_second)
-                    )
-
-                    if fully_merged:
-                        self._maximum_number_of_containers = max(
-                            self._maximum_number_of_containers,
-                            maximum_number_of_containers,
-                        )
-                    else:
-                        self._maximum_number_of_containers = (
-                            maximum_number_of_containers
+                    if merge_duration > 0.0 and number_of_containers > 0:
+                        # Limit the number of attribute containers from a single
+                        # task-based storage file that are merged per loop to keep
+                        # tasks flowing.
+                        containers_per_second = number_of_containers / merge_duration
+                        maximum_number_of_containers = max(
+                            1, int(0.5 * containers_per_second)
                         )
 
-            else:
-                # TODO: Do something more sensible when this happens, perhaps
-                # retrying the task once that is implemented. For now, we mark the task
-                # as fully merged because we can't continue with it.
-                fully_merged = True
+                        if fully_merged:
+                            self._maximum_number_of_containers = max(
+                                self._maximum_number_of_containers,
+                                maximum_number_of_containers,
+                            )
+                        else:
+                            self._maximum_number_of_containers = (
+                                maximum_number_of_containers
+                            )
 
-            if self._processing_profiler:
-                self._processing_profiler.StopTiming("merge")
+                else:
+                    # TODO: Do something more sensible when this happens, perhaps
+                    # retrying the task once that is implemented. For now, we mark
+                    # the task as fully merged because we can't continue with it.
+                    fully_merged = True
+            finally:
+                if self._processing_profiler:
+                    self._processing_profiler.StopTiming("merge")
 
             if fully_merged:
                 if self._task_merge_helper:
@@ -847,16 +856,29 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
           dfvfs.FileEntry: file entry or None if the file entry could not be opened
               or is excluded from extraction.
         """
-        file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-            event_source.path_spec, resolver_context=self._resolver_context
-        )
-        if file_entry is None:
+        try:
+            file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+                event_source.path_spec, resolver_context=self._resolver_context
+            )
+            if file_entry is None:
+                self._ProduceExtractionWarning(
+                    storage_writer, "Unable to open file entry", event_source.path_spec
+                )
+                return None
+
+            file_system = file_entry.GetFileSystem()
+        except (
+            OSError,
+            dfvfs_errors.AccessError,
+            dfvfs_errors.BackEndError,
+            dfvfs_errors.PathSpecError,
+        ) as exception:
             self._ProduceExtractionWarning(
-                storage_writer, "Unable to open file entry", event_source.path_spec
+                storage_writer,
+                f"Unable to open file entry with error: {exception!s}",
+                event_source.path_spec,
             )
             return None
-
-        file_system = file_entry.GetFileSystem()
 
         if (
             not event_source.path_spec.IsSystemLevel()

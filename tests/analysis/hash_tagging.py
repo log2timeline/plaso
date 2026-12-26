@@ -352,6 +352,49 @@ class HashTaggingAnalysisPluginTest(test_lib.AnalysisPluginTestCase):
         storage_writer = self._AnalyzeEvents(self._TEST_EVENTS, plugin)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_tag"), 1)
 
+        # Missing path_spec and missing hash logs warning without crashing.
+        plugin = TestHashTaggingAnalysisPlugin()
+        plugin.SetLookupHash("md5")
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        mediator = analysis_mediator.AnalysisMediator()
+        mediator.SetStorageWriter(storage_writer)
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event_data_stream.path_spec = None
+        storage_writer.AddAttributeContainer(event_data_stream)
+        event_data.SetEventDataStreamIdentifier(event_data_stream.GetIdentifier())
+        storage_writer.AddAttributeContainer(event_data)
+        event.SetEventDataIdentifier(event_data.GetIdentifier())
+        storage_writer.AddAttributeContainer(event)
+
+        with self.assertLogs("analysis", level="WARNING"):
+            plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
+
+        # Non-string label in _ProduceEventTag falls back to error label.
+        with self.assertLogs("analysis", level="ERROR"):
+            labels = plugin._ProduceEventTag(
+                mediator, event.GetIdentifier(), [123], self._EVENT_1_HASH
+            )
+        self.assertEqual(labels, ["error_hash_tagging_test"])
+
+        # _AnalyzeBatch releases pending hash state even when _Analyze raises.
+        class _FailingHashPlugin(TestHashTaggingAnalysisPlugin):
+            """Hash plugin whose _Analyze raises."""
+
+            def _Analyze(self, hashes):
+                """Raises RuntimeError."""
+                raise RuntimeError("lookup failed")
+
+        failing_plugin = _FailingHashPlugin()
+        failing_plugin._hashes_per_batch = 1
+        with self.assertRaises(RuntimeError):
+            failing_plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
+        self.assertEqual(len(failing_plugin._data_streams_by_hash), 0)
+        self.assertEqual(len(failing_plugin._event_identifiers_by_data_stream), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

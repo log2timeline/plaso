@@ -198,8 +198,6 @@ class SantaTextPlugin(interface.TextPlugin):
         lambda tokens: int(tokens[0], 10)
     )
 
-    _SEPARATOR = pyparsing.Suppress("|")
-
     # Using CharsNotIn is more efficient than SkipTo('|'). Optional is needed
     # since CharsNotIn does not support a minimum of 0.
     _SKIP_TO_SEPARATOR = pyparsing.Optional(pyparsing.CharsNotIn("|\n"))

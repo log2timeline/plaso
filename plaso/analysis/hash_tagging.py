@@ -154,7 +154,7 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
             event_tag.AddLabels(labels)
         except (TypeError, ValueError):
             error_label = f"error_{self.NAME:s}"
-            labels_string = ", ".join(labels)
+            labels_string = ", ".join(f"{label!s}" for label in labels)
             logger.error(
                 f"unable to add labels: {labels_string!s} for digest hash: "
                 f"{digest!s} defaulting to: {error_label:s}"
@@ -228,19 +228,22 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
         batch = self._batch_of_lookup_hashes
         self._batch_of_lookup_hashes = []
 
-        for hash_analysis in self._Analyze(batch):
-            self._ProcessHashAnalysis(analysis_mediator, hash_analysis)
-
-        # Release any hashes that failed analysis so they do not accumulate
-        # unboundedly in memory.
-        for lookup_hash in batch:
-            data_stream_identifiers = self._data_streams_by_hash.pop(lookup_hash, None)
-            if data_stream_identifiers:
-                for data_stream_identifier in data_stream_identifiers:
-                    self._event_identifiers_by_data_stream.pop(
-                        data_stream_identifier, None
-                    )
-                    self._labels_by_data_stream[data_stream_identifier] = []
+        try:
+            for hash_analysis in self._Analyze(batch):
+                self._ProcessHashAnalysis(analysis_mediator, hash_analysis)
+        finally:
+            # Release any hashes that failed analysis so they do not accumulate
+            # unboundedly in memory.
+            for lookup_hash in batch:
+                data_stream_identifiers = self._data_streams_by_hash.pop(
+                    lookup_hash, None
+                )
+                if data_stream_identifiers:
+                    for data_stream_identifier in data_stream_identifiers:
+                        self._event_identifiers_by_data_stream.pop(
+                            data_stream_identifier, None
+                        )
+                        self._labels_by_data_stream[data_stream_identifier] = []
 
     def CompileReport(self, analysis_mediator):
         """Compiles an analysis report.
@@ -298,8 +301,9 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
             lookup_hash = getattr(event_data_stream, lookup_hash, None)
             if not lookup_hash:
                 path_specification = getattr(event_data_stream, "path_spec", None)
-                display_name = analysis_mediator.GetDisplayNameForPathSpec(
-                    path_specification
+                display_name = (
+                    analysis_mediator.GetDisplayNameForPathSpec(path_specification)
+                    or "N/A"
                 )
                 logger.warning(
                     f"Lookup hash attribute: {self._lookup_hash:s}_hash missing from "

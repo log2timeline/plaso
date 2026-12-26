@@ -32,7 +32,6 @@ class SafariHistoryPageVisitedEventData(events.EventData):
         self.title = None
         self.url = None
         self.visit_count = None
-        self.visit_redirect_source = None
         self.was_http_non_get = None
 
 

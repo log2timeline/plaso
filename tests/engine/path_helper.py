@@ -158,6 +158,20 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(paths), 4)
 
+        # Test globstar with a trailing segment and multiple globstars.
+        multi_paths = path_helper.PathHelper.ExpandGlobStars("/etc/**2/conf/**2", "/")
+        self.assertEqual(
+            sorted(multi_paths),
+            sorted(
+                [
+                    "/etc/*/conf/*",
+                    "/etc/*/conf/*/*",
+                    "/etc/*/*/conf/*",
+                    "/etc/*/*/conf/*/*",
+                ]
+            ),
+        )
+
         expected_paths = sorted(
             [
                 "/etc/sysconfig/*",

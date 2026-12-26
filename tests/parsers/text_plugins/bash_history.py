@@ -129,6 +129,20 @@ class BashHistoryTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessInlineTimestampDoesNotSplitCommand(self):
+        """Tests that an inline #timestamp token does not split a command."""
+        plugin = bash_history.BashHistoryTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        plugin.UpdateChainAndProcess(
+            parser_mediator,
+            file_object=io.BytesIO(b"#1380800442\necho hello #1380800500\n"),
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.command, "echo hello #1380800500")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -147,15 +147,21 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
         session_items = top_level.get("SessionItems")
-        if not session_items:
+        if not isinstance(session_items, dict):
             return
 
-        for custom_list_item in session_items.get("CustomListItems") or []:
+        custom_list_items = session_items.get("CustomListItems")
+        if not isinstance(custom_list_items, list):
+            return
+
+        for custom_list_item in custom_list_items:
             if not isinstance(custom_list_item, dict):
                 continue
 
             alias_data = custom_list_item.get("Alias")
-            properties = custom_list_item.get("CustomItemProperties") or {}
+            properties = custom_list_item.get("CustomItemProperties")
+            if not isinstance(properties, dict):
+                properties = {}
 
             corrupted = False
             event_data = MacOSLoginItemEventData()
@@ -165,13 +171,19 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
             )
 
             if alias_data is not None:
-                try:
-                    self._ParseAliasData(alias_data, event_data)
-                except (ValueError, errors.ParseError) as exception:
+                if not isinstance(alias_data, bytes):
                     parser_mediator.ProduceWarning(
-                        f"unable to parse alias data with error: {exception!s}"
+                        f"unsupported alias data type: {type(alias_data).__name__:s}"
                     )
                     corrupted = True
+                else:
+                    try:
+                        self._ParseAliasData(alias_data, event_data)
+                    except (ValueError, errors.ParseError) as exception:
+                        parser_mediator.ProduceWarning(
+                            f"unable to parse alias data with error: {exception!s}"
+                        )
+                        corrupted = True
 
             parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 

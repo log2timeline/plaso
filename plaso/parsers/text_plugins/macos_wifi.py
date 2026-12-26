@@ -61,10 +61,6 @@ class MacOSWiFiLogTextPlugin(
         lambda tokens: int(tokens[0], 10)
     )
 
-    _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
     _THREE_LETTERS = pyparsing.Word(pyparsing.alphas, exact=3)
 
     # Regular expressions for known actions.

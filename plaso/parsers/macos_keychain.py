@@ -576,7 +576,7 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
 
         if not table:
             raise errors.ParseError(
-                f"Missing table for relation identifier: {relation_identifier:d}"
+                f"Missing table for relation identifier: {relation_identifier!s}"
             )
 
         if attribute_name is None and attribute_value_offsets[1] != 0:
@@ -824,7 +824,11 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         if not date_time_value:
             return None, False
 
-        if len(date_time_value) < 15 or date_time_value[14] != "Z":
+        if (
+            not isinstance(date_time_value, str)
+            or len(date_time_value) < 15
+            or date_time_value[14] != "Z"
+        ):
             parser_mediator.ProduceWarning(
                 f"unsupported date and time value: {date_time_value!s}"
             )
@@ -877,6 +881,12 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         if not binary_data_value:
             return None, False
 
+        if not isinstance(binary_data_value, bytes):
+            parser_mediator.ProduceWarning(
+                f"Unsupported binary data value type for: {name:s}"
+            )
+            return None, True
+
         corrupted = False
 
         try:
@@ -912,8 +922,14 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         if not integer_value:
             return None, False
 
+        if not isinstance(integer_value, int) or isinstance(integer_value, bool):
+            parser_mediator.ProduceWarning(
+                f"Unsupported integer tag value type for: {name:s}"
+            )
+            return None, True
+
         corrupted = False
-        tag_string = codecs.decode(f"{integer_value:08x}", "hex")
+        tag_string = codecs.decode(f"{integer_value & 0xFFFFFFFF:08x}", "hex")
 
         try:
             tag_string = tag_string.decode("utf-8")
@@ -1021,8 +1037,12 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         protocol_value = record.get("ptcl")
         if protocol_value is None:
             protocol_string = None
+        elif not isinstance(protocol_value, int) or isinstance(protocol_value, bool):
+            parser_mediator.ProduceWarning("Unsupported ptcl value type.")
+            protocol_string = None
+            corrupted = True
         else:
-            protocol_string = codecs.decode(f"{protocol_value:08x}", "hex")
+            protocol_string = codecs.decode(f"{protocol_value & 0xFFFFFFFF:08x}", "hex")
 
             try:
                 protocol_string = protocol_string.decode("utf-8")

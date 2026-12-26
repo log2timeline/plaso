@@ -250,6 +250,10 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
             },
         )
 
+        # Malformed bracketed IPv6 URL returns False instead of raising ValueError.
+        self.assertFalse(parser._IsValidUrl("http://[invalid/"))
+        self.assertFalse(parser._IsValidUrl("// comment [note]"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,10 +15,10 @@ class ProcessInfo:
         Raises:
           OSError: If the process identified by the PID does not exist.
         """
-        if not psutil.pid_exists(pid):
-            raise OSError(f"Process with PID: {pid:d} does not exist")
-
-        self._process = psutil.Process(pid)
+        try:
+            self._process = psutil.Process(pid)
+        except (ValueError, psutil.NoSuchProcess) as exception:
+            raise OSError(f"Process with PID: {pid:d} does not exist") from exception
 
     def GetUsedMemory(self):
         """Retrieves the amount of memory used by the process.
