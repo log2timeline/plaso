@@ -5,6 +5,7 @@ import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 
 from plaso.parsers.winreg_plugins import putty
@@ -251,6 +252,106 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
         self.assertTrue(getattr(event_data, "_corrupted"))
+
+    def testProcessWithUnreadableValueData(self):
+        """Tests Process when value data cannot be read as an object."""
+
+        class _UnreadableWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+            """Fake Windows Registry value that raises WinRegistryValueError."""
+
+            def GetDataAsObject(self):
+                """Raises WinRegistryValueError to simulate corrupt data."""
+                raise dfwinreg_errors.WinRegistryValueError("corrupt integer data")
+
+        filetime = dfdatetime_filetime.Filetime()
+        filetime.CopyFromDateTimeString("2026-10-20 08:12:44.123456")
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Sessions",
+            key_path_prefix="HKEY_CURRENT_USER",
+            last_written_time=filetime.timestamp,
+            offset=1024,
+            relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
+        )
+
+        corrupt_subkey = dfwinreg_fake.FakeWinRegistryKey(
+            "corrupt", last_written_time=filetime.timestamp, offset=2048
+        )
+        corrupt_subkey.AddValue(
+            _UnreadableWinRegistryValue(
+                "PortNumber",
+                data=b"\x16\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LITTLE_ENDIAN,
+            )
+        )
+        corrupt_subkey.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "HostName",
+                data=b"\x00",
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        corrupt_subkey.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "Protocol",
+                data="ssh".encode("utf_16_le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        registry_key.AddSubkey(corrupt_subkey.name, corrupt_subkey)
+
+        valid_subkey = self._CreateSessionSubkey(
+            "valid",
+            "2026-10-21 17:45:03.000000",
+            3072,
+            [
+                ("HostName", dfwinreg_definitions.REG_SZ, "git.example.com"),
+                ("PortNumber", dfwinreg_definitions.REG_DWORD_LITTLE_ENDIAN, 22),
+            ],
+        )
+        registry_key.AddSubkey(valid_subkey.name, valid_subkey)
+
+        plugin = putty.PuTTYSessionsPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        extraction_warnings = list(
+            storage_writer.GetAttributeContainers("extraction_warning")
+        )
+        self.assertEqual(len(extraction_warnings), 2)
+        self.assertIn(
+            "unable to retrieve data of value: PortNumber in key: "
+            "HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\corrupt",
+            extraction_warnings[0].message,
+        )
+        self.assertIn(
+            "unable to retrieve data of value: HostName in key: "
+            "HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\corrupt",
+            extraction_warnings[1].message,
+        )
+        expected_event_values = {
+            "data_type": "windows:registry:putty:session",
+            "port_number": None,
+            "protocol": "ssh",
+            "remote_hostname": None,
+            "session_name": "corrupt",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+        expected_event_values = {
+            "data_type": "windows:registry:putty:session",
+            "port_number": 22,
+            "remote_hostname": "git.example.com",
+            "session_name": "valid",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+        self.assertFalse(getattr(event_data, "_corrupted"))
 
 
 if __name__ == "__main__":

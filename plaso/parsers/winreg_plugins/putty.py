@@ -2,6 +2,8 @@
 
 import urllib.parse
 
+from dfwinreg import errors as dfwinreg_errors
+
 from plaso.containers import events
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
@@ -63,7 +65,7 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
 
         Returns:
           tuple[int, bool]: value integer or None if not available, and True if
-              the value is not an integer.
+              the value is not an integer or cannot be read.
         """
         registry_value = registry_key.GetValueByName(value_name)
         if not registry_value:
@@ -76,7 +78,14 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
             )
             return None, True
 
-        return registry_value.GetDataAsObject(), False
+        try:
+            return registry_value.GetDataAsObject(), False
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to retrieve data of value: {value_name:s} in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return None, True
 
     def _GetStringValueFromKey(self, parser_mediator, registry_key, value_name):
         """Retrieves a string value from the Windows Registry key.
@@ -89,7 +98,7 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
 
         Returns:
           tuple[str, bool]: value string or None if not available or empty, and
-              True if the value is not a string.
+              True if the value is not a string or cannot be read.
         """
         registry_value = registry_key.GetValueByName(value_name)
         if not registry_value:
@@ -102,8 +111,17 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
             )
             return None, True
 
+        try:
+            value_string = registry_value.GetDataAsObject()
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to retrieve data of value: {value_name:s} in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return None, True
+
         # PuTTY stores values that are not set as an empty string.
-        return registry_value.GetDataAsObject() or None, False
+        return value_string or None, False
 
     def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
         """Extracts events from a PuTTY saved sessions Windows Registry key.
