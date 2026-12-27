@@ -45,7 +45,7 @@ class YARNResourceManagerAuditLogEventData(events.EventData):
           (RESULT).
       target (str): target of the operation, such as "ClientRMService"
           (TARGET).
-      user (str): name of the user (USER).
+      username (str): name of the user (USER).
       written_time (dfdatetime.DateTimeValues): date and time the log entry
           was written.
     """
@@ -72,7 +72,7 @@ class YARNResourceManagerAuditLogEventData(events.EventData):
         self.resource = None
         self.result = None
         self.target = None
-        self.user = None
+        self.username = None
         self.written_time = None
 
 
@@ -103,7 +103,7 @@ class YARNResourceManagerAuditLogTextPlugin(interface.TextPlugin):
         "RESOURCE": "resource",
         "RESULT": "result",
         "TARGET": "target",
-        "USER": "user",
+        "USER": "username",
     }
 
     _TWO_DIGITS = pyparsing.Word(pyparsing.nums, exact=2).set_parse_action(
@@ -134,18 +134,26 @@ class YARNResourceManagerAuditLogTextPlugin(interface.TextPlugin):
         + _THREE_DIGITS
     ).set_results_name("date_time")
 
-    _LOG_LEVEL = pyparsing.one_of(["DEBUG", "ERROR", "FATAL", "INFO", "TRACE", "WARN"])
+    # Note that the whitespace characters of the expressions that follow the date
+    # and time are set explicitly, since those of a class level expression are
+    # the pyparsing defaults, which include the newline character.
+
+    _LOG_LEVEL = pyparsing.one_of(
+        ["DEBUG", "ERROR", "FATAL", "INFO", "TRACE", "WARN"]
+    ).set_whitespace_chars(" ")
 
     # The logger name is formatted with the log4j %c{2} conversion pattern.
     _LOGGER_NAME = pyparsing.Suppress(
         pyparsing.Literal("resourcemanager.RMAuditLogger:")
-    )
+    ).set_whitespace_chars(" ")
 
     # The key and value pairs are separated by tab characters and always start
     # with the user.
-    _KEY_VALUE_PAIRS = pyparsing.Combine(
-        pyparsing.Literal("USER=") + pyparsing.rest_of_line()
-    ).set_results_name("key_value_pairs")
+    _KEY_VALUE_PAIRS = (
+        pyparsing.Combine(pyparsing.Literal("USER=") + pyparsing.rest_of_line())
+        .set_whitespace_chars(" ")
+        .set_results_name("key_value_pairs")
+    )
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
@@ -154,6 +162,8 @@ class YARNResourceManagerAuditLogTextPlugin(interface.TextPlugin):
     _LINE_STRUCTURES = [("log_line", _LOG_LINE)]
 
     VERIFICATION_GRAMMAR = _LOG_LINE
+
+    VERIFICATION_LITERALS = ["resourcemanager.RMAuditLogger:"]
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
@@ -174,6 +184,7 @@ class YARNResourceManagerAuditLogTextPlugin(interface.TextPlugin):
         )
 
         event_data = YARNResourceManagerAuditLogEventData()
+        event_data.written_time = self._ParseTimeElements(time_elements_structure)
 
         for key_value_pair in key_value_pairs.split("\t"):
             audit_key, _, value = key_value_pair.partition("=")
@@ -182,8 +193,6 @@ class YARNResourceManagerAuditLogTextPlugin(interface.TextPlugin):
                 setattr(event_data, attribute_name, value or None)
             elif audit_key:
                 parser_mediator.ProduceWarning(f"unsupported audit key: {audit_key:s}")
-
-        event_data.written_time = self._ParseTimeElements(time_elements_structure)
 
         parser_mediator.ProduceEventData(event_data)
 

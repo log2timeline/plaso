@@ -131,7 +131,7 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
             "resource": None,
             "result": "SUCCESS",
             "target": "ClientRMService",
-            "user": "alice",
+            "username": "alice",
             "written_time": "2026-11-26T11:15:43.731",
         }
 
@@ -149,7 +149,7 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
             "resource": "<memory:512, vCores:1>",
             "result": "SUCCESS",
             "target": "SchedulerApp",
-            "user": "alice",
+            "username": "alice",
             "written_time": "2026-11-26T11:15:46.461",
         }
 
@@ -167,7 +167,7 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
             "permissions": "User doesn't have permissions to MODIFY_APP",
             "result": "FAILURE",
             "target": "ClientRMService",
-            "user": "bob",
+            "username": "bob",
             "written_time": "2026-11-26T11:29:48.931",
         }
 
@@ -182,7 +182,7 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
             "operation": "Get Queue Info Request",
             "queue": "default",
             "recursive": "false",
-            "user": "bob",
+            "username": "bob",
             "written_time": "2026-11-26T11:31:26.125",
         }
 
@@ -198,7 +198,7 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
             "permissions": None,
             "result": "FAILURE",
             "target": "AdminService",
-            "user": "bob",
+            "username": "bob",
             "written_time": "2026-11-26T11:31:31.261",
         }
 
@@ -225,12 +225,56 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
             "resource": None,
             "result": "SUCCESS",
             "target": "AdminService",
-            "user": "hadoop",
+            "username": "hadoop",
             "written_time": "2026-11-26T11:31:36.052",
         }
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 19)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseWithTextLogParser(self):
+        """Tests the text log parser with a YARN ResourceManager audit log."""
+        parser = text_parser.TextLogParser()
+        parser.EnablePlugins(["yarn_rm_audit"])
+        storage_writer = self._ParseFile(["yarn_rm_audit.log"], parser)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 20)
+
+    def testProcessWithUnsupportedLines(self):
+        """Tests the Process function with lines that are not supported."""
+        plugin = yarn_rm_audit.YARNResourceManagerAuditLogTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # A log line with an invalid date and an unsupported audit key, a log line
+        # without key and value pairs and a line that only has key and value pairs.
+        file_object = self._CreateFileObject(
+            "yarn-rm-audit.log",
+            (
+                b"2026-02-30 11:15:43,731 INFO resourcemanager.RMAuditLogger: "
+                b"USER=alice\tUNKNOWNKEY=value\n"
+                b"2026-11-26 11:15:44,731 INFO resourcemanager.RMAuditLogger: \n"
+                b"USER=bob\tRESULT=SUCCESS\n"
+                b"2026-11-26 11:15:45,731 INFO resourcemanager.RMAuditLogger: "
+                b"USER=carol\tRESULT=SUCCESS\n"
+            ),
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        usernames = [
+            event_data.username
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(usernames, ["carol"])
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 3)
 
     def testProcessWithUnsupportedAuditKey(self):
         """Tests the Process function with an unsupported audit key."""
