@@ -1,6 +1,7 @@
 """Plist parser plugin for Mac OS login items plist files."""
 
 import os
+import posixpath
 
 from dfdatetime import hfs_time as dfdatetime_hfs_time
 
@@ -105,6 +106,7 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
         )
 
         relative_target_path = None
+        volume_mount_point = None
 
         while data_offset < record_header.record_size:
             data_type_map = self._GetDataTypeMap("alias_data_tagged_value")
@@ -127,15 +129,15 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
 
             elif tagged_value.value_tag == 0x0013:
                 volume_mount_point = tagged_value.string
-                if relative_target_path:
-                    relative_target_path = "".join(
-                        [volume_mount_point, relative_target_path]
-                    )
-
                 event_data.volume_mount_point = volume_mount_point
 
         if relative_target_path:
-            event_data.target_path = relative_target_path
+            if volume_mount_point:
+                event_data.target_path = posixpath.join(
+                    volume_mount_point, relative_target_path.lstrip("/")
+                )
+            else:
+                event_data.target_path = relative_target_path
 
     # pylint: disable=arguments-differ
     def _ParsePlist(self, parser_mediator, top_level=None, **unused_kwargs):

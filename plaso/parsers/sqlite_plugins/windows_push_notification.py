@@ -118,8 +118,9 @@ class WindowsPushNotificationPlugin(interface.SQLitePlugin):
             (
                 'SELECT "Order", Id, ActivityId, Type, Payload, Tag, "Group", '
                 "ExpiryTime, ArrivalTime, DataVersion, PayloadType, BootId, "
-                "ExpiresOnReboot, PrimaryId FROM Notification, NotificationHandler "
-                "WHERE Notification.HandlerId == NotificationHandler.RecordId"
+                "ExpiresOnReboot, PrimaryId FROM Notification "
+                "LEFT JOIN NotificationHandler "
+                "ON Notification.HandlerId = NotificationHandler.RecordId"
             ),
             "ParseNotificationRow",
         ),

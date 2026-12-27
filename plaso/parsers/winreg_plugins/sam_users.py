@@ -3,6 +3,7 @@
 import os
 
 from dfdatetime import filetime as dfdatetime_filetime
+from dfwinreg import errors as dfwinreg_errors
 
 from plaso.containers import events
 from plaso.lib import dtfabric_helper
@@ -82,12 +83,15 @@ class SAMUsersWindowsRegistryPlugin(
                 f'missing value: "F" in Windows Registry key: {registry_key.name:s}.'
             )
 
+        try:
+            value_data = registry_value.data
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            raise errors.ParseError(exception)
+
         f_value_map = self._GetDataTypeMap("f_value")
 
         try:
-            return self._ReadStructureFromByteStream(
-                registry_value.data, 0, f_value_map
-            )
+            return self._ReadStructureFromByteStream(value_data, 0, f_value_map)
         except (ValueError, errors.ParseError) as exception:
             raise errors.ParseError(exception)
 
@@ -141,11 +145,12 @@ class SAMUsersWindowsRegistryPlugin(
             return
 
         last_written_time_per_username = {
-            name_key.name: name_key.last_written_time
+            name_key.name.lower(): name_key.last_written_time
             for name_key in names_key.GetSubkeys()
+            if name_key.name
         }
         for subkey in registry_key.GetSubkeys():
-            if subkey.name == "Names":
+            if (subkey.name or "").lower() == "names":
                 continue
 
             try:
@@ -163,11 +168,15 @@ class SAMUsersWindowsRegistryPlugin(
                 )
                 continue
 
+            v_value_data = self._GetValueData(parser_mediator, subkey, registry_value)
+            if v_value_data is None:
+                continue
+
             v_value_map = self._GetDataTypeMap("v_value")
 
             try:
                 v_value = self._ReadStructureFromByteStream(
-                    registry_value.data, 0, v_value_map
+                    v_value_data, 0, v_value_map
                 )
             except (ValueError, errors.ParseError) as exception:
                 parser_mediator.ProduceWarning(
@@ -176,24 +185,26 @@ class SAMUsersWindowsRegistryPlugin(
                 continue
 
             username, corrupted = self._ParseVValueString(
-                parser_mediator, registry_value.data, v_value[1]
+                parser_mediator, v_value_data, v_value[1]
             )
             # TODO: check if subkey.name == f_value.rid
 
             event_data = SAMUsersWindowsRegistryEventData()
             event_data.account_rid = f_value.rid
             event_data.comments, value_corrupted = self._ParseVValueString(
-                parser_mediator, registry_value.data, v_value[3]
+                parser_mediator, v_value_data, v_value[3]
             )
             corrupted = corrupted or value_corrupted
 
             event_data.fullname, value_corrupted = self._ParseVValueString(
-                parser_mediator, registry_value.data, v_value[2]
+                parser_mediator, v_value_data, v_value[2]
             )
             corrupted = corrupted or value_corrupted
 
             event_data.key_path = registry_key.path
-            event_data.last_written_time = last_written_time_per_username.get(username)
+            event_data.last_written_time = last_written_time_per_username.get(
+                username.lower()
+            )
             event_data.login_count = f_value.number_of_logons
             event_data.username = username
 

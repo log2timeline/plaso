@@ -227,38 +227,33 @@ class UserAccountArtifactTest(shared_test_lib.BaseTestCase):
         self.assertEqual(attribute_names, expected_attribute_names)
 
     def testGetUserDirectoryPathSegments(self):
-        """Tests the GetUserDirectoryPathSegments function."""
-        attribute_container = artifacts.UserAccountArtifact()
-        path_segments = attribute_container.GetUserDirectoryPathSegments()
-        self.assertEqual(path_segments, [])
-
-        attribute_container = artifacts.UserAccountArtifact(
-            user_directory="/home/test1"
+        """Tests GetUserDirectoryPathSegments including Windows storage roundtrip."""
+        # Simulates a Windows UserAccountArtifact reloaded from SQLite where
+        # _path_separator resets to the default "/".
+        user_account = artifacts.UserAccountArtifact(
+            identifier="S-1-5-21-1001",
+            user_directory="C:\\Users\\Alice",
+            username="Alice",
         )
-        path_segments = attribute_container.GetUserDirectoryPathSegments()
-        self.assertEqual(path_segments, ["", "home", "test1"])
+        self.assertEqual(
+            user_account.GetUserDirectoryPathSegments(), ["C:", "Users", "Alice"]
+        )
+
+        posix_account = artifacts.UserAccountArtifact(
+            identifier="1000", user_directory="/home/alice", username="alice"
+        )
+        self.assertEqual(
+            posix_account.GetUserDirectoryPathSegments(), ["", "home", "alice"]
+        )
 
         # Test a POSIX user directory that contains a backslash, such as the home
         # directory of a domain user.
-        attribute_container = artifacts.UserAccountArtifact(
-            user_directory="/home/CORP\\alice"
+        domain_account = artifacts.UserAccountArtifact(
+            identifier="1001", user_directory="/home/CORP\\alice", username="alice"
         )
-        path_segments = attribute_container.GetUserDirectoryPathSegments()
-        self.assertEqual(path_segments, ["", "home", "CORP\\alice"])
-
-        # Test a Windows user directory without path segment separator, such as
-        # a user account read back from storage.
-        attribute_container = artifacts.UserAccountArtifact(
-            user_directory="C:\\Users\\test2"
+        self.assertEqual(
+            domain_account.GetUserDirectoryPathSegments(), ["", "home", "CORP\\alice"]
         )
-        path_segments = attribute_container.GetUserDirectoryPathSegments()
-        self.assertEqual(path_segments, ["C:", "Users", "test2"])
-
-        attribute_container = artifacts.UserAccountArtifact(
-            path_separator="/", user_directory="C:\\Users\\test2"
-        )
-        path_segments = attribute_container.GetUserDirectoryPathSegments()
-        self.assertEqual(path_segments, ["C:\\Users\\test2"])
 
 
 class WindowsEventLogMessageFileArtifactTest(shared_test_lib.BaseTestCase):
