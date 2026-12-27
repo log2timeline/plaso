@@ -1104,6 +1104,40 @@ Storage files are different.
         self.assertEqual(system_configuration_dict["code_page"], "cp1252")
         self.assertEqual(system_configuration_dict["hostname"]["name"], "WKS-TEST")
 
+    def testPrintStorageInformationWithAnalysisWarnings(self):
+        """Tests the PrintStorageInformation function with analysis warnings."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options = test_lib.TestOptions()
+            options.output_format = "text"
+            options.sections = "warnings"
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=options.storage_file)
+            try:
+                storage_writer.AddAttributeContainer(sessions.Session())
+                storage_writer.AddAttributeContainer(
+                    warnings.AnalysisWarning(
+                        message="Unable to examine event", plugin_name="tagging"
+                    )
+                )
+            finally:
+                storage_writer.Close()
+
+            test_tool.ParseOptions(options)
+            test_tool.PrintStorageInformation()
+
+        output = output_writer.ReadOutput()
+        self.assertNotIn("No warnings stored.", output)
+        self.assertIn("Analysis warnings generated per plugin", output)
+        self.assertIn("tagging : 1", output)
+        self.assertIn("Message : Unable to examine event", output)
+
     def testPrintWarningCountersJSON(self):
         """Tests the _PrintWarningCountersJSON function."""
         path_spec_key = (

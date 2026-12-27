@@ -37,6 +37,37 @@ from plaso.storage.sqlite import writer as sqlite_writer
 from tests import test_lib as shared_test_lib
 
 
+class TestFailingMergeExtractionMultiProcessEngine(
+    extraction_engine.ExtractionMultiProcessEngine
+):
+    """Extraction multi-process engine of which every merge check fails."""
+
+    # Number of merge checks after which the task scheduler loop is aborted,
+    # so that the test fails instead of hangs when the loop does not stop.
+    _MAXIMUM_NUMBER_OF_MERGE_CHECKS = 1000
+
+    def __init__(self):
+        """Initializes a test extraction multi-process engine."""
+        super().__init__()
+        self.number_of_merge_checks = 0
+
+    def _MergeTaskStorage(self, storage_writer, session_identifier):
+        """Merges a task storage with the session storage.
+
+        Args:
+          storage_writer (StorageWriter): storage writer for a session storage.
+          session_identifier (str): the identifier of the session.
+
+        Raises:
+          RuntimeError: always.
+        """
+        self.number_of_merge_checks += 1
+        if self.number_of_merge_checks >= self._MAXIMUM_NUMBER_OF_MERGE_CHECKS:
+            self._abort = True
+
+        raise RuntimeError("Unable to check task storage to merge.")
+
+
 @contextlib.contextmanager
 def _PatchAttribute(target, attribute_name, value):
     """Temporarily replaces an attribute on a target object.
@@ -926,6 +957,184 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             worker_status.status, definitions.STATUS_INDICATOR_NOT_RESPONDING
         )
+
+    def _ProcessEventSourcesWithRepeatingError(
+        self, test_engine, fail_add_container=False
+    ):
+        """Processes event sources with an error that repeats on every iteration.
+
+        Args:
+          test_engine (TestFailingMergeExtractionMultiProcessEngine): test
+              extraction multi-process engine.
+          fail_add_container (Optional[bool]): True if adding attribute containers
+              to the storage writer should fail.
+
+        Returns:
+          int: number of extraction warnings.
+        """
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                if fail_add_container:
+
+                    def _RaiseAddContainerError(unused_container):
+                        raise RuntimeError("Unable to produce extraction warning.")
+
+                    with _PatchAttribute(
+                        storage_writer,
+                        "AddAttributeContainer",
+                        _RaiseAddContainerError,
+                    ):
+                        test_engine._ProcessEventSources(
+                            storage_writer, session.identifier
+                        )
+                else:
+                    test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "extraction_warning"
+                )
+
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+            )
+
+        return number_of_warnings
+
+    def testInternalProcessEventSourcesWithRepeatingError(self):
+        """Tests the _ProcessEventSources function with a repeating error."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine()
+
+        statuses = []
+        test_engine._status_update_callback = lambda status: statuses.append(
+            status.aborted
+        )
+
+        number_of_warnings = self._ProcessEventSourcesWithRepeatingError(test_engine)
+
+        maximum_number_of_errors = test_engine._MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS
+        self.assertEqual(test_engine.number_of_merge_checks, maximum_number_of_errors)
+        self.assertEqual(number_of_warnings, maximum_number_of_errors)
+        self.assertEqual(test_engine._processing_status.error_path_specs, [])
+        self.assertTrue(test_engine._abort)
+        self.assertTrue(test_engine._processing_status.aborted)
+        self.assertEqual(statuses, [True])
+
+    def testInternalProcessEventSourcesWithRepeatingWarningError(self):
+        """Tests the _ProcessEventSources function with a failing warning."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine()
+
+        number_of_warnings = self._ProcessEventSourcesWithRepeatingError(
+            test_engine, fail_add_container=True
+        )
+
+        maximum_number_of_errors = test_engine._MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS
+        self.assertEqual(test_engine.number_of_merge_checks, maximum_number_of_errors)
+        self.assertEqual(number_of_warnings, 0)
+        self.assertTrue(test_engine._abort)
+        self.assertTrue(test_engine._processing_status.aborted)
+
+    def testInternalProcessEventSourcesWithFailedTaskWarningError(self):
+        """Tests the _ProcessEventSources function with a failing task warning."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine()
+
+        failed_task = tasks.Task()
+        failed_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/failed"
+        )
+        failed_task.path_specs = [failed_path_spec]
+        with _PatchAttribute(
+            test_engine._task_manager, "GetFailedTasks", lambda: [failed_task]
+        ):
+            number_of_warnings = self._ProcessEventSourcesWithRepeatingError(
+                test_engine, fail_add_container=True
+            )
+
+        self.assertEqual(number_of_warnings, 0)
+        self.assertEqual(
+            test_engine._processing_status.error_path_specs, [failed_path_spec]
+        )
+        self.assertTrue(test_engine._abort)
+        self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_IDLE)
+
+    def testInternalProcessEventSourcesResetsConsecutiveErrors(self):
+        """Tests that _ProcessEventSources resets the error counter after success."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        merge_calls = 0
+
+        def _AlternatingMergeTaskStorage(unused_writer, unused_session):
+            nonlocal merge_calls
+            merge_calls += 1
+            if merge_calls in (1, 3):
+                raise RuntimeError("transient merge error")
+            return False
+
+        try:
+            with (
+                _PatchAttribute(
+                    test_engine, "_MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS", 2
+                ),
+                _PatchAttribute(
+                    test_engine, "_MergeTaskStorage", _AlternatingMergeTaskStorage
+                ),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "HasPendingTasks",
+                    lambda: merge_calls < 4,
+                ),
+                _PatchAttribute(time, "sleep", lambda unused_seconds: None),
+            ):
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(merge_calls, 4)
+        self.assertEqual(number_of_warnings, 2)
+        self.assertFalse(test_engine._abort)
+        self.assertFalse(test_engine._processing_status.aborted)
+
+    def testInternalProduceExtractionWarning(self):
+        """Tests the _ProduceExtractionWarning function."""
+        # pylint: disable=protected-access
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/failed"
+        )
+
+        # Adding the warning fails since the storage writer is not open.
+        storage_writer = sqlite_writer.SQLiteStorageWriter()
+        test_engine._ProduceExtractionWarning(storage_writer, "test warning", path_spec)
+
+        self.assertEqual(test_engine._processing_status.error_path_specs, [path_spec])
 
     def testProcessSource(self):
         """Tests the PreprocessSource and ProcessSource functions."""
