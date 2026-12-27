@@ -72,6 +72,29 @@ class StorageFactoryTest(test_lib.StorageTestCase):
             )
             self.assertIsNone(storage_reader)
 
+        # Test with a storage file that has supported metadata but a corrupt table.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_file_path = os.path.join(temp_directory, "storage.plaso")
+            shutil.copyfile(test_file_path, storage_file_path)
+
+            connection = sqlite3.connect(storage_file_path)
+            try:
+                page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+                root_page = connection.execute(
+                    "SELECT rootpage FROM sqlite_master WHERE name = 'event'"
+                ).fetchone()[0]
+            finally:
+                connection.close()
+
+            with open(storage_file_path, "r+b") as file_object:
+                file_object.seek((root_page - 1) * page_size, os.SEEK_SET)
+                file_object.write(b"\xff" * page_size)
+
+            storage_reader = factory.StorageFactory.CreateStorageReaderForFile(
+                storage_file_path
+            )
+            self.assertIsNone(storage_reader)
+
     def testCreateStorageWriter(self):
         """Tests the CreateStorageWriter function."""
         storage_writer = factory.StorageFactory.CreateStorageWriter(

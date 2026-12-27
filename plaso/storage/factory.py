@@ -1,5 +1,7 @@
 """This file contains the storage factory class."""
 
+import sqlite3
+
 from plaso.lib import definitions
 
 from plaso.storage.sqlite import reader as sqlite_reader
@@ -47,7 +49,7 @@ class StorageFactory:
         if sqlite_file.SQLiteStorageFile.CheckSupportedFormat(path):
             try:
                 return sqlite_reader.SQLiteStorageReader(path)
-            except OSError:
+            except (OSError, sqlite3.DatabaseError):
                 pass
 
         return None
