@@ -37,12 +37,12 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
     def testParse(self):
         """Tests the Parse function."""
         parser = linux_group.LinuxGroupParser()
-        storage_writer = self._ParseFile(["group"], parser)
+        storage_writer = self._ParseFile(["group_ubuntu"], parser)
 
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 8)
+        self.assertEqual(number_of_event_data, 62)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -63,36 +63,6 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
-
-        expected_event_values = {
-            "data_type": "linux:group:entry",
-            "group_identifier": 998,
-            "group_name": "docker",
-            "members": ["alice", "bob"],
-        }
-
-        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 7)
-        self.CheckEventData(event_data, expected_event_values)
-
-    def testParseUbuntuGroupFile(self):
-        """Tests the Parse function with the /etc/group file of an Ubuntu 26.04."""
-        parser = linux_group.LinuxGroupParser()
-        storage_writer = self._ParseFile(["group_ubuntu"], parser)
-
-        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
-            "event_data"
-        )
-        self.assertEqual(number_of_event_data, 62)
-
-        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
-            "extraction_warning"
-        )
-        self.assertEqual(number_of_warnings, 0)
-
-        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
-            "recovery_warning"
-        )
-        self.assertEqual(number_of_warnings, 0)
 
         expected_event_values = {
             "data_type": "linux:group:entry",
@@ -166,18 +136,59 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
         parser_mediator.SignalAbort()
 
         file_object = self._CreateFileObject("group", b"root:x:0:\n")
-        with self.assertRaises(errors.WrongParser):
-            parser.ParseFileObject(parser_mediator, file_object)
+        parser.ParseFileObject(parser_mediator, file_object)
 
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
         self.assertEqual(number_of_event_data, 0)
 
+    def testParseWithLongLine(self):
+        """Tests the Parse function with an entry with many members."""
+        members = [f"us\u00e9r{index:05d}" for index in range(20000)]
+        member_list = ",".join(members)
+
+        storage_writer = self._ParseData(
+            f"root:x:0:\nstaff:x:50:{member_list:s}\nusers:x\n".encode("utf-8")
+        )
+
+        event_data = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data), 2)
+        self.assertEqual(event_data[1].group_name, "staff")
+        self.assertEqual(event_data[1].members, members)
+
+        # Check that the line number of the next line is correct.
+        warning_messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(
+            warning_messages,
+            [
+                "unable to parse line: 3 with error: unsupported number of values: 2 "
+                "in entry."
+            ],
+        )
+
     def testParseWithUnicodeDecodeError(self):
         """Tests the Parse function with a line that cannot be decoded."""
         with self.assertRaises(errors.WrongParser):
             self._ParseData(b"root:x:\xff:\n")
+
+        # Check that no warning is produced if there is no entry before the line.
+        parser = linux_group.LinuxGroupParser()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject("group", b"# comment\n\xff\n")
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
 
         storage_writer = self._ParseData(b"root:x:0:\n\xff\n")
 
@@ -208,6 +219,11 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
         # Check a file with a line with white space and 3 colons.
         with self.assertRaises(errors.WrongParser):
             self._ParseData(b"Start-Date: 2019-07-10  16:38:08\n")
+
+        # Check a file with white space before, in and after the values.
+        for data in (b"  root:x:0:\n", b"ro ot:x:0:\n", b"adm:x:4:syslog,alice \n"):
+            with self.assertRaises(errors.WrongParser):
+                self._ParseData(data)
 
         # Check a file with an empty group name.
         with self.assertRaises(errors.WrongParser):

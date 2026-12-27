@@ -39,8 +39,6 @@ class LinuxGroupParser(interface.FileObjectParser):
 
     FILTERS = frozenset([interface.FileNameFileEntryFilter("group")])
 
-    _MAXIMUM_LINE_SIZE = 65536
-
     # The maximum number of comment lines before the first entry, for example
     # MacOS stores a description of the file in comment lines.
     _MAXIMUM_NUMBER_OF_LEADING_COMMENT_LINES = 20
@@ -70,7 +68,7 @@ class LinuxGroupParser(interface.FileObjectParser):
         if not group_name:
             raise errors.ParseError("missing group name in entry.")
 
-        if len(line.split()) != 1:
+        if any(character.isspace() for character in line):
             raise errors.ParseError("unsupported white space in entry.")
 
         # Note that MacOS uses negative group identifiers, such as -2 for nobody.
@@ -100,18 +98,27 @@ class LinuxGroupParser(interface.FileObjectParser):
             file_object, encoding="utf-8", end_of_line="\n"
         )
         first_entry = True
-        line_number = 1
+        line_number = 0
         number_of_comment_lines = 0
 
-        try:
-            line = line_reader.readline(size=self._MAXIMUM_LINE_SIZE)
-        except UnicodeDecodeError as exception:
-            raise errors.WrongParser(
-                f"unable to read line: {line_number:d} with error: {exception!s}"
-            )
+        while not parser_mediator.abort:
+            line_number += 1
 
-        while line:
-            if parser_mediator.abort:
+            try:
+                line = line_reader.readline()
+            except (OSError, UnicodeDecodeError) as exception:
+                if first_entry:
+                    raise errors.WrongParser(
+                        f"unable to read line: {line_number:d} with error: "
+                        f"{exception!s}"
+                    )
+
+                parser_mediator.ProduceWarning(
+                    f"unable to read line: {line_number:d} with error: {exception!s}"
+                )
+                break
+
+            if not line:
                 break
 
             line = line.rstrip("\r\n")
@@ -150,17 +157,7 @@ class LinuxGroupParser(interface.FileObjectParser):
                     first_entry = False
                     parser_mediator.ProduceEventData(event_data)
 
-            line_number += 1
-
-            try:
-                line = line_reader.readline(size=self._MAXIMUM_LINE_SIZE)
-            except UnicodeDecodeError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to read line: {line_number:d} with error: {exception!s}"
-                )
-                break
-
-        if first_entry:
+        if first_entry and not parser_mediator.abort:
             raise errors.WrongParser("missing group database entries.")
 
 
