@@ -189,6 +189,26 @@ class APTHistoryLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessInvalidStartDateAndUnclosedRecord(self):
+        """Tests invalid Start-Date isolation and EOF flush of unclosed records."""
+        plugin = apt_history.APTHistoryLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        log_data = (
+            b"Start-Date: 2019-99-99  16:38:12\n"
+            b"Commandline: apt-get install broken\n"
+            b"End-Date: 2019-07-10  16:39:00\n"
+            b"\n"
+            b"Start-Date: 2019-07-11  12:20:55\n"
+            b"Commandline: apt-get install unfinished\n"
+        )
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=io.BytesIO(log_data))
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.command_line, "apt-get install unfinished")
+        self.assertIsNone(event_data.end_time)
+
 
 if __name__ == "__main__":
     unittest.main()

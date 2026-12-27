@@ -58,7 +58,8 @@ class DateLessLogFormatHelper:
                 and file_entry.modification_time.timestamp > 0
             ):
                 date_tuple = file_entry.modification_time.GetDate()
-                return set([date_tuple])
+                if date_tuple and None not in date_tuple:
+                    return set([date_tuple])
 
         dates = set()
 
@@ -66,6 +67,8 @@ class DateLessLogFormatHelper:
             date_time = getattr(file_entry, attribute_name, None)
             if date_time:
                 date_tuple = date_time.GetDate()
+                if not date_tuple or None in date_tuple:
+                    continue
 
                 if (
                     date_tuple == (1970, 1, 1)
@@ -125,9 +128,14 @@ class DateLessLogFormatHelper:
         if file_entry:
             dates = self._GetDatesFromFileEntry(file_entry)
 
-        if not dates and file_entry.type_indicator in (
-            dfvfs_definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
-            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+        if (
+            not dates
+            and file_entry
+            and file_entry.type_indicator
+            in (
+                dfvfs_definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+                dfvfs_definitions.TYPE_INDICATOR_GZIP,
+            )
         ):
 
             parent_file_entry = path_spec_resolver.Resolver.OpenFileEntry(

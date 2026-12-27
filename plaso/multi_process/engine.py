@@ -105,11 +105,8 @@ class MultiProcessEngine(engine.BaseEngine):
 
         process = self._processes_per_pid[pid]
 
+        process_is_alive = process.is_alive()
         process_status = self._QueryProcessStatus(process)
-        if process_status is None:
-            process_is_alive = False
-        else:
-            process_is_alive = True
 
         process_information = self._process_information_per_pid[pid]
         used_memory = process_information.GetUsedMemory() or 0
@@ -336,8 +333,14 @@ class MultiProcessEngine(engine.BaseEngine):
                 )
             )
 
+        try:
+            process_information = process_info.ProcessInfo(pid)
+        except OSError:
+            rpc_client.Close()
+            raise
+
         self._rpc_clients_per_pid[pid] = rpc_client
-        self._process_information_per_pid[pid] = process_info.ProcessInfo(pid)
+        self._process_information_per_pid[pid] = process_information
 
     def _StartStatusUpdateThread(self):
         """Starts the status update thread."""
@@ -420,6 +423,7 @@ class MultiProcessEngine(engine.BaseEngine):
 
         self._TerminateProcess(process)
         self._StopMonitoringProcess(process)
+        del self._processes_per_pid[pid]
 
     def _TerminateProcess(self, process):
         """Terminate a process.

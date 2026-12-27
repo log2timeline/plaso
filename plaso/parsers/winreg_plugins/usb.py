@@ -5,7 +5,6 @@ Also see:
 """
 
 from plaso.containers import events
-from plaso.parsers import logger
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
 
@@ -59,36 +58,25 @@ class USBPlugin(interface.WindowsRegistryPlugin):
               and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
         """
-        event_data = WindowsUSBDeviceEventData()
-        event_data.key_path = registry_key.path
-
         for subkey in registry_key.GetSubkeys():
-            event_data.subkey_name = subkey.name
-
             vendor_identification = None
             product_identification = None
 
-            try:
-                subkey_name_parts = subkey.name.split("&")
-                if len(subkey_name_parts) >= 2:
-                    vendor_identification = subkey_name_parts[0]
-                    product_identification = subkey_name_parts[1]
-            except ValueError as exception:
-                logger.warning(
-                    (
-                        f"Unable to split string: {subkey.name:s} with error: "
-                        f"{exception!s}"
-                    )
-                )
-
-            event_data.vendor = vendor_identification
-            event_data.product = product_identification
+            subkey_name_parts = subkey.name.split("&")
+            if len(subkey_name_parts) >= 2:
+                vendor_identification = subkey_name_parts[0]
+                product_identification = subkey_name_parts[1]
 
             for devicekey in subkey.GetSubkeys():
                 # The last written time of the Registry key relates to the last time
                 # an USB device was connected to the operating system.
+                event_data = WindowsUSBDeviceEventData()
+                event_data.key_path = registry_key.path
                 event_data.last_written_time = devicekey.last_written_time
+                event_data.product = product_identification
                 event_data.serial = devicekey.name
+                event_data.subkey_name = subkey.name
+                event_data.vendor = vendor_identification
 
                 parser_mediator.ProduceEventData(event_data)
 

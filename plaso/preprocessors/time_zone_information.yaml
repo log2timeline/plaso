@@ -41,7 +41,7 @@ members:
 name: tzi_record
 type: structure
 description: Time Zone Information (TZI)
-aliases: ['TIME_ZONE_INFORMATION', '_REG_TZI_FORMAT']
+aliases: ['_REG_TZI_FORMAT']
 attributes:
   byte_order: little-endian
 members:

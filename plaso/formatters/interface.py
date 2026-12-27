@@ -13,6 +13,10 @@ field.
 import abc
 import re
 
+from acstore.containers import interface as containers_interface
+
+from dfdatetime import interface as dfdatetime_interface
+
 from plaso.formatters import logger
 
 
@@ -243,25 +247,6 @@ class EventFormatter:
         try:
             message_string = format_string.format(**event_values)
 
-        except KeyError as exception:
-            data_type = event_values.get("data_type") or "N/A"
-            display_name = event_values.get("display_name") or "N/A"
-            event_identifier = event_values.get("uuid") or "N/A"
-            parser_chain = event_values.get("_parser_chain") or "N/A"
-
-            error_message = (
-                f"Event: {event_identifier:s} data type: {data_type:s} display "
-                f"name: {display_name:s} parser chain: {parser_chain:s} unable to "
-                f'format string: "{format_string:s}" with error: {exception!s}'
-            )
-            logger.error(error_message)
-
-            attribute_values = []
-            for attribute, value in event_values.items():
-                attribute_values.append(f"{attribute:s}: {value!s}")
-
-            message_string = " ".join(attribute_values)
-
         except UnicodeDecodeError as exception:
             data_type = event_values.get("data_type") or "N/A"
             display_name = event_values.get("display_name") or "N/A"
@@ -276,6 +261,43 @@ class EventFormatter:
             logger.error(error_message)
 
             message_string = ""
+
+        except (KeyError, TypeError, ValueError) as exception:
+            data_type = event_values.get("data_type") or "N/A"
+            display_name = event_values.get("display_name") or "N/A"
+            event_identifier = event_values.get("uuid") or "N/A"
+            parser_chain = event_values.get("_parser_chain") or "N/A"
+
+            error_message = (
+                f"Event: {event_identifier:s} data type: {data_type:s} display "
+                f"name: {display_name:s} parser chain: {parser_chain:s} unable to "
+                f'format string: "{format_string:s}" with error: {exception!s}'
+            )
+            logger.error(error_message)
+
+            attribute_values = []
+            for attribute, value in event_values.items():
+                # Ignore attribute container identifier and date and time values
+                # since their string representation is runtime dependent.
+                if isinstance(
+                    value,
+                    (
+                        containers_interface.AttributeContainerIdentifier,
+                        dfdatetime_interface.DateTimeValues,
+                    ),
+                ):
+                    continue
+
+                if (
+                    isinstance(value, list)
+                    and value
+                    and isinstance(value[0], dfdatetime_interface.DateTimeValues)
+                ):
+                    continue
+
+                attribute_values.append(f"{attribute:s}: {value!s}")
+
+            message_string = " ".join(attribute_values)
 
         # Strip carriage return and linefeed form the message strings.
         # Using replace function here because it is faster than re.sub() or
@@ -460,9 +482,10 @@ class ConditionalEventFormatter(EventFormatter):
         """Creates a format string map.
 
         The format string pieces map is a list containing the attribute name
-        per format string piece. E.g. ["Description: {description}"] would be
-        mapped to: [0] = "description". If the string piece does not contain
-        an attribute name it is treated as text that does not needs formatting.
+        per format string piece. For example, ["Description: {description}"]
+        would be mapped to: [0] = "description". If the string piece does not
+        contain an attribute name it is treated as text that does not need
+        formatting.
 
         Args:
           format_string_pieces (list[str]): format string pieces.
