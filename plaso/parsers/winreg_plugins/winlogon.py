@@ -61,13 +61,15 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
         ]
     )
 
+    # Note that SmartCardLogonNotify is not included since it is a REG_DWORD value
+    # that indicates if smart card logon notifications are enabled, not the name of
+    # an event handler function.
     _TRIGGER_VALUE_NAMES = sorted(
         [
             "Lock",
             "Logoff",
             "Logon",
             "Shutdown",
-            "SmartCardLogonNotify",
             "StartScreenSaver",
             "StartShell",
             "Startup",
@@ -91,7 +93,12 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
                     # TODO: generate extraction warning.
                     continue
 
-                # TODO: check data type handler.
+                if not handler_value.DataIsString():
+                    parser_mediator.ProduceWarning(
+                        f"unsupported {value_name:s} value data type: "
+                        f"{handler_value.data_type_string:s} in key: {subkey.path:s}"
+                    )
+                    continue
 
                 event_data = WinlogonEventData()
                 event_data.application = subkey.name
@@ -118,6 +125,13 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
             command_value = registry_key.GetValueByName(application)
             if not command_value:
                 # TODO: generate extraction warning.
+                continue
+
+            if not command_value.DataIsString():
+                parser_mediator.ProduceWarning(
+                    f"unsupported {application:s} value data type: "
+                    f"{command_value.data_type_string:s} in key: {registry_key.path:s}"
+                )
                 continue
 
             event_data = WinlogonEventData()
