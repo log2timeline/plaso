@@ -1217,6 +1217,20 @@ Storage files are different.
         test_tool.ParseOptions(options)
         self.assertTrue(test_tool.list_sections)
 
+        # Test that the log file is only checked when it is used.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options = test_lib.TestOptions()
+            options.log_file = os.path.join(temp_directory, "bogus", "file.log")
+            options.storage_file = test_file_path
+
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ParseOptions(options)
+
+            options.show_troubleshooting = True
+
+            test_tool.ParseOptions(options)
+            self.assertTrue(test_tool.show_troubleshooting)
+
         options = test_lib.TestOptions()
         options.report = "bogus"
         options.storage_file = test_file_path
