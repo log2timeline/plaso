@@ -19,6 +19,8 @@ import re
 import sqlite3
 import struct
 
+import pyfcrypto
+
 from dfdatetime import filetime as dfdatetime_filetime
 from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
@@ -429,22 +431,11 @@ class MpEngineDbParser(interface.FileEntryParser):
         Returns:
           bytes: key stream.
         """
-        key = self._RC4_KEY
-        state = list(range(256))
-        index2 = 0
-        for index1 in range(256):
-            index2 = (index2 + state[index1] + key[index1 % len(key)]) & 0xFF
-            state[index1], state[index2] = state[index2], state[index1]
+        rc4_context = pyfcrypto.rc4_context()
+        rc4_context.set_key(self._RC4_KEY)
 
-        key_stream = bytearray(size)
-        index1 = index2 = 0
-        for offset in range(size):
-            index1 = (index1 + 1) & 0xFF
-            index2 = (index2 + state[index1]) & 0xFF
-            state[index1], state[index2] = state[index2], state[index1]
-            key_stream[offset] = state[(state[index1] + state[index2]) & 0xFF]
-
-        return bytes(key_stream)
+        # Encrypting 0-byte values results in the key stream.
+        return pyfcrypto.crypt_rc4(rc4_context, bytes(size))
 
     def _OpenWriteAheadLog(self, parser_mediator, file_entry):
         """Opens the WAL file that belongs to a database file entry.
