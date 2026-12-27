@@ -231,8 +231,8 @@ class VsftpdLogTextPlugin(interface.TextPlugin):
             event_data.direction = self._GetStringValueFromStructure(
                 structure, "direction"
             )
-            event_data.file_size = int(
-                self._GetStringValueFromStructure(structure, "file_size"), 10
+            event_data.file_size = self._GetDecimalValueFromStructure(
+                structure, "file_size"
             )
             event_data.filename = self._GetStringValueFromStructure(
                 structure, "filename"
@@ -246,8 +246,8 @@ class VsftpdLogTextPlugin(interface.TextPlugin):
             event_data.special_action_flag = self._GetStringValueFromStructure(
                 structure, "special_action_flag"
             )
-            event_data.transfer_duration = int(
-                self._GetStringValueFromStructure(structure, "transfer_duration"), 10
+            event_data.transfer_duration = self._GetDecimalValueFromStructure(
+                structure, "transfer_duration"
             )
             event_data.transfer_type = self._GetStringValueFromStructure(
                 structure, "transfer_type"
@@ -262,9 +262,8 @@ class VsftpdLogTextPlugin(interface.TextPlugin):
             event_data.text = self._GetStringValueFromStructure(structure, "text")
 
             if key == "process_log_line":
-                event_data.process_identifier = int(
-                    self._GetStringValueFromStructure(structure, "process_identifier"),
-                    10,
+                event_data.process_identifier = self._GetDecimalValueFromStructure(
+                    structure, "process_identifier"
                 )
                 event_data.username = self._GetStringValueFromStructure(
                     structure, "username"
