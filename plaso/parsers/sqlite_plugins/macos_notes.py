@@ -84,7 +84,7 @@ class MacOSNotesPlugin(interface.SQLitePlugin):
                 "ZNOTE.ZDATECREATED AS timestamp, "
                 "ZNOTE.ZDATEEDITED AS last_modified_time, "
                 "ZNOTE.ZTITLE as title "
-                "FROM ZNOTEBODY, ZNOTE WHERE ZNOTEBODY.Z_PK = ZNOTE.ZBODY"
+                "FROM ZNOTE LEFT JOIN ZNOTEBODY ON ZNOTE.ZBODY = ZNOTEBODY.Z_PK"
             ),
             "ParseZHTMLSTRINGRow",
         )
