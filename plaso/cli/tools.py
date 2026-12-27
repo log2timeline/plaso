@@ -6,6 +6,7 @@ import datetime
 import locale
 import os
 import sys
+import tempfile
 import textwrap
 import time
 
@@ -200,20 +201,32 @@ class CLITool:
 
         # Note that the log file is only opened after the options have been
         # parsed, hence check upfront that it can be written.
-        log_file_directory = os.path.dirname(os.path.abspath(self._log_file))
+        if not os.path.basename(self._log_file) or os.path.isdir(self._log_file):
+            raise errors.BadConfigOption(
+                f"Unable to write log file: {self._log_file:s}, path is a directory."
+            )
+
+        log_file_path = os.path.realpath(self._log_file)
+        log_file_directory = os.path.dirname(log_file_path)
         if not os.path.isdir(log_file_directory):
             raise errors.BadConfigOption(
                 f"Unable to write log file: {self._log_file:s}, no such "
                 f"directory: {log_file_directory:s}."
             )
 
-        if os.path.isdir(self._log_file):
-            raise errors.BadConfigOption(
-                f"Unable to write log file: {self._log_file:s}, path is a directory."
-            )
-
-        if os.path.exists(self._log_file):
-            is_writable = os.access(self._log_file, os.W_OK)
+        if sys.platform == "win32":
+            is_writable = True
+            try:
+                if os.path.exists(log_file_path):
+                    file_descriptor = os.open(log_file_path, os.O_WRONLY | os.O_APPEND)
+                    os.close(file_descriptor)
+                else:
+                    with tempfile.TemporaryFile(dir=log_file_directory):
+                        pass
+            except OSError:
+                is_writable = False
+        elif os.path.exists(log_file_path):
+            is_writable = os.access(log_file_path, os.W_OK)
         else:
             is_writable = os.access(log_file_directory, os.W_OK)
 
