@@ -112,12 +112,20 @@ class BagMRUWindowsRegistryPlugin(
 
         if value.data:
             shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
-            shell_items_parser.ParseByteStream(
-                parser_mediator,
-                value.data,
-                parent_path_segments=parent_path_segments,
-                codepage=codepage,
-            )
+            try:
+                shell_items_parser.ParseByteStream(
+                    parser_mediator,
+                    value.data,
+                    parent_path_segments=parent_path_segments,
+                    codepage=codepage,
+                )
+            except OSError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse shell item list for MRUListEx entry: "
+                    f"{entry_number:d} in key: {registry_key.path:s} with error: "
+                    f"{exception!s}"
+                )
+                return None, None
             path = shell_items_parser.CopyToPath()
             upper_path_segment = shell_items_parser.GetUpperPathSegment()
 
@@ -221,7 +229,7 @@ class BagMRUWindowsRegistryPlugin(
                 )
                 continue
 
-            parent_path_segments.append(path_segment)
+            parent_path_segments.append(path_segment or "N/A")
             self._ParseSubKey(
                 parser_mediator, sub_key, parent_path_segments, codepage=codepage
             )

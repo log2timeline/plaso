@@ -76,9 +76,12 @@ class TerminalServerClientPlugin(interface.WindowsRegistryPlugin):
         """
         for subkey in registry_key.GetSubkeys():
             username_value = subkey.GetValueByName("UsernameHint")
-            if username_value and username_value.data and username_value.DataIsString():
-                username = username_value.GetDataAsObject()
-            else:
+            username = None
+            if username_value and username_value.DataIsString():
+                username = self._GetValueAsObject(
+                    parser_mediator, subkey, username_value
+                )
+            if not username:
                 username = "N/A"
 
             event_data = TerminalServerClientConnectionEventData()
@@ -125,10 +128,13 @@ class TerminalServerClientMRUPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             # Ignore any value that is empty or that does not contain a string.
-            if not value.data or not value.DataIsString():
+            if not value.DataIsString():
                 continue
 
-            value_string = value.GetDataAsObject()
+            value_string = self._GetValueAsObject(parser_mediator, registry_key, value)
+            if not value_string:
+                continue
+
             entries.append(f"{value.name:s}: {value_string:s}")
 
         event_data = TerminalServerClientMRUEventData()

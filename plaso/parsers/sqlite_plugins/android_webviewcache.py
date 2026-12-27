@@ -94,7 +94,7 @@ class AndroidWebViewCachePlugin(interface.SQLitePlugin):
 
         try:
             date_time = email_utils.parsedate_to_datetime(last_modified)
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             return None
 
         if date_time is None:

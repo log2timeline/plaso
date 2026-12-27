@@ -60,7 +60,7 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
               bool: value to indicate the date and time string was corrupted.
         """
         iso8601_string = self._GetJSONValue(json_dict, name)
-        if not iso8601_string:
+        if iso8601_string is None:
             return None, False
 
         if not isinstance(iso8601_string, str):
@@ -69,9 +69,12 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
             )
             return None, True
 
-        # A FinishedAt date and time value of 0001-01-01T00:00:00Z represents
-        # that the container is still running.
-        if name == "FinishedAt" and iso8601_string == "0001-01-01T00:00:00Z":
+        # A FinishedAt or StartedAt date and time value of 0001-01-01T00:00:00Z
+        # represents an unset Go zero time (e.g. still running or never started).
+        if (
+            name in ("FinishedAt", "StartedAt")
+            and iso8601_string == "0001-01-01T00:00:00Z"
+        ):
             return None, False
 
         try:
