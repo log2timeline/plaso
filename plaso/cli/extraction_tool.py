@@ -547,10 +547,22 @@ class ExtractionTool(
         if system_configurations:
             system_configuration = system_configurations[0]
 
+        parser_filter_expression = self._parser_filter_expression
+
         # TODO: add support for more than 1 system configuration.
         self._expanded_parser_filter_expression = (
             self._GetExpandedParserFilterExpression(system_configuration)
         )
+
+        # The parser filter expression can be set to the presets of the operating
+        # system after the processing settings were determined.
+        if self._parser_filter_expression != parser_filter_expression:
+            logger.info(
+                f"Processing setting: Parser filter expression: "
+                f"{self._parser_filter_expression:s}"
+            )
+            if not self._quiet_mode:
+                self._status_view.SetProcessingSettings(self._GetProcessingSettings())
 
         enabled_parser_names = self._expanded_parser_filter_expression.split(",")
 
