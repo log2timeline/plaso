@@ -414,6 +414,63 @@ class TextPlugin(plugins.BasePlugin):
 
         return structure
 
+    def ScoreText(self, text):
+        """Scores how well the plugin's line grammar matches a text sample.
+
+        Args:
+          text (str): decoded text sample.
+
+        Returns:
+          tuple[int, int, int]: number of matched records, number of failed
+              lines, and number of matched characters.
+        """
+        if not text or not self._pyparsing_grammar:
+            return 0, 0, 0
+
+        lines = text
+        matched_records = 0
+        failed_lines = 0
+        matched_characters = 0
+        consecutive_line_failures = 0
+
+        while lines:
+            if consecutive_line_failures > self._MAXIMUM_CONSECUTIVE_LINE_FAILURES:
+                break
+
+            try:
+                key, _, _, end = self._ParseString(lines)
+            except errors.ParseError:
+                newline_offset = lines.find("\n")
+                if newline_offset == -1:
+                    line = lines
+                    lines = ""
+                else:
+                    line = lines[:newline_offset]
+                    lines = lines[newline_offset + 1 :]
+
+                if not line.strip():
+                    continue
+
+                failed_lines += 1
+                consecutive_line_failures += 1
+                continue
+
+            if end <= 0:
+                newline_offset = lines.find("\n")
+                if newline_offset == -1:
+                    break
+                lines = lines[newline_offset + 1 :]
+                continue
+
+            if key != "_line_continuation":
+                consecutive_line_failures = 0
+                matched_records += 1
+                matched_characters += end
+
+            lines = lines[end:]
+
+        return matched_records, failed_lines, matched_characters
+
     @abc.abstractmethod
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the plugin.
@@ -546,6 +603,33 @@ class TextPluginWithLineContinuation(TextPlugin):
             self._continuation_size = 0
             self._continuation_truncated = False
             self._last_string_match = None
+
+    def ScoreText(self, text):
+        """Scores how well the plugin's line grammar matches a text sample.
+
+        Args:
+          text (str): decoded text sample.
+
+        Returns:
+          tuple[int, int, int]: number of matched records, number of failed
+              lines, and number of matched characters.
+        """
+        saved_state = (
+            self._continuation_size,
+            self._continuation_truncated,
+            self._last_string_match,
+        )
+        self._continuation_size = 0
+        self._continuation_truncated = False
+        self._last_string_match = None
+        try:
+            return super().ScoreText(text)
+        finally:
+            (
+                self._continuation_size,
+                self._continuation_truncated,
+                self._last_string_match,
+            ) = saved_state
 
     def _ParseString(self, string):
         """Parses a string for known grammar.
