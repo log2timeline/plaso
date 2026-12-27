@@ -11,6 +11,8 @@ from dfvfs.resolver import resolver as dfvfs_resolver
 from plaso.cli import psteal_tool
 from plaso.cli import views
 from plaso.lib import errors
+from plaso.output import opensearch
+from plaso.output import shared_opensearch
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
@@ -139,6 +141,51 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
             with self.assertRaises(errors.BadConfigOption):
                 test_tool.ParseOptions(options)
+
+    def testParseOptionsWithOpenSearchOutput(self):
+        """Tests the ParseOptions function with the OpenSearch output format.
+
+        Raises:
+          SkipTest: if opensearch-py is missing.
+        """
+        if shared_opensearch.opensearchpy is None:
+            raise unittest.SkipTest("missing opensearch-py")
+
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.output_format = "opensearch"
+        options.source = test_file_path
+        options.status_view_interval = 0.5
+        options.status_view_mode = "none"
+        options.unattended = True
+
+        # Run outside of the source tree, so that the mappings file can only be found
+        # with the data location that was determined by the tool.
+        current_directory = os.getcwd()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+
+            os.chdir(temp_directory)
+            try:
+                test_tool.ParseOptions(options)
+            finally:
+                os.chdir(current_directory)
+
+        self.assertIsNotNone(test_tool.data_location)
+        self.assertEqual(options.data_location, test_tool.data_location)
+        self.assertIsInstance(
+            test_tool._output_module, opensearch.OpenSearchOutputModule
+        )
 
     def testParseArguments(self):
         """Tests the ParseArguments function."""
