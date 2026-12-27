@@ -46,7 +46,13 @@ class MacOSAirportPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        for plist_key in match.get("RememberedNetworks", []):
+        remembered_networks = match.get("RememberedNetworks")
+        if not isinstance(remembered_networks, list):
+            return
+
+        for plist_key in remembered_networks:
+            if not isinstance(plist_key, dict):
+                continue
             event_data = MacOSAirportEventData()
             event_data.last_connected_time = self._GetDateTimeValueFromPlistKey(
                 plist_key, "LastConnected"

@@ -12,10 +12,10 @@ class SkypeAccountEventData(events.EventData):
 
     Attributes:
       account_display_name (str): display name of the account.
-      authentication_request_time (dfdatetime.DateTimeValues): date and time the account
-          was last requested to authenticate.
       authentication_request_sent_time (dfdatetime.DateTimeValues): date and time the
           last authentication request was sent.
+      authentication_request_time (dfdatetime.DateTimeValues): date and time the account
+          was last requested to authenticate.
       country (str): home country of the account holder.
       email (str): registered email address of the account holder.
       fullname (str): full name of the account holder.
@@ -147,9 +147,9 @@ class SkypeTransferFileEventData(events.EventData):
       start_time (dfdatetime.DateTimeValues): date and time the file transfer was
           started.
       transfer_status (int): file transfer status.
-      transferred_filename (str): name of the file transferred.
       transferred_file_path (str): path of the file transferred.
       transferred_file_size (int): size of the file transferred.
+      transferred_filename (str): name of the file transferred.
     """
 
     DATA_TYPE = "skype:event:transferfile"
@@ -189,6 +189,7 @@ class SkypePlugin(interface.SQLitePlugin):
                 "profile_timestamp",
                 "authreq_timestamp",
                 "lastonline_timestamp",
+                "lastused_timestamp",
                 "mood_timestamp",
                 "sent_authrequest_time",
             ]
@@ -588,7 +589,11 @@ class SkypePlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if not timestamp:
+        if (
+            not isinstance(timestamp, int)
+            or isinstance(timestamp, bool)
+            or not timestamp
+        ):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -652,16 +657,19 @@ class SkypePlugin(interface.SQLitePlugin):
 
         try:
             aux = guid
-            if aux:
+            if isinstance(aux, str) and aux:
                 aux_list = aux.split("-")
                 src_aux = aux_list[0]
                 dst_aux = aux_list[1]
+            elif aux:
+                src_aux = f"Unknown [{aux!s}]"
+                dst_aux = f"Unknown [{aux!s}]"
             else:
                 src_aux = "Unknown [no GUID]"
                 dst_aux = "Unknown [no GUID]"
         except IndexError:
-            src_aux = f"Unknown [{guid:s}]"
-            dst_aux = f"Unknown [{guid:s}]"
+            src_aux = f"Unknown [{guid!s}]"
+            dst_aux = f"Unknown [{guid!s}]"
 
         if is_incoming == 0:
             user_start_call = True
@@ -690,7 +698,14 @@ class SkypePlugin(interface.SQLitePlugin):
         event_data.video_conference = videostatus == 3
 
         start_timestamp = self._GetRowValue(query_hash, row, "accept_call")
-        if start_timestamp and call_duration:
+        if (
+            isinstance(start_timestamp, int)
+            and not isinstance(start_timestamp, bool)
+            and start_timestamp
+            and isinstance(call_duration, int)
+            and not isinstance(call_duration, bool)
+            and call_duration
+        ):
             event_data.call_type = "ACCEPTED"
             event_data.end_time = dfdatetime_posix_time.PosixTime(
                 timestamp=start_timestamp + call_duration
@@ -710,14 +725,20 @@ class SkypePlugin(interface.SQLitePlugin):
         query_hash = hash(query)
 
         participants = self._GetRowValue(query_hash, row, "participants")
+        if not isinstance(participants, str):
+            participants = ""
         author = self._GetRowValue(query_hash, row, "author")
+        if not isinstance(author, str):
+            author = ""
         dialog_partner = self._GetRowValue(query_hash, row, "dialog_partner")
         from_displayname = self._GetRowValue(query_hash, row, "from_displayname")
+        if not isinstance(from_displayname, str):
+            from_displayname = ""
 
         accounts = []
         participants = participants.split(" ")
         for participant in participants:
-            if participant != author:
+            if participant and participant != author:
                 accounts.append(participant)
 
         to_account = ", ".join(accounts)
@@ -758,22 +779,22 @@ class SkypePlugin(interface.SQLitePlugin):
         query_hash = hash(query)
 
         source_dict = cache.GetResults("source")
-        if not source_dict:
+        if source_dict is None:
             results = database.Query(self.QUERY_SOURCE_FROM_TRANSFER)
 
             cache.CacheQueryResults(
                 results, "source", "pk_id", ("skypeid", "skypename")
             )
-            source_dict = cache.GetResults("source")
+            source_dict = cache.GetResults("source") or {}
 
         destination_dict = cache.GetResults("destination")
-        if not destination_dict:
+        if destination_dict is None:
             results = database.Query(self.QUERY_DEST_FROM_TRANSFER)
 
             cache.CacheQueryResults(
                 results, "destination", "parent_id", ("skypeid", "skypename")
             )
-            destination_dict = cache.GetResults("destination")
+            destination_dict = cache.GetResults("destination") or {}
 
         receiver = None
         receiver_display_name = None
@@ -803,14 +824,19 @@ class SkypePlugin(interface.SQLitePlugin):
         filename = self._GetRowValue(query_hash, row, "filename")
         file_size = self._GetRowValue(query_hash, row, "filesize")
 
-        try:
-            file_size = int(file_size, 10)
-        except (ValueError, TypeError):
-            parser_mediator.ProduceWarning(
-                f"unable to convert file size: {file_size!s} of file: {filename:s}"
-            )
-            file_size = None
-            corrupted = True
+        if file_size is not None:
+            if isinstance(file_size, int) and not isinstance(file_size, bool):
+                pass
+            else:
+                try:
+                    file_size = int(file_size, 10)
+                except (ValueError, TypeError):
+                    parser_mediator.ProduceWarning(
+                        f"unable to convert file size: {file_size!s} of file: "
+                        f"{filename!s}"
+                    )
+                    file_size = None
+                    corrupted = True
 
         event_data = SkypeTransferFileEventData()
         event_data.accept_time = self._GetDateTimeRowValue(
@@ -845,7 +871,7 @@ class SkypePlugin(interface.SQLitePlugin):
         query_hash = hash(query)
 
         phone_number = self._GetRowValue(query_hash, row, "dstnum_sms")
-        if phone_number:
+        if isinstance(phone_number, str) and phone_number:
             phone_number = phone_number.replace(" ", "")
 
         event_data = SkypeSMSEventData()

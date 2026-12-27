@@ -8,6 +8,7 @@ from dtfabric.runtime import data_maps as dtfabric_data_maps
 
 from plaso.containers import events
 from plaso.lib import dtfabric_helper
+from plaso.lib import errors
 from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import manager
@@ -135,7 +136,7 @@ class WinDefenderHistoryParser(
         Returns:
           dfdatetime.DateTimeValues: date and time or None if not set.
         """
-        if not filetime:
+        if not isinstance(filetime, int) or not filetime:
             return None
 
         return dfdatetime_filetime.Filetime(timestamp=filetime)
@@ -169,11 +170,15 @@ class WinDefenderHistoryParser(
             values_data_offset = header.header_size + 4
             values_data_end_offset = header.total_data_size
 
+        values_data_end_offset = min(values_data_end_offset, len(threat_tracking_data))
+
         while values_data_offset < values_data_end_offset:
             threat_value, data_size = self._ReadThreatTrackingValue(
                 threat_tracking_data[values_data_offset:],
                 file_offset + values_data_offset,
             )
+            if data_size <= 0:
+                break
             if hasattr(threat_value, "value_string"):
                 threat_tracking[threat_value.key_string] = threat_value.value_string
             if hasattr(threat_value, "value_integer"):
@@ -280,7 +285,21 @@ class WinDefenderHistoryParser(
         file_size = file_object.get_size()
 
         while file_offset < file_size:
-            value_object = self._ReadValue(file_object, file_offset, parser_mediator)
+            try:
+                value_object = self._ReadValue(
+                    file_object, file_offset, parser_mediator
+                )
+            except (ValueError, errors.ParseError) as exception:
+                if file_offset == 0:
+                    raise errors.WrongParser(
+                        f"Unable to read value at offset: 0x{file_offset:08x} with "
+                        f"error: {exception!s}"
+                    )
+                parser_mediator.ProduceWarning(
+                    f"unable to read value at offset: 0x{file_offset:08x} with "
+                    f"error: {exception!s}"
+                )
+                break
             value_tuples.append((file_offset, value_object))
             file_offset = file_object.tell()
 
@@ -296,9 +315,21 @@ class WinDefenderHistoryParser(
                 value_index = 0
 
             if (value_index_set, value_index) == (2, 5):
-                threat_attributes.update(
-                    self._ReadThreatTrackingData(value_object, file_offset + 8)
-                )
+                if isinstance(value_object, bytes):
+                    try:
+                        threat_attributes.update(
+                            self._ReadThreatTrackingData(value_object, file_offset + 8)
+                        )
+                    except (ValueError, errors.ParseError) as exception:
+                        parser_mediator.ProduceWarning(
+                            f"unable to read threat tracking data at offset: "
+                            f"0x{file_offset + 8:08x} with error: {exception!s}"
+                        )
+                else:
+                    parser_mediator.ProduceWarning(
+                        f"unsupported threat tracking data type at offset: "
+                        f"0x{file_offset + 8:08x}"
+                    )
             else:
                 description = self._VALUE_DESCRIPTIONS[value_index_set].get(
                     value_index, f"UNKNOWN_{value_index_set:d}_{value_index:d}"
@@ -328,7 +359,13 @@ class WinDefenderHistoryParser(
             filename = threat_attributes.get("CONTEXT_DATA_FILENAME")
             process_ppid = threat_attributes.get("CONTEXT_DATA_PROCESS_PPID")
 
-            filenames = [",".join(list(filter(None, [filename, process_ppid])))]
+            filenames = [
+                ",".join(
+                    str(value)
+                    for value in (filename, process_ppid)
+                    if value is not None and value != ""
+                )
+            ]
 
         web_files = [
             threat_attribute["Location"]

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the JSON output module."""
 
-import json
 import io
+import json
 import os
 import sys
 import unittest
