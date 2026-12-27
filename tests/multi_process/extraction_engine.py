@@ -10,6 +10,7 @@ import traceback
 import types
 import unittest
 
+from acstore.containers import interface as containers_interface
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
@@ -34,6 +35,59 @@ from plaso.storage.fake import writer as fake_writer
 from plaso.storage.sqlite import writer as sqlite_writer
 
 from tests import test_lib as shared_test_lib
+
+
+class TestFailingMergeExtractionMultiProcessEngine(
+    extraction_engine.ExtractionMultiProcessEngine
+):
+    """Extraction multi-process engine of which every merge check fails."""
+
+    # Number of merge checks after which the task scheduler loop is aborted,
+    # so that the test fails instead of hangs when the loop does not stop.
+    _MAXIMUM_NUMBER_OF_MERGE_CHECKS = 1000
+
+    def __init__(self, fail_extraction_warning=False):
+        """Initializes a test extraction multi-process engine.
+
+        Args:
+          fail_extraction_warning (Optional[bool]): True if producing an
+              extraction warning should fail as well.
+        """
+        super().__init__()
+        self._fail_extraction_warning = fail_extraction_warning
+        self.number_of_merge_checks = 0
+
+    def _MergeTaskStorage(self, storage_writer, session_identifier):
+        """Merges a task storage with the session storage.
+
+        Args:
+          storage_writer (StorageWriter): storage writer for a session storage.
+          session_identifier (str): the identifier of the session.
+
+        Raises:
+          RuntimeError: always.
+        """
+        self.number_of_merge_checks += 1
+        if self.number_of_merge_checks >= self._MAXIMUM_NUMBER_OF_MERGE_CHECKS:
+            self._abort = True
+
+        raise RuntimeError("Unable to check task storage to merge.")
+
+    def _ProduceExtractionWarning(self, storage_writer, message, path_spec):
+        """Produces an extraction warning.
+
+        Args:
+          storage_writer (StorageWriter): storage writer for a session storage.
+          message (str): message of the warning.
+          path_spec (dfvfs.PathSpec): path specification.
+
+        Raises:
+          RuntimeError: if producing an extraction warning should fail.
+        """
+        if self._fail_extraction_warning:
+            raise RuntimeError("Unable to produce extraction warning.")
+
+        super()._ProduceExtractionWarning(storage_writer, message, path_spec)
 
 
 @contextlib.contextmanager
@@ -926,6 +980,123 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             worker_status.status, definitions.STATUS_INDICATOR_NOT_RESPONDING
         )
 
+    def _ProcessEventSourcesWithRepeatingError(self, test_engine):
+        """Processes event sources with an error that repeats on every iteration.
+
+        Args:
+          test_engine (TestFailingMergeExtractionMultiProcessEngine): test
+              extraction multi-process engine.
+
+        Returns:
+          int: number of extraction warnings.
+        """
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "extraction_warning"
+                )
+
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+            )
+
+        return number_of_warnings
+
+    def testInternalProcessEventSourcesWithRepeatingError(self):
+        """Tests the _ProcessEventSources function with a repeating error."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine()
+
+        statuses = []
+        test_engine._status_update_callback = lambda status: statuses.append(
+            status.aborted
+        )
+
+        number_of_warnings = self._ProcessEventSourcesWithRepeatingError(test_engine)
+
+        maximum_number_of_errors = test_engine._MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS
+        self.assertEqual(test_engine.number_of_merge_checks, maximum_number_of_errors)
+        self.assertEqual(number_of_warnings, maximum_number_of_errors)
+        self.assertEqual(test_engine._processing_status.error_path_specs, [])
+        self.assertTrue(test_engine._abort)
+        self.assertTrue(test_engine._processing_status.aborted)
+        self.assertEqual(statuses, [True])
+
+    def testInternalProcessEventSourcesWithRepeatingWarningError(self):
+        """Tests the _ProcessEventSources function with a failing warning."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine(
+            fail_extraction_warning=True
+        )
+
+        number_of_warnings = self._ProcessEventSourcesWithRepeatingError(test_engine)
+
+        maximum_number_of_errors = test_engine._MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS
+        self.assertEqual(test_engine.number_of_merge_checks, maximum_number_of_errors)
+        self.assertEqual(number_of_warnings, 0)
+        self.assertTrue(test_engine._abort)
+        self.assertTrue(test_engine._processing_status.aborted)
+
+    def testInternalProcessEventSourcesWithFailedTaskWarningError(self):
+        """Tests the _ProcessEventSources function with a failing task warning."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine(
+            fail_extraction_warning=True
+        )
+
+        failed_task = tasks.Task()
+        failed_task.path_specs = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/failed"
+            )
+        ]
+        with _PatchAttribute(
+            test_engine._task_manager, "GetFailedTasks", lambda: [failed_task]
+        ):
+            number_of_warnings = self._ProcessEventSourcesWithRepeatingError(
+                test_engine
+            )
+
+        self.assertEqual(number_of_warnings, 0)
+        self.assertTrue(test_engine._abort)
+        self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_IDLE)
+
+    def testInternalTryProduceExtractionWarning(self):
+        """Tests the _TryProduceExtractionWarning function."""
+        # pylint: disable=protected-access
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/failed"
+        )
+
+        # Adding the warning fails since the storage writer is not open.
+        storage_writer = sqlite_writer.SQLiteStorageWriter()
+        test_engine._TryProduceExtractionWarning(
+            storage_writer, "test warning", path_spec
+        )
+
+        self.assertEqual(test_engine._processing_status.error_path_specs, [path_spec])
+
     def testProcessSource(self):
         """Tests the PreprocessSource and ProcessSource functions."""
         test_file_path = self._GetTestFilePath(["ímynd.dd"])
@@ -1245,6 +1416,146 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
         finally:
             storage_writer.Close()
+
+    def testInternalMergeAttributeContainerWithMissingReference(self):
+        """Tests the _MergeAttributeContainer function with a missing reference."""
+        # pylint: disable=protected-access
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/file"
+        )
+        other_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/other_file"
+        )
+
+        task_storage_writer = fake_writer.FakeStorageWriter()
+        task_storage_writer.Open()
+
+        merge_helper = merge_helpers.ExtractionTaskMergeHelper(
+            task_storage_writer, "task"
+        )
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            # The warning has the path specification of a task with a single path
+            # specification.
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task.path_specs = [path_spec]
+
+            event_data = events.EventData()
+            event_data.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="event_data", sequence_number=1
+                )
+            )
+            event_data.SetEventDataStreamIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="event_data_stream", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, event_data
+            )
+
+            # The warning has no path specification if the task has multiple.
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task.path_specs = [path_spec, other_path_spec]
+
+            event_definition = artifacts.WindowsWevtTemplateEvent()
+            event_definition.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_wevt_template_event", sequence_number=1
+                )
+            )
+            event_definition.SetMessageFileIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_file", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, event_definition
+            )
+
+            message_table = artifacts.WindowsEventLogMessageTableArtifact()
+            message_table.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_table", sequence_number=1
+                )
+            )
+            message_table.SetMessageFileIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_file", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_table
+            )
+
+            message_string = artifacts.WindowsEventLogMessageStringArtifact()
+            message_string.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_string", sequence_number=1
+                )
+            )
+            message_string.SetMessageTableIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_table", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_string
+            )
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            number_of_event_definitions = storage_writer.GetNumberOfAttributeContainers(
+                "windows_wevt_template_event"
+            )
+            extraction_warnings = list(
+                storage_writer.GetAttributeContainers("extraction_warning")
+            )
+
+        finally:
+            storage_writer.Close()
+            task_storage_writer.Close()
+
+        self.assertEqual(number_of_event_data, 0)
+        self.assertEqual(number_of_event_definitions, 0)
+        self.assertEqual(len(extraction_warnings), 4)
+
+        expected_message = (
+            "Unable to merge event_data attribute container: event_data.1 since "
+            "corresponding event data stream: event_data_stream.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[0].message, expected_message)
+        self.assertEqual(extraction_warnings[0].path_spec, path_spec)
+
+        expected_message = (
+            "Unable to merge WEVT_TEMPLATE event definition attribute container: "
+            "windows_wevt_template_event.1 since corresponding Windows EventLog "
+            "message file: windows_eventlog_message_file.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[1].message, expected_message)
+        self.assertIsNone(extraction_warnings[1].path_spec)
+
+        expected_message = (
+            "Unable to merge Windows EventLog message table attribute container: "
+            "windows_eventlog_message_table.1 since corresponding Windows EventLog "
+            "message file: windows_eventlog_message_file.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[2].message, expected_message)
+
+        expected_message = (
+            "Unable to merge Windows EventLog message string attribute container: "
+            "windows_eventlog_message_string.1 since corresponding Windows EventLog "
+            "message table: windows_eventlog_message_table.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[3].message, expected_message)
 
     def testInternalMergeTaskStorageEdgeCases(self):
         """Tests _MergeTaskStorage profiler, discard, hold/resume, and errors."""
