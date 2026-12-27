@@ -205,6 +205,42 @@ class TestTaskQueue(plaso_queue.Queue):
         self._items.append(item)
 
 
+class TestSignalAbortTaskQueue(zeromq_queue.ZeroMQRequestConnectQueue):
+    """Task queue for testing that signals a process to abort when opened.
+
+    Attributes:
+      number_of_requests (int): number of times an item was requested.
+      process (MultiProcessBaseProcess): process to signal to abort.
+    """
+
+    def __init__(self, **kwargs):
+        """Initializes a task queue for testing."""
+        super().__init__(**kwargs)
+        self.number_of_requests = 0
+        self.process = None
+
+    def _CreateZMQSocket(self):
+        """Creates a ZeroMQ socket."""
+        # At this point the terminate event does not exist, hence the signal cannot
+        # abort the task queue.
+        self.process.SignalAbort()
+        super()._CreateZMQSocket()
+
+    def _ReceiveItemOnActivity(self, zmq_socket, deserialize=True):
+        """Receives an item, which is a QueueAbort to prevent waiting for a task.
+
+        Args:
+          zmq_socket (zmq.Socket): used to the receive the item.
+          deserialize (Optional[bool]): True if the received item should be
+              deserialized (unpickled), False if it should be discarded.
+
+        Returns:
+          QueueAbort: queue abort.
+        """
+        self.number_of_requests += 1
+        return plaso_queue.QueueAbort()
+
+
 class TestEventExtractionWorker(worker.EventExtractionWorker):
     """Event extraction worker for testing."""
 
@@ -351,10 +387,44 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             test_process = extraction_process.ExtractionWorkerProcess(
                 input_task_queue, configuration, [], [], None, name="TestWorker"
             )
-            test_process._pid = 1
+            test_process._pid = os.getpid()
             test_process._Main()
 
             output_task_queue.Close(abort=True)
+
+            # Test that no task was processed, which would have failed.
+            self.assertFalse(test_process._abort)
+            self.assertEqual(
+                test_process._status, definitions.STATUS_INDICATOR_COMPLETED
+            )
+
+    def testMainWithSignalAbortOnOpen(self):
+        """Tests the _Main function with an abort signal when opening the queue."""
+        input_task_queue = TestSignalAbortTaskQueue(
+            delay_open=True,
+            linger_seconds=0,
+            name="test input task queue",
+            port=5555,
+            timeout_seconds=self._QUEUE_TIMEOUT,
+        )
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                input_task_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+            input_task_queue.process = test_process
+
+            test_process._Main()
+
+            # Prevent an unsent request from blocking the ZeroMQ context.
+            input_task_queue._zmq_socket.close(linger=0)
+
+            self.assertEqual(input_task_queue.number_of_requests, 0)
+            self.assertTrue(input_task_queue._terminate_event.is_set())
+            self.assertEqual(test_process._status, definitions.STATUS_INDICATOR_ABORTED)
 
     def testProcessPathSpec(self):
         """Tests the _ProcessPathSpec function."""
@@ -765,7 +835,7 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             self.assertEqual(fake_queue.close_calls, [True])
 
     def testSignalAbortWithTaskQueue(self):
-        """Tests the SignalAbort function while monitoring the task queue."""
+        """Tests the SignalAbort function with a task queue."""
         input_task_queue = zeromq_queue.ZeroMQRequestConnectQueue(
             delay_open=True,
             linger_seconds=0,
@@ -781,7 +851,24 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
                 input_task_queue, configuration, [], [], None, name="TestWorker"
             )
             test_process._status = definitions.STATUS_INDICATOR_RUNNING
+
+            # Test with a task queue that is not opened.
             test_process.SignalAbort()
+            self.assertTrue(test_process._abort)
+            self.assertIsNone(input_task_queue._terminate_event)
+
+            # Test that a next signal aborts a task queue that was opened since.
+            input_task_queue.Open()
+            try:
+                self.assertFalse(input_task_queue._terminate_event.is_set())
+
+                test_process.SignalAbort()
+                self.assertTrue(input_task_queue._terminate_event.is_set())
+                self.assertIsNone(input_task_queue.PopItem())
+
+            finally:
+                input_task_queue.Close(abort=True)
+                input_task_queue._zmq_socket.close(linger=0)
 
     def testSignalAbortWhileWaitingForTask(self):
         """Tests SIGTERM while the worker is waiting for a task that never comes."""
@@ -826,6 +913,8 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
                 zmq_context.term()
 
             self.assertFalse(is_alive)
+            if os.name != "nt":
+                self.assertEqual(test_process.exitcode, 0)
 
 
 if __name__ == "__main__":
