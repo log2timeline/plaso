@@ -1144,10 +1144,7 @@ class ExtractAndOutputWithPstealTestCase(StorageFileTestCase):
         psteal_options.extend(["-w", output_file_path])
 
         logging_options = self._GetLoggingOptions(
-            "psteal",
-            test_definition.logging_options,
-            temp_directory=temp_directory,
-            test_name=test_definition.name,
+            "psteal", test_definition.logging_options
         )
         profiling_options = self._GetProfilinggOptions(
             test_definition.profiling_options
