@@ -41,7 +41,7 @@ class RecentlyUsedXBELParserTest(test_lib.ParserTestCase):
         parser_mediator = self._CreateParserMediator(storage_writer)
 
         file_object = self._CreateFileObject("recently-used.xbel", data)
-        parser.ParseFileObject(parser_mediator, file_object)
+        parser.Parse(parser_mediator, file_object)
 
         return storage_writer
 
@@ -146,18 +146,22 @@ class RecentlyUsedXBELParserTest(test_lib.ParserTestCase):
             self._XML_HEADER
             + self._XBEL_ROOT_START
             + b'  <bookmark href="file:///home/user/notes.txt" added="bogus"/>\n'
+            b'  <bookmark href="file:///home/user/notes.txt" modified="bogus"/>\n'
+            b'  <bookmark href="file:///home/user/notes.txt" visited="bogus"/>\n'
+            b'  <bookmark href="file:///home/user/notes.txt"/>\n'
             b"</xbel>\n"
         )
-
-        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
-            "event_data"
-        )
-        self.assertEqual(number_of_event_data, 1)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 1)
+        self.assertEqual(number_of_warnings, 3)
+
+        corrupted = [
+            getattr(event_data, "_corrupted")
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(corrupted, [True, True, True, False])
 
         expected_event_values = {
             "added_time": None,
@@ -168,6 +172,16 @@ class RecentlyUsedXBELParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseWithUnsupportedFileSize(self):
+        """Tests the Parse function with a file that is too large."""
+        data = self._XML_HEADER + self._XBEL_ROOT_START + b"</xbel>\n"
+
+        storage_writer = self._ParseData(data.ljust(16 * 1024 * 1024))
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        with self.assertRaises(errors.WrongParser):
+            self._ParseData(data.ljust((16 * 1024 * 1024) + 1))
 
     def testParseWithNonMatchingFormats(self):
         """Tests the Parse function with formats that should not match."""

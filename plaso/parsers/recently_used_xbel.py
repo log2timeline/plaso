@@ -53,6 +53,8 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
 
     _HEADER_READ_SIZE = 512
 
+    _MAXIMUM_FILE_SIZE = 16 * 1024 * 1024
+
     _BOOKMARK_NAMESPACE = "http://www.freedesktop.org/standards/desktop-bookmarks"
 
     _MIME_NAMESPACE = "http://www.freedesktop.org/standards/shared-mime-info"
@@ -67,12 +69,15 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
           name (str): name of the attribute that contains the date and time value.
 
         Returns:
-          dfdatetime.TimeElementsInMicroseconds: date and time value or None if
-              not available or not supported.
+          tuple: containing:
+
+              dfdatetime.TimeElementsInMicroseconds: date and time value or None if
+                  not available or not supported.
+              bool: value to indicate the date and time value was corrupted.
         """
         date_time_string = bookmark_node.get(name)
         if not date_time_string:
-            return None
+            return None, False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
 
@@ -83,9 +88,9 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
                 f"unable to parse {name:s} date and time value: "
                 f"{date_time_string!s} with error: {exception!s}"
             )
-            return None
+            return None, True
 
-        return date_time
+        return date_time, False
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a GTK recently used (recently-used.xbel) file-like object.
@@ -140,21 +145,30 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
                 mime_type = mime_type_node.get("type")
                 break
 
-            event_data = RecentlyUsedXBELEventData()
-            event_data.added_time = self._ParseDateTimeValue(
+            added_time, added_time_corrupted = self._ParseDateTimeValue(
                 parser_mediator, bookmark_node, "added"
             )
-            event_data.applications = applications or None
-            event_data.last_visited_time = self._ParseDateTimeValue(
+            last_visited_time, last_visited_time_corrupted = self._ParseDateTimeValue(
                 parser_mediator, bookmark_node, "visited"
             )
-            event_data.mime_type = mime_type
-            event_data.modification_time = self._ParseDateTimeValue(
+            modification_time, modification_time_corrupted = self._ParseDateTimeValue(
                 parser_mediator, bookmark_node, "modified"
             )
+
+            event_data = RecentlyUsedXBELEventData()
+            event_data.added_time = added_time
+            event_data.applications = applications or None
+            event_data.last_visited_time = last_visited_time
+            event_data.mime_type = mime_type
+            event_data.modification_time = modification_time
             event_data.uri = bookmark_node.get("href")
 
-            parser_mediator.ProduceEventData(event_data)
+            corrupted = (
+                added_time_corrupted
+                or last_visited_time_corrupted
+                or modification_time_corrupted
+            )
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 manager.ParsersManager.RegisterParser(RecentlyUsedXBELParser)
