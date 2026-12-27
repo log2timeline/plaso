@@ -231,9 +231,8 @@ class DSVParser(interface.FileObjectParser):
                 f"does not match the one required by the parser."
             )
 
-        encoding = self._encoding
         if not encoding:
-            encoding = parser_mediator.GetCodePage()
+            encoding = self._encoding or parser_mediator.GetCodePage()
 
         file_object.seek(text_offset, os.SEEK_SET)
 
@@ -303,13 +302,27 @@ class DSVParser(interface.FileObjectParser):
             try:
                 row = next(reader)
 
+                # Remove any restkey sentinel and replace missing-column
+                # sentinels with None so internal sentinels never leak into
+                # parsed event data.
+                row.pop(self._MAGIC_TEST_STRING, None)
+                for key, value in row.items():
+                    if value == self._MAGIC_TEST_STRING:
+                        row[key] = None
+
+                if all(value in (None, "") for value in row.values()):
+                    row_offset = line_reader.tell()
+                    line_number += 1
+                    continue
+
                 self.ParseRow(parser_mediator, row_offset, row)
                 row_offset = line_reader.tell()
+                line_number += 1
 
             except StopIteration:
                 break
 
-            except csv.Error as exception:
+            except (UnicodeDecodeError, csv.Error) as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to parse line: {line_number:d} with error: {exception!s}"
                 )

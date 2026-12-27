@@ -2,8 +2,8 @@
 
 import abc
 import datetime
-import pytz
 
+import pytz
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfvfs.lib import definitions as dfvfs_definitions
 
@@ -32,6 +32,117 @@ class EventFormattingHelper:
         Returns:
           list[str]: output field values.
         """
+
+
+class _FormattedEventValuesCache:
+    """Cache for the message formatter and formatted event values."""
+
+    def __init__(self):
+        """Initializes a formatted event values cache."""
+        super().__init__()
+        self._event_data = None
+        self._event_values = None
+        self._message_formatter = None
+        self._output_mediator = None
+
+    def Get(self, output_mediator, event_data):
+        """Retrieves the cached message formatter and formatted event values.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          event_data (EventData): event data.
+
+        Returns:
+          tuple[EventFormatter, dict[str, object]]: message formatter and
+              formatted event values, or (None, None) if not cached.
+        """
+        if event_data is self._event_data and output_mediator is self._output_mediator:
+            return self._message_formatter, self._event_values
+
+        return None, None
+
+    def Set(self, output_mediator, event_data, message_formatter, event_values):
+        """Caches the message formatter and formatted event values.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          event_data (EventData): event data.
+          message_formatter (EventFormatter): message formatter.
+          event_values (dict[str, object]): formatted event values.
+        """
+        self._event_data = event_data
+        self._event_values = event_values
+        self._message_formatter = message_formatter
+        self._output_mediator = output_mediator
+
+
+class _FormattedFieldValuesCache:
+    """Cache for formatted field values per stored event data."""
+
+    def __init__(self, maximum_number_of_entries=16384):
+        """Initializes a formatted field values cache.
+
+        Args:
+          maximum_number_of_entries (Optional[int]): maximum number of event
+              data entries to cache.
+        """
+        super().__init__()
+        self._event_data = None
+        self._field_values = None
+        self._field_values_per_event_data = {}
+        self._maximum_number_of_entries = maximum_number_of_entries
+        self._output_mediator = None
+
+    def GetFieldValues(self, output_mediator, event_data):
+        """Retrieves the cached field values mapping for an event data.
+
+        Field values are only cached for event data read from storage. The
+        identifier of event data that was not stored is based on id(), which
+        can be reused after the event data has been freed.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          event_data (EventData): event data.
+
+        Returns:
+          dict[str, str]: cached field values mapping for the event data, or
+              None if the event data cannot be cached.
+        """
+        if output_mediator is not self._output_mediator:
+            self._event_data = None
+            self._field_values = None
+            self._field_values_per_event_data = {}
+            self._output_mediator = output_mediator
+
+        if event_data is not self._event_data:
+            self._event_data = event_data
+            self._field_values = None
+
+            event_data_identifier = (
+                event_data.GetIdentifier() if event_data is not None else None
+            )
+            if event_data_identifier and event_data_identifier.sequence_number != id(
+                event_data
+            ):
+                lookup_key = event_data_identifier.CopyToString()
+                if lookup_key:
+                    field_values = self._field_values_per_event_data.get(lookup_key)
+                    if field_values is None:
+                        if (
+                            len(self._field_values_per_event_data)
+                            >= self._maximum_number_of_entries
+                        ):
+                            self._field_values_per_event_data = {}
+
+                        field_values = {}
+                        self._field_values_per_event_data[lookup_key] = field_values
+
+                    self._field_values = field_values
+
+        return self._field_values
 
 
 class FieldFormattingHelper:
@@ -68,12 +179,17 @@ class FieldFormattingHelper:
 
         super().__init__()
         self._callback_functions = {}
-        self._cached_event_data = None
-        self._cached_event_values = None
-        self._cached_message_formatter = None
-        self._cached_output_mediator = None
+        self._event_data_field_names = {
+            field_name
+            for field_name, callback_name in self._FIELD_FORMAT_CALLBACKS.items()
+            if callback_name in self._EVENT_DATA_FIELD_FORMAT_CALLBACKS
+        }
         self._event_data_stream_field_names = event_data_stream.GetAttributeNames()
         self._event_tag_field_names = []
+        self._formatted_event_values_cache = _FormattedEventValuesCache()
+        self._formatted_field_values_cache = _FormattedFieldValuesCache(
+            maximum_number_of_entries=self._MAXIMUM_NUMBER_OF_CACHED_EVENT_DATA
+        )
 
         for field_name, callback_name in self._FIELD_FORMAT_CALLBACKS.items():
             if callback_name == "_FormatTag":
@@ -82,16 +198,6 @@ class FieldFormattingHelper:
                 self._callback_functions[field_name] = getattr(
                     self, callback_name, None
                 )
-
-        self._cached_event_data = None
-        self._cached_field_values = None
-        self._cached_field_values_per_event_data = {}
-        self._cached_output_mediator = None
-        self._event_data_field_names = {
-            field_name
-            for field_name, callback_name in self._FIELD_FORMAT_CALLBACKS.items()
-            if callback_name in self._EVENT_DATA_FIELD_FORMAT_CALLBACKS
-        }
 
     # The field format callback methods require specific arguments hence
     # the check for unused arguments is disabled here.
@@ -157,24 +263,24 @@ class FieldFormattingHelper:
                         [
                             isoformat_string[:19],
                             iso8601_string[19:-6],
-                            isoformat_string[-6:],
+                            isoformat_string[19:],
                         ]
                     )
                 except (OSError, OverflowError, TypeError, ValueError):
                     return "Invalid"
 
         else:
-            if not event.date_time or event.date_time.is_local_time:
-                timestamp = event.timestamp
-            else:
-                timestamp = event.date_time.GetPlasoTimestamp()
-
-            # For now check if event.timestamp is set, to mimic existing behavior of
-            # using 0000-00-00T00:00:00.000000+00:00 for 0 timestamp values
-            if not timestamp:
-                return "0000-00-00T00:00:00.000000+00:00"
-
             try:
+                if not event.date_time or event.date_time.is_local_time:
+                    timestamp = event.timestamp
+                else:
+                    timestamp = event.date_time.GetPlasoTimestamp()
+
+                # For now check if event.timestamp is set, to mimic existing behavior of
+                # using 0000-00-00T00:00:00.000000+00:00 for 0 timestamp values
+                if not timestamp:
+                    return "0000-00-00T00:00:00.000000+00:00"
+
                 # Note that setting tzinfo to None can have unexpected results on
                 # certain platforms.
                 datetime_object = datetime.datetime(
@@ -183,11 +289,7 @@ class FieldFormattingHelper:
 
                 datetime_object = datetime_object.astimezone(output_mediator.time_zone)
 
-                iso8601_string = datetime_object.isoformat()
-                iso8601_string = (
-                    f"{iso8601_string[:19]:s}.{datetime_object.microsecond:06d}"
-                    f"{iso8601_string[-6:]:s}"
-                )
+                iso8601_string = datetime_object.isoformat(timespec="microseconds")
 
             except (OSError, OverflowError, TypeError, ValueError) as exception:
                 iso8601_string = "0000-00-00T00:00:00.000000+00:00"
@@ -515,12 +617,10 @@ class FieldFormattingHelper:
             date_time.GetDateWithTimeOfDay()
         )
         try:
-            # For tzname to work the datetime object must be naive (without
-            # a time zone).
             datetime_object = datetime.datetime(
-                year, month, day_of_month, hours, minutes, seconds
-            )
-            return output_mediator.time_zone.tzname(datetime_object)
+                year, month, day_of_month, hours, minutes, seconds, tzinfo=pytz.UTC
+            ).astimezone(output_mediator.time_zone)
+            return datetime_object.tzname()
 
         except (OverflowError, TypeError, ValueError):
             message = (
@@ -565,9 +665,17 @@ class FieldFormattingHelper:
             "windows:registry:service",
         ):
             value_strings = []
-            for name, data_type, data in sorted(values):
+            for name, data_type, data in sorted(
+                values, key=lambda item: (item[0] or "", item[1] or "")
+            ):
                 name_string = name or "(default)"
-                data_string = data or "(empty)"
+                if data is None or data in ("", b""):
+                    data_string = "(empty)"
+                elif isinstance(data, bytes):
+                    data_size = len(data)
+                    data_string = f"({data_size:d} bytes)"
+                else:
+                    data_string = f"{data!s}"
 
                 value_strings.append(
                     f"{name_string:s}: [{data_type:s}] {data_string:s}"
@@ -595,28 +703,28 @@ class FieldFormattingHelper:
           tuple[EventFormatter, dict[str, object]]: message formatter and
               formatted event values.
         """
-        # TODO: fix cache criteria https://github.com/log2timeline/plaso/issues/5541
-        # if (
-        #     event_data is not self._cached_event_data
-        #     or output_mediator is not self._cached_output_mediator
-        # ):
-        message_formatter = output_mediator.GetMessageFormatter(event_data.data_type)
-        if not message_formatter:
-            logger.warning(
-                f"Using default message formatter for data type: "
-                f"{event_data.data_type:s}"
+        message_formatter, event_values = self._formatted_event_values_cache.Get(
+            output_mediator, event_data
+        )
+        if message_formatter is None:
+            message_formatter = output_mediator.GetMessageFormatter(
+                event_data.data_type
             )
-            message_formatter = self._DEFAULT_MESSAGE_FORMATTER
+            if not message_formatter:
+                logger.warning(
+                    f"Using default message formatter for data type: "
+                    f"{event_data.data_type:s}"
+                )
+                message_formatter = self._DEFAULT_MESSAGE_FORMATTER
 
-        event_values = event_data.CopyToDict()
-        message_formatter.FormatEventValues(output_mediator, event_values)
+            event_values = event_data.CopyToDict()
+            message_formatter.FormatEventValues(output_mediator, event_values)
 
-        self._cached_event_data = event_data
-        self._cached_event_values = event_values
-        self._cached_message_formatter = message_formatter
-        self._cached_output_mediator = output_mediator
+            self._formatted_event_values_cache.Set(
+                output_mediator, event_data, message_formatter, event_values
+            )
 
-        return self._cached_message_formatter, self._cached_event_values
+        return message_formatter, event_values
 
     def _ReportEventError(self, event, event_data, error_message):
         """Reports an event related error.
@@ -628,12 +736,14 @@ class FieldFormattingHelper:
         """
         event_identifier = event.GetIdentifier()
         event_identifier_string = event_identifier.CopyToString()
+        timestamp_desc = getattr(event, "timestamp_desc", None) or "N/A"
+        data_type = getattr(event_data, "data_type", None) or "N/A"
         display_name = getattr(event_data, "display_name", None) or "N/A"
         parser_chain = getattr(event_data, "_parser_chain", None) or "N/A"
 
         logger.error(
             f"Event: {event_identifier_string!s} description: "
-            f"{event.timestamp_desc:s} data type: {event_data.data_type:s} "
+            f"{timestamp_desc:s} data type: {data_type:s} "
             f"display name: {display_name:s} parser chain: {parser_chain:s} with "
             f"error: {error_message:s}"
         )
@@ -666,40 +776,9 @@ class FieldFormattingHelper:
 
         field_values = None
         if field_name in self._event_data_field_names:
-            if output_mediator is not self._cached_output_mediator:
-                self._cached_event_data = None
-                self._cached_field_values_per_event_data = {}
-                self._cached_output_mediator = output_mediator
-
-            # Field values are only cached for event data read from storage. The
-            # identifier of event data that was not stored is based on id(), which
-            # can be reused after the event data has been freed.
-            if event_data is not self._cached_event_data:
-                self._cached_event_data = event_data
-                self._cached_field_values = None
-
-                event_data_identifier = event_data.GetIdentifier()
-                if (
-                    event_data_identifier
-                    and event_data_identifier.sequence_number != id(event_data)
-                ):
-                    lookup_key = event_data_identifier.CopyToString()
-                    self._cached_field_values = (
-                        self._cached_field_values_per_event_data.get(lookup_key)
-                    )
-                    if self._cached_field_values is None:
-                        if (
-                            len(self._cached_field_values_per_event_data)
-                            >= self._MAXIMUM_NUMBER_OF_CACHED_EVENT_DATA
-                        ):
-                            self._cached_field_values_per_event_data = {}
-
-                        self._cached_field_values = {}
-                        self._cached_field_values_per_event_data[lookup_key] = (
-                            self._cached_field_values
-                        )
-
-            field_values = self._cached_field_values
+            field_values = self._formatted_field_values_cache.GetFieldValues(
+                output_mediator, event_data
+            )
             if field_values is not None and field_name in field_values:
                 return field_values[field_name]
 

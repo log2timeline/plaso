@@ -1,5 +1,7 @@
 """SQLite parser plugin for iOS netusage.sqlite database files."""
 
+import math
+
 from plaso.containers import events
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
@@ -120,44 +122,64 @@ class IOSNetusagePlugin(interface.SQLitePlugin):
         ),
     ]
 
-    SCHEMAS = {
-        "ZLIVEROUTEPERF": (
-            "CREATE TABLE ZLIVEROUTEPERF (Z_PK INTEGER PRIMARY KEY, "
-            "Z_ENT INTEGER, Z_OPT INTEGER, ZKIND INTEGER, ZHASNETWORKATTACHMENT "
-            "INTEGER, ZADMINDISABLES FLOAT, ZBYTESIN FLOAT, ZBYTESOUT FLOAT, "
-            "ZCAPTIVITYREDIRECTS FLOAT, ZCERTERRORS FLOAT, ZCONNATTEMPTS FLOAT, "
-            "ZCONNSUCCESSES FLOAT, ZDATASTALLS FLOAT, ZEPOCHS FLOAT, ZFAULTYSTAY "
-            "FLOAT, ZLOWLQMSTAY FLOAT, ZLOWQSTAY FLOAT, ZLQMTRANSITIONCOUNT "
-            "FLOAT, ZOVERALLSTAY FLOAT, ZOVERALLSTAYM2 FLOAT, ZPACKETSIN FLOAT, "
-            "ZPACKETSOUT FLOAT, ZRETXBYTES FLOAT, ZRTTAVG FLOAT, ZRTTMIN FLOAT, "
-            "ZRTTVAR FLOAT, ZRXDUPEBYTES FLOAT, ZRXOOOBYTES FLOAT, ZTIMESTAMP "
-            "TIMESTAMP, ZTOPDOWNLOADRATE FLOAT )"
-        ),
-        "ZNETWORKATTACHMENT": (
-            "CREATE TABLE ZNETWORKATTACHMENT ( Z_PK INTEGER PRIMARY KEY, "
-            "Z_ENT INTEGER, Z_OPT INTEGER, ZATTRS INTEGER, ZISHOTSPOT INTEGER, "
-            "ZISKNOWNGOOD INTEGER, ZISLOWINTERNETDL INTEGER, "
-            "ZISLOWINTERNETUL INTEGER, ZKIND INTEGER, ZWASLASTFAILED INTEGER, "
-            "ZFIRSTTIMESTAMP TIMESTAMP, ZOVERALLSTAYMEAN FLOAT, "
-            "ZOVERALLSTAYVAR FLOAT, ZTIMESTAMP TIMESTAMP, ZVELO FLOAT, "
-            "ZIDENTIFIER VARCHAR, ZSERVICE VARCHAR, ZNETSIGNATURE BLOB )"
-        ),
-        "ZLIVEUSAGE": (
-            "CREATE TABLE ZLIVEUSAGE ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
-            "Z_OPT INTEGER, ZKIND INTEGER, ZMETADATA INTEGER, ZTAG INTEGER, "
-            "ZHASPROCESS INTEGER, Z15_HASPROCESS INTEGER, ZALLFLOWS FLOAT, "
-            "ZBILLCYCLEEND TIMESTAMP, ZJUMBOFLOWS FLOAT, ZTIMESTAMP TIMESTAMP, "
-            "ZWIFIIN FLOAT, ZWIFIOUT FLOAT, ZWIREDIN FLOAT, ZWIREDOUT FLOAT, "
-            "ZWWANIN FLOAT, ZWWANOUT FLOAT, ZXIN FLOAT, ZXOUT FLOAT )"
-        ),
-        "ZPROCESS": (
-            "CREATE TABLE ZPROCESS ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
-            "Z_OPT INTEGER, ZFIRSTTIMESTAMP TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
-            "ZBUNDLENAME VARCHAR, ZPROCNAME VARCHAR )"
-        ),
-    }
+    SCHEMAS = [
+        {
+            "ZLIVEROUTEPERF": (
+                "CREATE TABLE ZLIVEROUTEPERF (Z_PK INTEGER PRIMARY KEY, "
+                "Z_ENT INTEGER, Z_OPT INTEGER, ZKIND INTEGER, ZHASNETWORKATTACHMENT "
+                "INTEGER, ZADMINDISABLES FLOAT, ZBYTESIN FLOAT, ZBYTESOUT FLOAT, "
+                "ZCAPTIVITYREDIRECTS FLOAT, ZCERTERRORS FLOAT, ZCONNATTEMPTS FLOAT, "
+                "ZCONNSUCCESSES FLOAT, ZDATASTALLS FLOAT, ZEPOCHS FLOAT, ZFAULTYSTAY "
+                "FLOAT, ZLOWLQMSTAY FLOAT, ZLOWQSTAY FLOAT, ZLQMTRANSITIONCOUNT "
+                "FLOAT, ZOVERALLSTAY FLOAT, ZOVERALLSTAYM2 FLOAT, ZPACKETSIN FLOAT, "
+                "ZPACKETSOUT FLOAT, ZRETXBYTES FLOAT, ZRTTAVG FLOAT, ZRTTMIN FLOAT, "
+                "ZRTTVAR FLOAT, ZRXDUPEBYTES FLOAT, ZRXOOOBYTES FLOAT, ZTIMESTAMP "
+                "TIMESTAMP, ZTOPDOWNLOADRATE FLOAT )"
+            ),
+            "ZNETWORKATTACHMENT": (
+                "CREATE TABLE ZNETWORKATTACHMENT ( Z_PK INTEGER PRIMARY KEY, "
+                "Z_ENT INTEGER, Z_OPT INTEGER, ZATTRS INTEGER, ZISHOTSPOT INTEGER, "
+                "ZISKNOWNGOOD INTEGER, ZISLOWINTERNETDL INTEGER, "
+                "ZISLOWINTERNETUL INTEGER, ZKIND INTEGER, ZWASLASTFAILED INTEGER, "
+                "ZFIRSTTIMESTAMP TIMESTAMP, ZOVERALLSTAYMEAN FLOAT, "
+                "ZOVERALLSTAYVAR FLOAT, ZTIMESTAMP TIMESTAMP, ZVELO FLOAT, "
+                "ZIDENTIFIER VARCHAR, ZSERVICE VARCHAR, ZNETSIGNATURE BLOB )"
+            ),
+            "ZLIVEUSAGE": (
+                "CREATE TABLE ZLIVEUSAGE ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
+                "Z_OPT INTEGER, ZKIND INTEGER, ZMETADATA INTEGER, ZTAG INTEGER, "
+                "ZHASPROCESS INTEGER, Z15_HASPROCESS INTEGER, ZALLFLOWS FLOAT, "
+                "ZBILLCYCLEEND TIMESTAMP, ZJUMBOFLOWS FLOAT, ZTIMESTAMP TIMESTAMP, "
+                "ZWIFIIN FLOAT, ZWIFIOUT FLOAT, ZWIREDIN FLOAT, ZWIREDOUT FLOAT, "
+                "ZWWANIN FLOAT, ZWWANOUT FLOAT, ZXIN FLOAT, ZXOUT FLOAT )"
+            ),
+            "ZPROCESS": (
+                "CREATE TABLE ZPROCESS ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, "
+                "Z_OPT INTEGER, ZFIRSTTIMESTAMP TIMESTAMP, ZTIMESTAMP TIMESTAMP, "
+                "ZBUNDLENAME VARCHAR, ZPROCNAME VARCHAR )"
+            ),
+        }
+    ]
 
     REQUIRES_SCHEMA_MATCH = False
+
+    @classmethod
+    def _ParseByteCount(cls, value):
+        """Converts a numeric byte count value to an integer.
+
+        Args:
+          value (object): column value.
+
+        Returns:
+          int: integer byte count or None if not a finite number.
+        """
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            return int(value)
+        return None
 
     # pylint: disable=unused-argument
     def ParseNetusageRouteRow(self, parser_mediator, query, row, **unused_kwargs):
@@ -171,9 +193,12 @@ class IOSNetusagePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        bytes_in = self._GetRowValue(query_hash, row, "ZBYTESIN")
+        bytes_out = self._GetRowValue(query_hash, row, "ZBYTESOUT")
+
         event_data = IOSNetusageRouteEventData()
-        event_data.bytes_in = int(self._GetRowValue(query_hash, row, "ZBYTESIN"))
-        event_data.bytes_out = int(self._GetRowValue(query_hash, row, "ZBYTESOUT"))
+        event_data.bytes_in = self._ParseByteCount(bytes_in)
+        event_data.bytes_out = self._ParseByteCount(bytes_out)
         event_data.network_identifier = self._GetRowValue(
             query_hash, row, "ZIDENTIFIER"
         )
@@ -199,19 +224,24 @@ class IOSNetusagePlugin(interface.SQLitePlugin):
         """
         query_hash = hash(query)
 
+        wifi_in = self._GetRowValue(query_hash, row, "ZWIFIIN")
+        wifi_out = self._GetRowValue(query_hash, row, "ZWIFIOUT")
+        wired_in = self._GetRowValue(query_hash, row, "ZWIREDIN")
+        wired_out = self._GetRowValue(query_hash, row, "ZWIREDOUT")
+        wireless_wan_in = self._GetRowValue(query_hash, row, "ZWWANIN")
+        wireless_wan_out = self._GetRowValue(query_hash, row, "ZWWANOUT")
+
         event_data = IOSNetusageProcessEventData()
         event_data.process_name = self._GetRowValue(query_hash, row, "ZPROCNAME")
         event_data.start_time = self._GetCocoaTimeRowValue(
             query_hash, row, "ZTIMESTAMP"
         )
-        event_data.wifi_in = int(self._GetRowValue(query_hash, row, "ZWIFIIN"))
-        event_data.wifi_out = int(self._GetRowValue(query_hash, row, "ZWIFIOUT"))
-        event_data.wired_in = int(self._GetRowValue(query_hash, row, "ZWIREDIN"))
-        event_data.wired_out = int(self._GetRowValue(query_hash, row, "ZWIREDOUT"))
-        event_data.wireless_wan_in = int(self._GetRowValue(query_hash, row, "ZWWANIN"))
-        event_data.wireless_wan_out = int(
-            self._GetRowValue(query_hash, row, "ZWWANOUT")
-        )
+        event_data.wifi_in = self._ParseByteCount(wifi_in)
+        event_data.wifi_out = self._ParseByteCount(wifi_out)
+        event_data.wired_in = self._ParseByteCount(wired_in)
+        event_data.wired_out = self._ParseByteCount(wired_out)
+        event_data.wireless_wan_in = self._ParseByteCount(wireless_wan_in)
+        event_data.wireless_wan_out = self._ParseByteCount(wireless_wan_out)
 
         parser_mediator.ProduceEventData(event_data)
 

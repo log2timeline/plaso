@@ -1,19 +1,67 @@
 #!/usr/bin/env python3
 """Tests for the log2timeline CLI tool."""
 
+import argparse
 import collections
 import os
 import platform
 import unittest
 
-from plaso.containers import events
+from dfvfs.resolver import resolver as dfvfs_resolver
+
+try:
+    import yara
+except ModuleNotFoundError:
+    yara = None
+
 from plaso.cli import log2timeline_tool
+from plaso.cli import views
+from plaso.containers import events
 from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.storage.sqlite import sqlite_file
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
+
+
+class TestLog2TimelineTool(log2timeline_tool.Log2TimelineTool):
+    """Log2TimelineTool for testing."""
+
+    def __init__(self, output_writer=None):
+        """Initializes a CLI tool.
+
+        Args:
+          output_writer (Optional[CLIOutputWriter]): output writer, where None
+              indicates that the stdout output writer should be used.
+        """
+        super().__init__(output_writer=output_writer)
+        self.generate_storage_file_name_override = None
+        self.print_user_warning_calls = []
+        self.wait_user_warning_calls = 0
+
+    def _GenerateStorageFileName(self):
+        """Generates a name for the storage file.
+
+        Returns:
+          str: path of the storage file.
+        """
+        if self.generate_storage_file_name_override is not None:
+            return self.generate_storage_file_name_override
+        return super()._GenerateStorageFileName()
+
+    def _PrintUserWarning(self, warning_text):
+        """Records a user warning without writing to stderr.
+
+        Args:
+          warning_text (str): text used to warn the user.
+        """
+        self.print_user_warning_calls.append(warning_text)
+        self._has_user_warning = True
+
+    def _WaitUserWarning(self):
+        """Records a wait user warning call without sleeping."""
+        self.wait_user_warning_calls += 1
 
 
 class Log2TimelineToolTest(test_lib.CLIToolTestCase):
@@ -143,7 +191,28 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         output = output_writer.ReadOutput()
         self.assertTrue(output.startswith("ERROR: Missing source path.\n\nusage: "))
 
-        # TODO: improve test coverage.
+        # Test UnicodeEncodeError while parsing arguments.
+        def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
+            raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
+
+        original_parse_args = argparse.ArgumentParser.parse_args
+        argparse.ArgumentParser.parse_args = _RaiseUnicodeEncodeError
+        try:
+            result = test_tool.ParseArguments(["--help"])
+        finally:
+            argparse.ArgumentParser.parse_args = original_parse_args
+        self.assertFalse(result)
+        output = output_writer.ReadOutput()
+        self.assertIn("usage:", output)
+
+        # Test successful ParseArguments with ASCII preferred encoding warning.
+        test_tool = TestLog2TimelineTool(output_writer=output_writer)
+        test_tool.preferred_encoding = "ascii"
+        result = test_tool.ParseArguments(["--info"])
+        self.assertTrue(result)
+        self.assertTrue(test_tool.show_info)
+        self.assertEqual(len(test_tool.print_user_warning_calls), 1)
+        self.assertEqual(test_tool.wait_user_warning_calls, 1)
 
     def testParseOptions(self):
         """Tests the ParseOptions function."""
@@ -170,7 +239,10 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
         test_tool.ParseOptions(options)
 
-        self.assertIsNotNone(test_tool._yara_rules_string)
+        if yara:
+            self.assertIsNotNone(test_tool._yara_rules_string)
+        else:
+            self.assertIsNone(test_tool._yara_rules_string)
 
         options = test_lib.TestOptions()
         options.artifact_definitions_path = test_artifacts_path
@@ -186,7 +258,40 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         with self.assertRaises(errors.BadConfigOption):
             test_tool.ParseOptions(options)
 
-        # TODO: improve test coverage.
+        # Test use_markdown with list option.
+        options = test_lib.TestOptions()
+        options.show_info = True
+        options.use_markdown = True
+        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
+        test_tool.ParseOptions(options)
+        self.assertEqual(
+            test_tool._views_format_type, views.ViewsFactory.FORMAT_TYPE_MARKDOWN
+        )
+
+        # Test generated storage filename when storage_file is omitted.
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.source = test_file_path
+        options.status_view_interval = 0.5
+        options.status_view_mode = "none"
+        options.storage_format = definitions.STORAGE_FORMAT_SQLITE
+        options.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
+        test_tool.ParseOptions(options)
+        self.assertTrue(test_tool._storage_file_path.endswith("-testdir.plaso"))
+
+        # Test empty generated storage filename raises BadConfigOption.
+        test_tool = TestLog2TimelineTool(output_writer=output_writer)
+        test_tool.generate_storage_file_name_override = ""
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ParseOptions(options)
+
+        # Test unsupported serializer format raises BadConfigOption.
+        options.storage_file = "storage.plaso"
+        options.serializer_format = "bogus"
+        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
+        with self.assertRaises(errors.BadConfigOption):
+            test_tool.ParseOptions(options)
 
     def testExtractEventsFromSourcesOnDirectory(self):
         """Tests the ExtractEventsFromSources function on a directory."""
@@ -260,6 +365,8 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         """Tests the ExtractEventsFromSources function on BDE image."""
         test_file_path = self._GetTestFilePath(["bdetogo.raw"])
         self._SkipIfPathNotExists(test_file_path)
+
+        dfvfs_resolver.Resolver.key_chain.Empty()
 
         options = self._CreateExtractionOptions(
             test_file_path, password=self._BDE_PASSWORD
