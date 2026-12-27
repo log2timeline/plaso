@@ -413,7 +413,7 @@ plaso.parsers.sqlite\_plugins.windows\_push\_notification module
    :undoc-members:
 
 plaso.parsers.sqlite\_plugins.windows\_search module
-----------------------------------------------------------
+----------------------------------------------------
 
 .. automodule:: plaso.parsers.sqlite_plugins.windows_search
    :members:

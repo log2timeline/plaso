@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the Windows Search index (Windows.db) SQLite database plugin."""
 
+import os
 import sqlite3
+import tempfile
 import unittest
+
+from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.path import factory as path_spec_factory
 
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import windows_search
@@ -100,22 +105,60 @@ class WindowsSearchPluginTest(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 158)
         self.CheckEventData(event_data, expected_event_values)
 
-    def testProcessWithWriteAheadLog(self):
-        """Tests the SQLite parser with a database that has a WAL file."""
+    def testParseWithWriteAheadLog(self):
+        """Tests the SQLite parser with an item that is only stored in the WAL."""
         parser = sqlite.SQLiteParser()
-        storage_writer = self._ParseFile(["windows", "Windows.db"], parser)
 
-        # The SQLite parser parses the database and the database with the WAL
-        # applied separately.
-        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
-            "event_data"
-        )
-        self.assertEqual(number_of_event_data, 536)
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database_path = os.path.join(temporary_directory, "Windows.db")
+
+            database_connection = sqlite3.connect(database_path)
+            try:
+                database_connection.execute("PRAGMA journal_mode = WAL")
+                database_connection.execute(
+                    "CREATE TABLE SystemIndex_1_PropertyStore "
+                    "(WorkId INTEGER, ColumnId INTEGER, Value)"
+                )
+                database_connection.execute(
+                    "CREATE TABLE SystemIndex_1_PropertyStore_Metadata "
+                    "(Id INTEGER, Name TEXT)"
+                )
+                database_connection.execute(
+                    "INSERT INTO SystemIndex_1_PropertyStore_Metadata "
+                    "VALUES (39, 'System.ItemPathDisplay')"
+                )
+                database_connection.execute(
+                    "INSERT INTO SystemIndex_1_PropertyStore "
+                    "VALUES (1, 39, 'C:\\database.txt')"
+                )
+                database_connection.commit()
+                database_connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+                database_connection.execute(
+                    "INSERT INTO SystemIndex_1_PropertyStore "
+                    "VALUES (2, 39, 'C:\\wal.txt')"
+                )
+                database_connection.commit()
+
+                # Note that closing the connection removes the WAL file.
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location=database_path
+                )
+                storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+            finally:
+                database_connection.close()
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+        # The item that is stored in the database is only extracted once.
+        paths = [
+            event_data.path
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(paths, ["C:\\database.txt", "C:\\wal.txt"])
 
     def testParseIndexItemRowWithUnsupportedValues(self):
         """Tests the ParseIndexItemRow function with unsupported values."""
@@ -130,7 +173,7 @@ class WindowsSearchPluginTest(test_lib.SQLitePluginTestCase):
             row = database_connection.execute(
                 "SELECT 1 AS WorkId, X'0102' AS Size, NULL AS IsFolder, "
                 "X'2000000000000000' AS FileAttributes, 1.5 AS DateCreated, "
-                "NULL AS DateAccessed, NULL AS DateModified, NULL AS GatherTime, "
+                "-1 AS DateAccessed, NULL AS DateModified, NULL AS GatherTime, "
                 "NULL AS ContentType, NULL AS ComputerName, NULL AS ItemType, "
                 "NULL AS FileOwner, NULL AS ItemPathDisplay, NULL AS AutoSummary, "
                 "NULL AS Title"
@@ -139,6 +182,7 @@ class WindowsSearchPluginTest(test_lib.SQLitePluginTestCase):
         plugin.ParseIndexItemRow(parser_mediator, query, row)
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.access_time)
         self.assertEqual(event_data.file_attributes, 32)
         self.assertIsNone(event_data.is_folder)
         self.assertIsNone(event_data.size)

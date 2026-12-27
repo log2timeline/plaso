@@ -140,7 +140,7 @@ class WindowsSearchPlugin(interface.SQLitePlugin):
           dfdatetime.Filetime: date and time value or None if not available.
         """
         timestamp = self._GetIntegerValue(query_hash, row, value_name)
-        if not timestamp:
+        if not timestamp or timestamp < 0:
             return None
 
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
