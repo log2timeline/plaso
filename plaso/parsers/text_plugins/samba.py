@@ -160,8 +160,8 @@ class SambaLogTextPlugin(interface.TextPlugin):
         event_data.debug_level = self._GetDecimalValueFromStructure(
             structure, "debug_level"
         )
-        event_data.function_name = (
-            self._GetValueFromStructure(structure, "function_name") or None
+        event_data.function_name = self._GetStringValueFromStructure(
+            structure, "function_name"
         )
         event_data.message_body = message_body or None
         event_data.process_identifier = self._GetDecimalValueFromStructure(
