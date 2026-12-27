@@ -10,6 +10,7 @@ import traceback
 import types
 import unittest
 
+from acstore.containers import interface as containers_interface
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
@@ -1329,6 +1330,146 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
         finally:
             storage_writer.Close()
+
+    def testInternalMergeAttributeContainerWithMissingReference(self):
+        """Tests the _MergeAttributeContainer function with a missing reference."""
+        # pylint: disable=protected-access
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/file"
+        )
+        other_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/other_file"
+        )
+
+        task_storage_writer = fake_writer.FakeStorageWriter()
+        task_storage_writer.Open()
+
+        merge_helper = merge_helpers.ExtractionTaskMergeHelper(
+            task_storage_writer, "task"
+        )
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            # The warning has the path specification of a task with a single path
+            # specification.
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task.path_specs = [path_spec]
+
+            event_data = events.EventData()
+            event_data.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="event_data", sequence_number=1
+                )
+            )
+            event_data.SetEventDataStreamIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="event_data_stream", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, event_data
+            )
+
+            # The warning has no path specification if the task has multiple.
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task.path_specs = [path_spec, other_path_spec]
+
+            event_definition = artifacts.WindowsWevtTemplateEvent()
+            event_definition.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_wevt_template_event", sequence_number=1
+                )
+            )
+            event_definition.SetMessageFileIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_file", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, event_definition
+            )
+
+            message_table = artifacts.WindowsEventLogMessageTableArtifact()
+            message_table.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_table", sequence_number=1
+                )
+            )
+            message_table.SetMessageFileIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_file", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_table
+            )
+
+            message_string = artifacts.WindowsEventLogMessageStringArtifact()
+            message_string.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_string", sequence_number=1
+                )
+            )
+            message_string.SetMessageTableIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_table", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_string
+            )
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            number_of_event_definitions = storage_writer.GetNumberOfAttributeContainers(
+                "windows_wevt_template_event"
+            )
+            extraction_warnings = list(
+                storage_writer.GetAttributeContainers("extraction_warning")
+            )
+
+        finally:
+            storage_writer.Close()
+            task_storage_writer.Close()
+
+        self.assertEqual(number_of_event_data, 0)
+        self.assertEqual(number_of_event_definitions, 0)
+        self.assertEqual(len(extraction_warnings), 4)
+
+        expected_message = (
+            "Unable to merge event_data attribute container: event_data.1 since "
+            "corresponding event data stream: event_data_stream.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[0].message, expected_message)
+        self.assertEqual(extraction_warnings[0].path_spec, path_spec)
+
+        expected_message = (
+            "Unable to merge WEVT_TEMPLATE event definition attribute container: "
+            "windows_wevt_template_event.1 since corresponding Windows EventLog "
+            "message file: windows_eventlog_message_file.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[1].message, expected_message)
+        self.assertIsNone(extraction_warnings[1].path_spec)
+
+        expected_message = (
+            "Unable to merge Windows EventLog message table attribute container: "
+            "windows_eventlog_message_table.1 since corresponding Windows EventLog "
+            "message file: windows_eventlog_message_file.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[2].message, expected_message)
+
+        expected_message = (
+            "Unable to merge Windows EventLog message string attribute container: "
+            "windows_eventlog_message_string.1 since corresponding Windows EventLog "
+            "message table: windows_eventlog_message_table.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[3].message, expected_message)
 
     def testInternalMergeTaskStorageEdgeCases(self):
         """Tests _MergeTaskStorage profiler, discard, hold/resume, and errors."""
