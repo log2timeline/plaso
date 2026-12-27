@@ -356,6 +356,8 @@ class PstealTool(
           BadConfigOption: when a configuration parameter fails validation or the
               storage file does not exist, cannot be read or its storage format or
               format version is not supported.
+          RuntimeError: if the output module cannot write its output, such as when
+              the OpenSearch index cannot be created.
         """
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
             self._storage_file_path

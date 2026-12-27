@@ -456,7 +456,8 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
           OSError: if the storage file cannot be opened with write access.
           RuntimeError: if the storage reader or writer cannot be created, such as
               when the storage file cannot be read or its storage format or format
-              version is not supported.
+              version is not supported, or if the output module cannot write its
+              output, such as when the OpenSearch index cannot be created.
         """
         self._status_view.SetMode(self._status_view_mode)
         self._status_view.SetStatusFile(self._status_view_file)
