@@ -116,7 +116,7 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
         entry_header_map = self._GetDataTypeMap("programscache_entry_header")
         entry_footer_map = self._GetDataTypeMap("programscache_entry_footer")
 
-        sentinel = 0
+        sentinel_value = 0
         if header.format_version != 9:
             context = dtfabric_data_maps.DataTypeMapContext()
 
@@ -136,10 +136,10 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
 
             value_data_offset += context.byte_size
 
-            sentinel = entry_footer.sentinel
+            sentinel_value = entry_footer.sentinel
 
         link_targets = []
-        while sentinel in (0x00, 0x01):
+        while sentinel_value in (0x00, 0x01):
             if value_data_offset >= value_data_size:
                 break
 
@@ -203,7 +203,7 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
 
             value_data_offset += context.byte_size
 
-            sentinel = entry_footer.sentinel
+            sentinel_value = entry_footer.sentinel
 
         # TODO: recover remaining items.
 

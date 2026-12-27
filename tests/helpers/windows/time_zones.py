@@ -25,7 +25,7 @@ class WindowsTimeZonesHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             time_zones.WINDOWS_TIME_ZONES["FLE Standard Time"], "Europe/Kyiv"
         )
-        # typos:disble
+        # typos:disable
         self.assertEqual(
             time_zones.WINDOWS_TIME_ZONES["India Standard Time"], "Asia/Kolkata"
         )
