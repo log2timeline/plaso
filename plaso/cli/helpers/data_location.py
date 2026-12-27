@@ -17,10 +17,6 @@ class DataLocationArgumentsHelper(interface.ArgumentsHelper):
     NAME = "data_location"
     DESCRIPTION = "Data location command line arguments."
 
-    # Preserve the absolute path value of __file__ in case it is changed
-    # at run-time.
-    _PATH = os.path.abspath(__file__)
-
     @classmethod
     def AddArguments(cls, argument_group):
         """Adds command line arguments to an argument group.
@@ -81,10 +77,11 @@ class DataLocationArgumentsHelper(interface.ArgumentsHelper):
                         os.path.join(data_location, "timeliner.yaml")
                     ):
                         data_location = os.path.join("/usr", "local", "share", "plaso")
-                    if not os.path.exists(data_location) or not os.path.isfile(
-                        os.path.join(data_location, "timeliner.yaml")
-                    ):
-                        data_location = None
+
+                if not os.path.exists(data_location) or not os.path.isfile(
+                    os.path.join(data_location, "timeliner.yaml")
+                ):
+                    data_location = None
 
             if data_location:
                 logger.debug(f"Detected data location: {data_location:s}")

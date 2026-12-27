@@ -66,7 +66,7 @@ class MacOSWiFiLogTextPlugin(
     # Regular expressions for known actions.
     _CONNECTED_RE = re.compile(r"Already\sassociated\sto\s(.*)\.\sBailing")
     _WIFI_PARAMETERS_RE = re.compile(
-        r"\[ssid=(.*?), bssid=(.*?), security=(.*?), rssi="
+        r"\[ssid=([^\[\]]*?), bssid=([^,\[\]]*?), security=([^,\[\]]*?), rssi="
     )
 
     _KNOWN_FUNCTIONS = [
