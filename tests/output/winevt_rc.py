@@ -164,7 +164,10 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(
             list(test_helper._message_string_cache.keys()),
-            [(self._LOG_SOURCE, 1, None), (self._PROVIDER_IDENTIFIER, 1, None)],
+            [
+                ("message", self._LOG_SOURCE, 1, None),
+                ("message", self._PROVIDER_IDENTIFIER, 1, None),
+            ],
         )
 
         # Test that an empty message string is not cached.
@@ -181,7 +184,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             list(test_helper._message_string_cache.keys()),
             [
                 ("message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 3, None),
-                (self._LOG_SOURCE, 1, None),
+                ("message", self._LOG_SOURCE, 1, None),
             ],
         )
 
@@ -212,6 +215,26 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 2, None
         )
         self.assertEqual(lookup_result, (True, None))
+
+        # Test that a message string is specific to the lookup type.
+        lookup_result = test_helper._GetCachedMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (False, None))
+
+        test_helper._CacheMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, None, 1, None, "parameter"
+        )
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (True, "parameter"))
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (True, "test"))
 
         # Test that a lookup without a message string is specific to the lookup
         # type and the combination of provider identifier and log source.
