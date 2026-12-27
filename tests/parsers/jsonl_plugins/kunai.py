@@ -514,7 +514,7 @@ class KunaiJSONLPluginTest(test_lib.JSONLPluginTestCase):
         expected_event_values = {
             "command_line": "/tmp/example-binary",
             "data_type": "kunai:execve",
-            "detection_attack": ["T1027.011"],
+            "detection_techniques": ["T1027.011"],
             "detection_iocs": None,
             "detection_rules": ["run.tmpfs"],
             "detection_severity": 2,
@@ -530,7 +530,7 @@ class KunaiJSONLPluginTest(test_lib.JSONLPluginTestCase):
         # Detection of an indicator of compromise in a path.
         expected_event_values = {
             "data_type": "kunai:file_create",
-            "detection_attack": None,
+            "detection_techniques": None,
             "detection_iocs": ["/tmp/example-ioc.txt"],
             "detection_rules": None,
             "detection_severity": 5,
@@ -623,7 +623,7 @@ class KunaiJSONLPluginTest(test_lib.JSONLPluginTestCase):
             ),
             "data": None,
             "data_type": "kunai:mprotect_exec",
-            "detection_attack": ["T1055"],
+            "detection_techniques": ["T1055"],
             "detection_rules": ["heur.mprotect"],
             "detection_severity": 5,
             "detection_tags": ["os:linux"],

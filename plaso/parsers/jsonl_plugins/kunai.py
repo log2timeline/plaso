@@ -23,13 +23,13 @@ class KunaiEventData(events.EventData):
       container_type (str): type of the container the event happened in.
       data (str): JSON serialized event specific data, only set for events without
           a dedicated event data class.
-      detection_attack (list[str]): MITRE ATT&CK techniques of the detection.
       detection_iocs (list[str]): indicators of compromise that matched the event.
       detection_rules (list[str]): names of the detection rules that matched the
           event.
       detection_severity (int): severity of the detection.
       detection_tags (list[str]): tags of the detection rules that matched the
           event.
+      detection_techniques (list[str]): technique identifiers of the detection.
       event_identifier (int): Kunai identifier of the type of event.
       event_name (str): Kunai name of the type of event.
       event_uuid (str): unique identifier of the event.
@@ -73,11 +73,11 @@ class KunaiEventData(events.EventData):
         self.container_name = None
         self.container_type = None
         self.data = None
-        self.detection_attack = None
         self.detection_iocs = None
         self.detection_rules = None
         self.detection_severity = None
         self.detection_tags = None
+        self.detection_techniques = None
         self.event_identifier = None
         self.event_name = None
         self.event_uuid = None
@@ -668,11 +668,11 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         "command_line": ("data", "command_line"),
         "container_name": ("info", "host", "container", "name"),
         "container_type": ("info", "host", "container", "type"),
-        "detection_attack": ("detection", "attack"),
         "detection_iocs": ("detection", "iocs"),
         "detection_rules": ("detection", "rules"),
         "detection_severity": ("detection", "severity"),
         "detection_tags": ("detection", "tags"),
+        "detection_techniques": ("detection", "attack"),
         "event_identifier": ("info", "event", "id"),
         "event_name": ("info", "event", "name"),
         "event_uuid": ("info", "event", "uuid"),
