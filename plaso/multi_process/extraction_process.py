@@ -47,7 +47,6 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         """
         super().__init__(processing_configuration, **kwargs)
         self._abort = False
-        self._buffer_size = 0
         self._current_display_name = ""
         self._extraction_worker = None
         self._file_system_cache = []
@@ -252,7 +251,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     )
                     break
 
-                if isinstance(task, plaso_queue.QueueAbort):
+                if task is None or isinstance(task, plaso_queue.QueueAbort):
                     logger.debug("ConsumeItems exiting, dequeued QueueAbort object.")
                     break
 
@@ -379,37 +378,43 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             task_identifier=task.identifier,
         )
         try:
-            task_storage_writer.AddAttributeContainer(task)
+            try:
+                task_storage_writer.AddAttributeContainer(task)
 
-            # TODO: add support for more task types.
-            for path_spec in task.path_specs:
-                self._ProcessPathSpec(
-                    self._extraction_worker, self._parser_mediator, path_spec
+                # TODO: add support for more task types.
+                for path_spec in task.path_specs:
+                    self._ProcessPathSpec(
+                        self._extraction_worker, self._parser_mediator, path_spec
+                    )
+                    self._number_of_consumed_sources += 1
+
+                    if self._abort:
+                        break
+
+            finally:
+                task.aborted = self._abort
+                try:
+                    task_identifier = task.GetIdentifier()
+                    if (
+                        task_identifier is not None
+                        and task_identifier.sequence_number is not None
+                    ):
+                        task_storage_writer.UpdateAttributeContainer(task)
+                finally:
+                    task_storage_writer.Close()
+                    self._parser_mediator.SetStorageWriter(None)
+
+            try:
+                self._FinalizeTaskStorageWriter(
+                    self._processing_configuration.task_storage_format, task
                 )
-                self._number_of_consumed_sources += 1
-
-                if self._abort:
-                    break
-
+            except OSError as exception:
+                logger.warning(
+                    f"Unable to finalize task storage for task: {task.identifier:s} "
+                    f"with error: {exception!s}"
+                )
         finally:
-            task.aborted = self._abort
-            task_storage_writer.UpdateAttributeContainer(task)
-
-            task_storage_writer.Close()
-
-        self._parser_mediator.SetStorageWriter(None)
-
-        try:
-            self._FinalizeTaskStorageWriter(
-                self._processing_configuration.task_storage_format, task
-            )
-        except OSError as exception:
-            logger.warning(
-                f"Unable to finalize task storage for task: {task.identifier:s} "
-                f"with error: {exception!s}"
-            )
-
-        self._task = None
+            self._task = None
 
         if self._tasks_profiler:
             self._tasks_profiler.Sample(task, "processing_completed")
@@ -423,3 +428,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._extraction_worker.SignalAbort()
         if self._parser_mediator:
             self._parser_mediator.SignalAbort()
+        if self._task_queue:
+            try:
+                self._task_queue.Close(abort=True)
+            except (errors.QueueAlreadyClosed, RuntimeError):
+                pass

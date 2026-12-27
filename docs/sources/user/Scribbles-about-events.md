@@ -160,15 +160,20 @@ which event data originates in an event data stream attribute container
 
 ### Event data state
 
-A parser can indicate the state of the event data it produces. Plaso uses
-the following terms:
+A parser can indicate the state of the event data it produces. Plaso currently
+supports the following states (an event can have both):
 
-* corrupted; the parser encountered a format (edge) case where parsing failed. Note that this can also be related to the parsing configuration, such as the code page, or an edge case the parser cannot handle, such as an UCS-2 string conversion;
-* recovered; the parser recovered the event data outside the regular (allocated) structures of the data format, for example a recovered Windows EventLog (EVT) or Windows XML EventLog (EVTX) record.
+* `corrupted`; the parser encountered a format (edge) case where parsing
+  failed. Note that this can also be related to the parsing configuration, such
+  as the code page, or a technical limitation where the parser cannot handle a
+  valid edge case, such as a UCS-2 string conversion;
+* `recovered`; the parser undertook steps to recover the event data outside the
+  regular (allocated) structures of the data format, for example a recovered
+  Windows EventLog (EVT) or Windows XML EventLog (EVTX) record.
 
-Events of corrupted or recovered event data are tagged with the label
-`corrupted` or `recovered` respectively. These labels can be used in an
-[event filter](Event-filters.md), for example:
+Events of corrupted or recovered event data are automatically tagged with the
+label `corrupted` or `recovered` respectively (or both). These labels can be
+used in an [event filter](Event-filters.md), for example:
 
 ```
 tag contains 'recovered'
@@ -184,3 +189,26 @@ $ pinfo.py --sections warnings timeline.plaso
 
 Parsers set the state with the `corrupted` and `recovered` arguments of the
 `ProduceEventData` method of the [parsers mediator](https://plaso.readthedocs.io/en/latest/sources/api/plaso.parsers.html#module-plaso.parsers.mediator).
+
+#### Proposed event data states and traits
+
+Additional states and traits are being considered to give analysts finer
+distinction between data corruption, incomplete parsing, recovery sources, and
+storage location (for more details see
+[issue #5155](https://github.com/log2timeline/plaso/issues/5155)):
+
+* `dirty`; the source data format indicates that its structures are marked
+  "dirty" (for example, not cleanly closed), such as an Extensible Storage
+  Engine (ESE) database or an Apple System Log (ASL) file;
+* `incomplete`; the parser encountered a format feature or edge case where it
+  could not completely parse the event data—for example an unsupported payload
+  type (`PayloadType` other than `xml` in `windows_push_notification`), an
+  unsupported event type in `ios_app_privacy`, or an unsupported log action in
+  `xchatlog`—distinguishing parser limitations from actual data corruption;
+* `recovered_from_journal` / `recovered_from_log` (or `recovered_from_wal` for
+  SQLite Write-Ahead Logs); the parser recovered the event data outside the
+  regular (allocated) structures of the data format using an accompanying
+  journal or transaction log;
+* `stored_external` / `stored_remote`; the event data refers to a file whose
+  content is stored externally or remotely (such as on a network share or in
+  cloud storage) rather than locally on the analyzed storage media.

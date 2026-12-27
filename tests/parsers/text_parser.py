@@ -63,6 +63,114 @@ class OtherTestTextPlugin(TestTextPlugin):
     NAME = "other_test_text_plugin"
 
 
+class FailingTestTextPlugin(TestTextPlugin):
+    """Text plugin that matches the text and fails during processing."""
+
+    NAME = "failing_test_text_plugin"
+
+    processed = False
+
+    # pylint: disable=arguments-differ
+    def CheckRequiredFormat(self, parser_mediator, text_reader):
+        """Check if the log record has the minimal structure required by the plugin.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          text_reader (EncodedTextReader): text reader.
+
+        Returns:
+          bool: True if this is the correct plugin, False otherwise.
+        """
+        return True
+
+    # pylint: disable=arguments-differ
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Extracts events from a text log file.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          file_object (Optional[dfvfs.FileIO]): a file-like object.
+
+        Raises:
+          RuntimeError: always.
+        """
+        FailingTestTextPlugin.processed = True
+        raise RuntimeError("Unable to process file.")
+
+
+class BroadTestTextPlugin(TestTextPlugin):
+    """Text plugin whose verification matches line 1 but grammar fails later lines."""
+
+    NAME = "broad_test_text_plugin"
+
+    _LINE_STRUCTURES = [
+        (
+            "header",
+            pyparsing.Literal("HEADER") + pyparsing.Suppress(pyparsing.LineEnd()),
+        )
+    ]
+
+    processed = False
+
+    # pylint: disable=arguments-differ
+    def CheckRequiredFormat(self, parser_mediator, text_reader):
+        """Matches files starting with HEADER."""
+        return text_reader.lines.startswith("HEADER")
+
+    # pylint: disable=arguments-differ
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Marks this plugin as processed and fails."""
+        BroadTestTextPlugin.processed = True
+        raise RuntimeError("Broad plugin should not have been selected.")
+
+
+class SpecificTestTextPlugin(TestTextPlugin):
+    """Text plugin whose grammar matches every line of the test log."""
+
+    NAME = "specific_test_text_plugin"
+
+    _LINE_STRUCTURES = [
+        (
+            "header",
+            pyparsing.Literal("HEADER") + pyparsing.Suppress(pyparsing.LineEnd()),
+        ),
+        (
+            "entry",
+            pyparsing.Literal("ENTRY ")
+            + pyparsing.rest_of_line()
+            + pyparsing.Suppress(pyparsing.LineEnd()),
+        ),
+    ]
+
+    processed = False
+
+    # pylint: disable=arguments-differ
+    def CheckRequiredFormat(self, parser_mediator, text_reader):
+        """Matches files starting with HEADER."""
+        return text_reader.lines.startswith("HEADER")
+
+    # pylint: disable=arguments-differ
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Marks this plugin as processed."""
+        SpecificTestTextPlugin.processed = True
+
+
+class SigscanTestTextPlugin(SpecificTestTextPlugin):
+    """Text plugin with VERIFICATION_LITERALS for tie-breaking tests."""
+
+    NAME = "sigscan_test_text_plugin"
+    VERIFICATION_LITERALS = ["HEADER"]
+
+    processed = False
+
+    # pylint: disable=arguments-differ
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Marks this plugin as processed."""
+        SigscanTestTextPlugin.processed = True
+
+
 class EncodedTextReaderTest(test_lib.ParserTestCase):
     """Tests for encoded text reader."""
 
@@ -323,9 +431,175 @@ class TextLogParserTest(test_lib.ParserTestCase):
 
             self.assertEqual(TestTextPlugin.checked_lines, [])
 
+            # Valid UTF-8 file where a multi-byte character straddles the 64 KiB
+            # verification read boundary must still be decoded and checked.
+            TestTextPlugin.checked_lines = []
+            utf8_prefix = b"a" * (text_parser.EncodedTextReader.BUFFER_SIZE - 1)
+            utf8_split_data = utf8_prefix + "\u00e9\n".encode("utf-8")
+            file_object = self._CreateFileObject("utf8_split.log", utf8_split_data)
+
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(parser_mediator, file_object)
+
+            self.assertEqual(len(TestTextPlugin.checked_lines), 2)
+
         finally:
             text_parser.TextLogParser.DeregisterPlugin(OtherTestTextPlugin)
             text_parser.TextLogParser.DeregisterPlugin(TestTextPlugin)
+
+    def testParseFileObjectWithFailingPlugin(self):
+        """Tests ParseFileObject stops after the selected plugin fails."""
+        text_parser.TextLogParser.RegisterPlugins(
+            [FailingTestTextPlugin, OtherTestTextPlugin]
+        )
+
+        try:
+            parser = text_parser.TextLogParser()
+            parser.EnablePlugins([FailingTestTextPlugin.NAME, OtherTestTextPlugin.NAME])
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            TestTextPlugin.checked_lines = []
+            FailingTestTextPlugin.processed = False
+            file_object = self._CreateFileObject("text.log", b"Text log line\n")
+
+            parser.ParseFileObject(parser_mediator, file_object)
+
+            self.assertTrue(FailingTestTextPlugin.processed)
+            self.assertEqual(
+                TestTextPlugin.checked_lines,
+                [(OtherTestTextPlugin.NAME, "Text log line\n")],
+            )
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+        finally:
+            text_parser.TextLogParser.DeregisterPlugin(OtherTestTextPlugin)
+            text_parser.TextLogParser.DeregisterPlugin(FailingTestTextPlugin)
+
+    def testParseFileObjectSelectsBestMatchingPlugin(self):
+        """Tests ParseFileObject scores colliding plugins and picks the best match."""
+        text_parser.TextLogParser.RegisterPlugins(
+            [BroadTestTextPlugin, SpecificTestTextPlugin]
+        )
+
+        try:
+            parser = text_parser.TextLogParser()
+            parser.EnablePlugins(
+                [BroadTestTextPlugin.NAME, SpecificTestTextPlugin.NAME]
+            )
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            BroadTestTextPlugin.processed = False
+            SpecificTestTextPlugin.processed = False
+            file_object = self._CreateFileObject(
+                "sample.log", b"HEADER\nENTRY one\nENTRY two\nENTRY three\n"
+            )
+
+            parser.ParseFileObject(parser_mediator, file_object)
+
+            self.assertFalse(BroadTestTextPlugin.processed)
+            self.assertTrue(SpecificTestTextPlugin.processed)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+        finally:
+            text_parser.TextLogParser.DeregisterPlugin(SpecificTestTextPlugin)
+            text_parser.TextLogParser.DeregisterPlugin(BroadTestTextPlugin)
+
+    def testParseFileObjectPrefersSigscanPluginOnTie(self):
+        """Tests ParseFileObject prefers a sigscan-matched plugin on a score tie."""
+        text_parser.TextLogParser.RegisterPlugins(
+            [SpecificTestTextPlugin, SigscanTestTextPlugin]
+        )
+
+        try:
+            parser = text_parser.TextLogParser()
+            parser.EnablePlugins(
+                [SpecificTestTextPlugin.NAME, SigscanTestTextPlugin.NAME]
+            )
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            SpecificTestTextPlugin.processed = False
+            SigscanTestTextPlugin.processed = False
+            file_object = self._CreateFileObject("sample.log", b"HEADER\nENTRY one\n")
+
+            parser.ParseFileObject(parser_mediator, file_object)
+
+            self.assertFalse(SpecificTestTextPlugin.processed)
+            self.assertTrue(SigscanTestTextPlugin.processed)
+
+        finally:
+            text_parser.TextLogParser.DeregisterPlugin(SigscanTestTextPlugin)
+            text_parser.TextLogParser.DeregisterPlugin(SpecificTestTextPlugin)
+
+    def testParseFileObjectDisambiguatesOverlappingPlugins(self):
+        """Tests ParseFileObject disambiguates overlapping real plugins."""
+        parser = text_parser.TextLogParser()
+        parser.EnablePlugins(["syslog_traditional", "santa", "mac_securityd"])
+
+        storage_writer = self._ParseFile(["santa_newsyslog.log"], parser)
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertGreater(len(event_data_list), 0)
+        self.assertTrue(
+            all(
+                event_data.data_type.startswith("santa:")
+                for event_data in event_data_list
+            )
+        )
+
+        storage_writer = self._ParseFile(["security.log"], parser)
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertGreater(len(event_data_list), 0)
+        self.assertTrue(
+            all(
+                event_data.data_type == "macos:securityd_log:entry"
+                for event_data in event_data_list
+            )
+        )
+
+    def testParseFileObjectFullBufferTrimmingDuringScoring(self):
+        """Tests ParseFileObject trims an incomplete final line when scoring."""
+        text_parser.TextLogParser.RegisterPlugins(
+            [BroadTestTextPlugin, SpecificTestTextPlugin]
+        )
+
+        try:
+            parser = text_parser.TextLogParser()
+            parser.EnablePlugins(
+                [BroadTestTextPlugin.NAME, SpecificTestTextPlugin.NAME]
+            )
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            BroadTestTextPlugin.processed = False
+            SpecificTestTextPlugin.processed = False
+            entry_line = b"ENTRY " + (b"x" * 93) + b"\n"
+            # Build a buffer larger than BUFFER_SIZE so the 64 KiB sample ends
+            # mid-line.
+            file_data = b"HEADER\n" + (entry_line * 700)
+            file_object = self._CreateFileObject("large_sample.log", file_data)
+
+            parser.ParseFileObject(parser_mediator, file_object)
+
+            self.assertFalse(BroadTestTextPlugin.processed)
+            self.assertTrue(SpecificTestTextPlugin.processed)
+
+        finally:
+            text_parser.TextLogParser.DeregisterPlugin(SpecificTestTextPlugin)
+            text_parser.TextLogParser.DeregisterPlugin(BroadTestTextPlugin)
 
 
 if __name__ == "__main__":

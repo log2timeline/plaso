@@ -49,8 +49,11 @@ class EncodedTextReader:
         Returns:
           str: line read from the lines buffer.
         """
-        if not self.lines:
+        while "\n" not in self.lines:
+            previous_lines_size = self.lines_size
             self.ReadLines()
+            if self.lines_size == previous_lines_size:
+                break
 
         line, separator, self.lines = self.lines.partition("\n")
         self.lines_size -= len(line) + len(separator)
@@ -169,6 +172,39 @@ class TextLogParser(interface.FileObjectParser):
         """
         return bool(self._NON_TEXT_CHARACTERS.intersection(set(text)))
 
+    def _TrimIncompleteUTF8(self, data):
+        """Trims a trailing incomplete UTF-8 sequence split by a buffer boundary.
+
+        Args:
+          data (bytes): encoded byte buffer.
+
+        Returns:
+          bytes: buffer without a trailing incomplete UTF-8 multibyte sequence.
+        """
+        trim_offset = len(data)
+        continuation_bytes = 0
+        while (
+            trim_offset > 0
+            and continuation_bytes < 3
+            and (data[trim_offset - 1] & 0xC0) == 0x80
+        ):
+            trim_offset -= 1
+            continuation_bytes += 1
+
+        if trim_offset > 0:
+            lead_byte = data[trim_offset - 1]
+            expected_length = 1
+            if (lead_byte & 0xE0) == 0xC0:
+                expected_length = 2
+            elif (lead_byte & 0xF0) == 0xE0:
+                expected_length = 3
+            elif (lead_byte & 0xF8) == 0xF0:
+                expected_length = 4
+            if expected_length > 1 and continuation_bytes + 1 < expected_length:
+                return data[: trim_offset - 1]
+
+        return data
+
     def _CreateFormatScanner(self, parser_mediator):
         """Creates a signature scanner for required format check.
 
@@ -205,6 +241,59 @@ class TextLogParser(interface.FileObjectParser):
         if self._plugin_name_per_format_identifier:
             self._format_scanner = scanner_object
 
+    def _SelectBestPlugin(
+        self,
+        matching_plugins,
+        text_reader,
+        is_full_buffer,
+        plugins_with_matching_literals,
+    ):
+        """Selects the best matching plugin from a list of candidates.
+
+        When multiple plugins pass CheckRequiredFormat on the same decoded
+        sample, each candidate's line grammar is dry-run over the sample to
+        pick the plugin that parses the sample most cleanly.
+
+        Args:
+          matching_plugins (list[TextPlugin]): plugins whose CheckRequiredFormat
+              returned True, ordered with sigscan-matched plugins first.
+          text_reader (EncodedTextReader): text reader containing the decoded
+              sample.
+          is_full_buffer (bool): True if the sample filled the read buffer and
+              may end mid-line.
+          plugins_with_matching_literals (set[str]): names of plugins whose
+              verification literals matched the raw buffer.
+
+        Returns:
+          TextPlugin: best matching plugin.
+        """
+        if len(matching_plugins) == 1:
+            return matching_plugins[0]
+
+        sample_text = text_reader.lines
+        if is_full_buffer:
+            last_newline_offset = sample_text.rfind("\n")
+            if last_newline_offset != -1:
+                sample_text = sample_text[: last_newline_offset + 1]
+
+        best_plugin = matching_plugins[0]
+        best_score = None
+        for plugin in matching_plugins:
+            matched_records, failed_lines, matched_characters = plugin.ScoreText(
+                sample_text
+            )
+            score = (
+                matched_records - failed_lines,
+                matched_records,
+                matched_characters,
+                plugin.NAME in plugins_with_matching_literals,
+            )
+            if best_score is None or score > best_score:
+                best_score = score
+                best_plugin = plugin
+
+        return best_plugin
+
     def EnablePlugins(self, plugin_includes):
         """Enables parser plugins.
 
@@ -226,10 +315,7 @@ class TextLogParser(interface.FileObjectParser):
                 self._default_plugin = plugin_class()
                 continue
 
-            if (
-                plugin_includes != self.ALL_PLUGINS
-                and plugin_name not in plugin_includes
-            ):
+            if "*" not in plugin_includes and plugin_name not in plugin_includes:
                 continue
 
             plugin_object = plugin_class()
@@ -280,6 +366,7 @@ class TextLogParser(interface.FileObjectParser):
             finally:
                 parser_mediator.SampleFormatCheckStopTiming("text_format_scanner")
 
+        is_full_buffer = len(encoded_data_buffer) == EncodedTextReader.BUFFER_SIZE
         matching_plugin = False
         for encoding, plugins in self._plugins_per_encoding.items():
             if parser_mediator.abort:
@@ -288,9 +375,22 @@ class TextLogParser(interface.FileObjectParser):
             if encoding == "default":
                 encoding = parser_mediator.GetCodePage()
 
-            text_reader = None
-
+            sigscan_plugins = []
+            non_sigscan_plugins = []
             for plugin in plugins:
+                if plugin.NAME in plugins_with_matching_literals:
+                    sigscan_plugins.append(plugin)
+                elif plugin.NAME in self._non_sigscan_plugin_names:
+                    non_sigscan_plugins.append(plugin)
+
+            candidate_plugins = sigscan_plugins + non_sigscan_plugins
+            if not candidate_plugins:
+                continue
+
+            text_reader = None
+            matching_plugins = []
+
+            for plugin in candidate_plugins:
                 if parser_mediator.abort:
                     break
 
@@ -303,27 +403,28 @@ class TextLogParser(interface.FileObjectParser):
                         f"Checking required format of: {plugin.NAME:s} in encoding: "
                         f"{encoding:s}"
                     )
-                    result = False
-                    if (
-                        plugin.NAME in plugins_with_matching_literals
-                        or plugin.NAME in self._non_sigscan_plugin_names
-                    ):
-                        if not text_reader:
-                            encoded_data_file_object.seek(0, os.SEEK_SET)
-                            encoded_text_reader = EncodedTextReader(
-                                encoded_data_file_object, encoding=encoding
-                            )
-                            encoded_text_reader.ReadLines()
-                            text_reader = encoded_text_reader
+                    if not text_reader:
+                        decoding_buffer = encoded_data_buffer
+                        normalized_encoding = encoding.lower().replace("_", "-")
+                        if is_full_buffer and normalized_encoding in (
+                            "utf-8",
+                            "utf8",
+                        ):
+                            decoding_buffer = self._TrimIncompleteUTF8(decoding_buffer)
 
-                            # TODO: check if this works with xchatscrollback log.
-                            if self._ContainsBinary(text_reader.lines):
-                                logger.debug("Detected binary format")
-                                break
-
-                        result = plugin.CheckRequiredFormat(
-                            parser_mediator, text_reader
+                        decoding_file_object = io.BytesIO(decoding_buffer)
+                        encoded_text_reader = EncodedTextReader(
+                            decoding_file_object, encoding=encoding
                         )
+                        encoded_text_reader.ReadLines()
+                        text_reader = encoded_text_reader
+
+                        # TODO: check if this works with xchatscrollback log.
+                        if self._ContainsBinary(text_reader.lines):
+                            logger.debug("Detected binary format")
+                            break
+
+                    result = plugin.CheckRequiredFormat(parser_mediator, text_reader)
 
                 except UnicodeDecodeError:
                     logger.debug(
@@ -341,31 +442,36 @@ class TextLogParser(interface.FileObjectParser):
                     parser_mediator.SampleFormatCheckStopTiming(profiling_name)
 
                 if result:
-                    matching_plugin = True
+                    matching_plugins.append(plugin)
 
-                    parser_mediator.SampleStartTiming(profiling_name)
+            if matching_plugins and not parser_mediator.abort:
+                matching_plugin = True
+                selected_plugin = self._SelectBestPlugin(
+                    matching_plugins,
+                    text_reader,
+                    is_full_buffer,
+                    plugins_with_matching_literals,
+                )
 
-                    try:
-                        plugin.UpdateChainAndProcess(
-                            parser_mediator, file_object=file_object
-                        )
-                    except Exception as exception:  # pylint: disable=broad-except
-                        parser_mediator.ProduceWarning(
-                            f"plugin: {plugin.NAME:s} unable to parse text file with "
-                            f"error: {exception!s}"
-                        )
-                        continue
+                profiling_name = "/".join([self.NAME, selected_plugin.NAME])
+                parser_mediator.SampleStartTiming(profiling_name)
 
-                    finally:
-                        parser_mediator.SampleStopTiming(profiling_name)
-
-                    if hasattr(plugin, "GetDateLessLogHelper"):
-                        date_less_log_helper = plugin.GetDateLessLogHelper()
+                try:
+                    selected_plugin.UpdateChainAndProcess(
+                        parser_mediator, file_object=file_object
+                    )
+                except Exception as exception:  # pylint: disable=broad-except
+                    parser_mediator.ProduceWarning(
+                        f"plugin: {selected_plugin.NAME:s} unable to parse text file "
+                        f"with error: {exception!s}"
+                    )
+                else:
+                    if hasattr(selected_plugin, "GetDateLessLogHelper"):
+                        date_less_log_helper = selected_plugin.GetDateLessLogHelper()
                         parser_mediator.AddDateLessLogHelper(date_less_log_helper)
+                finally:
+                    parser_mediator.SampleStopTiming(profiling_name)
 
-                    break
-
-            if matching_plugin:
                 break
 
         if not matching_plugin:
