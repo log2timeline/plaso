@@ -503,12 +503,9 @@ class TextPlugin(plugins.BasePlugin):
             offset = 0
             lines_skipped_in_chunk = 0
             matched = False
+            limit_reached = False
 
-            while (
-                offset < lines_size
-                and skipped_lines < self._MAXIMUM_RESYNC_LINES
-                and not parser_mediator.abort
-            ):
+            while offset < lines_size and not parser_mediator.abort:
                 if (
                     not at_eof
                     and offset > 0
@@ -533,6 +530,10 @@ class TextPlugin(plugins.BasePlugin):
                     except pyparsing.ParseBaseException:
                         pass
 
+                if skipped_lines >= self._MAXIMUM_RESYNC_LINES:
+                    limit_reached = True
+                    break
+
                 if line_end < 0:
                     text_reader.ReadLine()
                     skipped_lines += 1
@@ -552,11 +553,11 @@ class TextPlugin(plugins.BasePlugin):
             if matched or parser_mediator.abort:
                 return True
 
+            if limit_reached:
+                return False
+
             if at_eof and not text_reader.lines:
                 return True
-
-            if skipped_lines >= self._MAXIMUM_RESYNC_LINES:
-                return False
 
         return True
 

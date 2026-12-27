@@ -29,19 +29,20 @@ class _FakeTextReader:
 
 
 class _FailOnSecondReadTextReader(text_parser.EncodedTextReader):
-    """Encoded text reader that raises UnicodeDecodeError on the second read."""
+    """Encoded text reader that raises UnicodeDecodeError on a configured read."""
 
-    def __init__(self, file_object, encoding="utf-8"):
+    def __init__(self, file_object, fail_on_read=2, encoding="utf-8"):
         """Initializes a test text reader."""
         super().__init__(file_object, encoding=encoding)
+        self._fail_on_read = fail_on_read
         self._read_count = 0
 
     def ReadLines(self):
-        """Reads lines on the first call and raises UnicodeDecodeError after."""
+        """Reads lines until the configured call and raises UnicodeDecodeError."""
         self._read_count += 1
-        if self._read_count == 1:
-            return super().ReadLines()
-        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        if self._read_count >= self._fail_on_read:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return super().ReadLines()
 
 
 class _FailingGrammar:
@@ -198,23 +199,6 @@ class _SmallCapResyncTestTextPlugin(_ResyncTestTextPlugin):
     """Text plugin with a small per-resync line cap for testing."""
 
     _MAXIMUM_RESYNC_LINES = 10
-
-
-class _FailOnSecondReadTextReaderWithResync(text_parser.EncodedTextReader):
-    """Encoded text reader that raises UnicodeDecodeError on a configured read."""
-
-    def __init__(self, file_object, fail_on_read=2, encoding="utf-8"):
-        """Initializes a test text reader."""
-        super().__init__(file_object, encoding=encoding)
-        self._fail_on_read = fail_on_read
-        self._read_count = 0
-
-    def ReadLines(self):
-        """Raises UnicodeDecodeError on the configured read call."""
-        self._read_count += 1
-        if self._read_count == self._fail_on_read:
-            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
-        return super().ReadLines()
 
 
 class _AbortOnSkipTextReader(text_parser.EncodedTextReader):
@@ -1025,9 +1009,9 @@ class TextPluginTest(test_lib.ParserTestCase):
 
     def testParseLinesWithMaximumResyncLines(self):
         """Tests _ParseLines aborting when a single resync exceeds the line cap."""
-        # 21 consecutive failures + 9 skipped lines (< 10 cap) recovers.
+        # 21 consecutive failures + 10 skipped lines (at 10 cap) recovers.
         lines = ["record 1"]
-        lines.extend(["unsupported"] * 30)
+        lines.extend(["unsupported"] * 31)
         lines.append("record 2")
 
         plugin, warning_messages = self._ProcessResyncLines(
@@ -1040,13 +1024,13 @@ class TextPluginTest(test_lib.ParserTestCase):
             warning_messages[21],
             (
                 "more than 20 consecutive failures to parse lines, unable to "
-                "parse lines: 2 to 31."
+                "parse lines: 2 to 32."
             ),
         )
 
-        # 21 consecutive failures + 10 skipped lines (hits 10 cap) aborts.
+        # 21 consecutive failures + 11 skipped lines (exceeds 10 cap) aborts.
         lines = ["record 1"]
-        lines.extend(["unsupported"] * 31)
+        lines.extend(["unsupported"] * 32)
         lines.append("record 2")
 
         plugin, warning_messages = self._ProcessResyncLines(
@@ -1115,7 +1099,7 @@ class TextPluginTest(test_lib.ParserTestCase):
 
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
-        text_reader = _FailOnSecondReadTextReaderWithResync(
+        text_reader = _FailOnSecondReadTextReader(
             io.BytesIO(data), fail_on_read=3, encoding="utf-8"
         )
         plugin = _ResyncTestTextPlugin()
