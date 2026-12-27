@@ -246,10 +246,11 @@ class MacOSWiFiLogTextPlugin(
         event_data.added_time = self._ParseTimeElements(time_elements_structure)
         event_data.agent = self._GetValueFromStructure(structure, "agent")
         event_data.function = self._GetValueFromStructure(structure, "function")
-        event_data.text = self._GetStringValueFromStructure(structure, "text")
+
+        text = self._GetStringValueFromStructure(structure, "text")
 
         self._event_data = event_data
-        self._text_lines = [event_data.text] if event_data.text else []
+        self._text_lines = [text] if text else []
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
