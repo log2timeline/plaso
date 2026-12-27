@@ -62,6 +62,16 @@ class OpenSearchTimesketchOutputArgumentsHelper(interface.ArgumentsHelper):
         opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
             options, output_module
         )
+        timeline_identifier_option = getattr(options, "timeline_identifier", None)
+        if isinstance(timeline_identifier_option, str):
+            try:
+                options.timeline_identifier = int(timeline_identifier_option.strip())
+            except ValueError as exception:
+                raise errors.BadConfigOption(
+                    f"Unsupported option: timeline_identifier integer type required: "
+                    f"{exception!s}"
+                )
+
         timeline_identifier = cls._ParseNumericOption(
             options,
             "timeline_identifier",

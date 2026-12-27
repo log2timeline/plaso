@@ -49,14 +49,14 @@ class IOSKikPlugin(interface.SQLitePlugin):
         "ZKIKMESSAGE": frozenset(
             ["Z_PK", "ZRECEIVEDTIMESTAMP", "ZSTATE", "ZTYPE", "ZBODY", "ZUSER"]
         ),
-        "ZKIKUSER": frozenset(["ZUSERNAME", "ZDISPLAYNAME", "ZEXTRA"]),
+        "ZKIKUSER": frozenset(["Z_PK", "ZUSERNAME", "ZDISPLAYNAME"]),
     }
 
     QUERIES = [
         (
             "SELECT a.Z_PK AS id, b.ZUSERNAME, b.ZDISPLAYNAME,"
             "a.ZRECEIVEDTIMESTAMP, a.ZSTATE, a.ZTYPE, a.ZBODY "
-            "FROM ZKIKMESSAGE a JOIN ZKIKUSER b ON b.ZEXTRA = a.ZUSER",
+            "FROM ZKIKMESSAGE a LEFT JOIN ZKIKUSER b ON b.Z_PK = a.ZUSER",
             "ParseMessageRow",
         )
     ]

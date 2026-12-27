@@ -52,6 +52,15 @@ class Filter:
             return codecs.decode(value, "utf8", "ignore")
         return value
 
+    def GetTimestampBounds(self):
+        """Retrieves the bounds of the timestamps of the events that can match.
+
+        Returns:
+          tuple[int, int]: inclusive lower and upper bound of the timestamps of
+              the events that can match the filter, where None represents no bound.
+        """
+        return None, None
+
     @abc.abstractmethod
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
@@ -72,6 +81,27 @@ class AndFilter(Filter):
 
     Note that if no conditions are passed, all objects will pass.
     """
+
+    def GetTimestampBounds(self):
+        """Retrieves the bounds of the timestamps of the events that can match.
+
+        Returns:
+          tuple[int, int]: inclusive lower and upper bound of the timestamps of
+              the events that can match the filter, where None represents no bound.
+        """
+        lower_bound = None
+        upper_bound = None
+        for sub_filter in self.args:
+            sub_lower_bound, sub_upper_bound = sub_filter.GetTimestampBounds()
+            if sub_lower_bound is not None:
+                if lower_bound is None or sub_lower_bound > lower_bound:
+                    lower_bound = sub_lower_bound
+
+            if sub_upper_bound is not None:
+                if upper_bound is None or sub_upper_bound < upper_bound:
+                    upper_bound = sub_upper_bound
+
+        return lower_bound, upper_bound
 
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
@@ -207,6 +237,11 @@ class GenericBinaryOperator(BinaryOperator):
     # Attributes that are stored in the event attribute container.
     _EVENT_ATTRIBUTE_NAMES = frozenset(["timestamp", "timestamp_desc"])
 
+    # Whether the operator bounds the timestamp of matching events from below
+    # or above, when used to compare the timestamp attribute.
+    _BOUNDS_TIMESTAMP_FROM_BELOW = False
+    _BOUNDS_TIMESTAMP_FROM_ABOVE = False
+
     _UNSUPPORTED_ATTRIBUTE_NAMES = frozenset(
         ["message", "parser", "source", "source_long", "source_short", "sourcetype"]
     )
@@ -221,6 +256,12 @@ class GenericBinaryOperator(BinaryOperator):
         self._bool_value = True
         self._event_data_stream = None
         self._event_data_stream_attribute_names = frozenset()
+
+        if self.left_operand in self._UNSUPPORTED_ATTRIBUTE_NAMES:
+            logger.warning(
+                f"Expansion of {self.left_operand:s} in event filter no longer "
+                f"supported"
+            )
 
     @abc.abstractmethod
     def _CompareValue(self, event_value, filter_value):
@@ -269,12 +310,6 @@ class GenericBinaryOperator(BinaryOperator):
         Returns:
           object: attribute value or None if not available.
         """
-        if attribute_name in self._UNSUPPORTED_ATTRIBUTE_NAMES:
-            logger.warning(
-                f"Expansion of {attribute_name:s} in event filter no longer "
-                f"supported"
-            )
-
         if attribute_name in self._EVENT_ATTRIBUTE_NAMES:
             attribute_value = getattr(event, attribute_name, None)
             if attribute_value is not None:
@@ -306,6 +341,40 @@ class GenericBinaryOperator(BinaryOperator):
 
         return attribute_value
 
+    def GetTimestampBounds(self):
+        """Retrieves the bounds of the timestamps of the events that can match.
+
+        Returns:
+          tuple[int, int]: inclusive lower and upper bound of the timestamps of
+              the events that can match the filter, where None represents no bound.
+        """
+        if (
+            self.left_operand != "timestamp"
+            or not self._bool_value
+            or not isinstance(self.right_operand, dfdatetime_interface.DateTimeValues)
+        ):
+            return None, None
+
+        try:
+            timestamp = self.right_operand.GetPlasoTimestamp()
+        except ValueError:
+            timestamp = None
+
+        if timestamp is None:
+            return None, None
+
+        # The comparison of date and time values is not limited to microsecond
+        # precision, hence the bounds are widened by 1 microsecond.
+        lower_bound = None
+        if self._BOUNDS_TIMESTAMP_FROM_BELOW:
+            lower_bound = timestamp - 1
+
+        upper_bound = None
+        if self._BOUNDS_TIMESTAMP_FROM_ABOVE:
+            upper_bound = timestamp + 1
+
+        return lower_bound, upper_bound
+
     def FlipBool(self):
         """Negates the internal boolean value attribute."""
         logger.debug("Negative matching.")
@@ -334,6 +403,9 @@ class GenericBinaryOperator(BinaryOperator):
 
 class EqualsOperator(GenericBinaryOperator):
     """Equals (==) operator."""
+
+    _BOUNDS_TIMESTAMP_FROM_BELOW = True
+    _BOUNDS_TIMESTAMP_FROM_ABOVE = True
 
     def _CompareValue(self, event_value, filter_value):
         """Compares if two values are equal.
@@ -367,6 +439,8 @@ class NotEqualsOperator(GenericBinaryOperator):
 class LessThanOperator(GenericBinaryOperator):
     """Less than (<) operator."""
 
+    _BOUNDS_TIMESTAMP_FROM_ABOVE = True
+
     def _CompareValue(self, event_value, filter_value):
         """Compares if the event value is less than the second.
 
@@ -377,11 +451,16 @@ class LessThanOperator(GenericBinaryOperator):
         Returns:
           bool: True if the event value is less than the second, False otherwise.
         """
-        return event_value < filter_value
+        try:
+            return event_value < filter_value
+        except TypeError:
+            return False
 
 
 class LessEqualOperator(GenericBinaryOperator):
     """Less than or equals (<=) operator."""
+
+    _BOUNDS_TIMESTAMP_FROM_ABOVE = True
 
     def _CompareValue(self, event_value, filter_value):
         """Compares if the event value is less than or equals the second.
@@ -394,11 +473,16 @@ class LessEqualOperator(GenericBinaryOperator):
           bool: True if the event value is than or equals the second, False
               otherwise.
         """
-        return event_value <= filter_value
+        try:
+            return event_value <= filter_value
+        except TypeError:
+            return False
 
 
 class GreaterThanOperator(GenericBinaryOperator):
     """Greater than (>) operator."""
+
+    _BOUNDS_TIMESTAMP_FROM_BELOW = True
 
     def _CompareValue(self, event_value, filter_value):
         """Compares if the event value is greater than the second.
@@ -410,11 +494,16 @@ class GreaterThanOperator(GenericBinaryOperator):
         Returns:
           bool: True if the event value is greater than the second, False otherwise.
         """
-        return event_value > filter_value
+        try:
+            return event_value > filter_value
+        except TypeError:
+            return False
 
 
 class GreaterEqualOperator(GenericBinaryOperator):
     """Greater than or equals (>=) operator."""
+
+    _BOUNDS_TIMESTAMP_FROM_BELOW = True
 
     def _CompareValue(self, event_value, filter_value):
         """Compares if the event value is greater than or equals the second.
@@ -427,7 +516,10 @@ class GreaterEqualOperator(GenericBinaryOperator):
           bool: True if the event value is greater than or equals the second, False
               otherwise.
         """
-        return event_value >= filter_value
+        try:
+            return event_value >= filter_value
+        except TypeError:
+            return False
 
 
 class Contains(GenericBinaryOperator):
@@ -453,6 +545,13 @@ class Contains(GenericBinaryOperator):
             if isinstance(event_value, str):
                 return filter_value.lower() in event_value.lower()
 
+            if isinstance(event_value, (list, tuple)) and isinstance(filter_value, str):
+                filter_value_lower = filter_value.lower()
+                return any(
+                    isinstance(value, str) and filter_value_lower in value.lower()
+                    for value in event_value
+                )
+
             return filter_value in event_value
         except (AttributeError, TypeError):
             return False
@@ -475,8 +574,11 @@ class InSet(GenericBinaryOperator):
         Returns:
           bool: True if the event value is part of the second, False otherwise.
         """
-        if event_value in filter_value:
-            return True
+        try:
+            if event_value in filter_value:
+                return True
+        except TypeError:
+            pass
 
         # event_value might be an iterable
         # first we need to skip strings or we'll do silly things
@@ -484,10 +586,12 @@ class InSet(GenericBinaryOperator):
             return False
 
         try:
+            has_values = False
             for value in event_value:
+                has_values = True
                 if value not in filter_value:
                     return False
-            return True
+            return has_values
         except TypeError:
             return False
 
@@ -520,7 +624,7 @@ class Regexp(GenericBinaryOperator):
         try:
             expression = self._CopyValueToString(self.right_operand)
             compiled_re = re.compile(expression, re.DOTALL)
-        except re.error:
+        except (re.error, TypeError):
             raise ValueError(
                 f'Regular expression "{self.right_operand!s}" is malformed.'
             )

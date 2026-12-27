@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """CLI arguments helper related functions and classes for testing."""
 
 from plaso.cli.helpers import interface

@@ -345,7 +345,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         manager = task_manager.TaskManager()
 
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
-        task.path_spec = "test_path_spec"
+        task.path_specs = ["test_path_spec"]
 
         # Simulate the original task's worker terminating.
         manager._AbandonQueuedTasks()
@@ -370,7 +370,54 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         failed_tasks = manager.GetFailedTasks()
         self.assertEqual(len(failed_tasks), 1)
-        self.assertEqual(failed_tasks[0].path_spec, "test_path_spec")
+        self.assertEqual(failed_tasks[0].path_specs, ["test_path_spec"])
+
+    def testCreateRetryTaskWithMultiplePathSpecs(self):
+        """Tests the CreateRetryTask function with multiple path specifications."""
+        manager = task_manager.TaskManager()
+
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        task.path_specs = ["test_path_spec1", "test_path_spec2", "test_path_spec3"]
+
+        manager._AbandonQueuedTasks()
+
+        self.assertTrue(manager.HasPendingTasks())
+
+        # The abandoned task is retried as one retry task per path specification.
+        retry_tasks = []
+        retry_task = manager.CreateRetryTask()
+        while retry_task:
+            retry_tasks.append(retry_task)
+            retry_task = manager.CreateRetryTask()
+
+        self.assertEqual(
+            [retry_task.path_specs for retry_task in retry_tasks],
+            [["test_path_spec1"], ["test_path_spec2"], ["test_path_spec3"]],
+        )
+        for retry_task in retry_tasks:
+            self.assertEqual(retry_task.number_of_retries, 1)
+
+        self.assertEqual(len(manager._tasks_queued), 3)
+        self.assertEqual(manager._total_number_of_tasks, 4)
+
+        result = manager.CheckTaskToMerge(task)
+        self.assertFalse(result)
+
+        # Only the path specification that keeps failing is reported as failed.
+        retry_tasks[0].storage_file_size = 10
+        manager.UpdateTaskAsPendingMerge(retry_tasks[0])
+
+        retry_tasks[2].storage_file_size = 10
+        manager.UpdateTaskAsPendingMerge(retry_tasks[2])
+
+        retry_task = retry_tasks[1]
+        while retry_task:
+            manager._AbandonQueuedTasks()
+            retry_task = manager.CreateRetryTask()
+
+        failed_tasks = manager.GetFailedTasks()
+        self.assertEqual(len(failed_tasks), 1)
+        self.assertEqual(failed_tasks[0].path_specs, ["test_path_spec2"])
 
     def testCreateTask(self):
         """Tests the CreateTask function."""
@@ -1134,6 +1181,29 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         result = manager.CheckTaskToMerge(retry_task)
         self.assertTrue(result)
+
+    def testGetTaskPendingMergeEqualPriorityDoesNotPreempt(self):
+        """Tests that an equal-priority task does not preempt an active merge."""
+        manager = task_manager.TaskManager()
+
+        current_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        current_task.merge_priority = 50
+        current_task.storage_file_size = 50
+
+        pending_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        pending_task.storage_file_size = 50
+        manager.UpdateTaskAsPendingMerge(pending_task)
+
+        # Equal priority must not preempt current_task.
+        self.assertIsNone(manager.GetTaskPendingMerge(current_task))
+
+        # Strictly higher priority (directory weight -1 < 50) preempts current_task.
+        high_priority_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        high_priority_task.file_entry_type = dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY
+        high_priority_task.storage_file_size = 200
+        manager.UpdateTaskAsPendingMerge(high_priority_task)
+
+        self.assertIs(manager.GetTaskPendingMerge(current_task), high_priority_task)
 
 
 if __name__ == "__main__":

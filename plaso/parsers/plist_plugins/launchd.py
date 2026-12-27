@@ -9,8 +9,8 @@ class MacOSLaunchdEventData(events.EventData):
     """MacOS launchd event data.
 
     Attributes:
-      name (str): name.
       group_name (str): name of the group.
+      name (str): name.
       program (str): program and arguments.
       username (str): username.
     """
@@ -85,7 +85,17 @@ class MacOSLaunchdPlistPlugin(interface.PlistPlugin):
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
         program = top_level.get("Program")
+        if not isinstance(program, str):
+            program = None
+
         program_arguments = top_level.get("ProgramArguments")
+        if isinstance(program_arguments, list):
+            program_arguments = [
+                argument for argument in program_arguments if isinstance(argument, str)
+            ]
+        else:
+            program_arguments = None
+
         if not (program or program_arguments):
             return
         if program and program_arguments:
