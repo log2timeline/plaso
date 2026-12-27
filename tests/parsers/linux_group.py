@@ -68,7 +68,7 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
             "data_type": "linux:group:entry",
             "group_identifier": 4,
             "group_name": "adm",
-            "members": ["syslog", "labadmin"],
+            "members": "syslog, labadmin",
         }
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
@@ -121,7 +121,7 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
             "data_type": "linux:group:entry",
             "group_identifier": 80,
             "group_name": "admin",
-            "members": ["root", "carol"],
+            "members": "root, carol",
         }
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
@@ -155,7 +155,7 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
         event_data = list(storage_writer.GetAttributeContainers("event_data"))
         self.assertEqual(len(event_data), 2)
         self.assertEqual(event_data[1].group_name, "staff")
-        self.assertEqual(event_data[1].members, members)
+        self.assertEqual(event_data[1].members, ", ".join(members))
 
         # Check that the line number of the next line is correct.
         warning_messages = [
@@ -215,6 +215,10 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
         # Check a file with a group identifier that is not a number.
         with self.assertRaises(errors.WrongParser):
             self._ParseData(b"root:x:-:\n")
+
+        # Check a file with a group identifier with too many digits.
+        with self.assertRaises(errors.WrongParser):
+            self._ParseData(b"".join([b"root:x:", b"9" * 5000, b":\n"]))
 
         # Check a file with a line with white space and 3 colons.
         with self.assertRaises(errors.WrongParser):

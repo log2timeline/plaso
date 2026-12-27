@@ -18,7 +18,7 @@ class LinuxGroupEventData(events.EventData):
     Attributes:
       group_identifier (int): group identifier (GID).
       group_name (str): name of the group.
-      members (list[str]): names of the users that are member of the group.
+      members (str): comma separated names of the users that are member of the group.
     """
 
     DATA_TYPE = "linux:group:entry"
@@ -38,6 +38,9 @@ class LinuxGroupParser(interface.FileObjectParser):
     DATA_FORMAT = "Group database (/etc/group) file"
 
     FILTERS = frozenset([interface.FileNameFileEntryFilter("group")])
+
+    # A group identifier is a 32-bit integer.
+    _MAXIMUM_NUMBER_OF_IDENTIFIER_DIGITS = 10
 
     # The maximum number of comment lines before the first entry, for example
     # MacOS stores a description of the file in comment lines.
@@ -73,13 +76,19 @@ class LinuxGroupParser(interface.FileObjectParser):
 
         # Note that MacOS uses negative group identifiers, such as -2 for nobody.
         digits = group_identifier.removeprefix("-")
-        if not digits.isascii() or not digits.isdigit():
+        if (
+            not digits.isascii()
+            or not digits.isdigit()
+            or len(digits) > self._MAXIMUM_NUMBER_OF_IDENTIFIER_DIGITS
+        ):
             raise errors.ParseError("unsupported group identifier in entry.")
 
         event_data = LinuxGroupEventData()
         event_data.group_identifier = int(group_identifier, 10)
         event_data.group_name = group_name
-        event_data.members = [member for member in members.split(",") if member] or None
+        event_data.members = (
+            ", ".join([member for member in members.split(",") if member]) or None
+        )
 
         return event_data
 
