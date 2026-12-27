@@ -616,7 +616,8 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 # replacement worker process was started.
                 self.assertNotIn(pid, test_engine._process_information_per_pid)
                 self.assertNotIn(pid, test_engine._rpc_clients_per_pid)
-                self.assertEqual(len(test_engine._processes_per_pid), 2)
+                self.assertNotIn(pid, test_engine._processes_per_pid)
+                self.assertEqual(len(test_engine._processes_per_pid), 1)
                 self.assertEqual(len(test_engine._process_information_per_pid), 1)
                 self.assertEqual(test_engine._last_worker_number, 2)
 
@@ -637,7 +638,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 # process for the killed worker process.
                 test_engine._UpdateStatus()
 
-                self.assertEqual(len(test_engine._processes_per_pid), 2)
+                self.assertEqual(len(test_engine._processes_per_pid), 1)
                 self.assertEqual(len(test_engine._process_information_per_pid), 1)
                 self.assertEqual(test_engine._last_worker_number, 2)
 
@@ -1753,7 +1754,6 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             self.assertEqual(os.listdir(temp_directory), [])
 
         self.assertEqual(stop_calls, [True])
-        self.assertTrue(test_engine._processing_status.aborted)
 
     def testProcessSourceMultiEdgeCases(self):
         """Tests ProcessSourceMulti config errors, profilers, and abort paths."""

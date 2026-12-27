@@ -1,6 +1,5 @@
 """The task-based multi-process processing extraction engine."""
 
-import collections
 import heapq
 import logging
 import multiprocessing
@@ -206,10 +205,8 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             worker_timeout = definitions.DEFAULT_WORKER_TIMEOUT
 
         super().__init__()
-        self._data_types_counter = collections.Counter()
         self._enable_sigsegv_handler = False
         self._event_data_timeliner = None
-        self._extraction_worker = None
         self._file_system_cache = []
         self._maximum_number_of_containers = 50
         self._maximum_number_of_tasks = maximum_number_of_tasks
@@ -717,7 +714,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     self._PrepareMergeTaskStorage(self._task_storage_format, task)
                     self._task_manager.UpdateTaskAsPendingMerge(task)
 
-            except KeyError as exception:
+            except (KeyError, OSError, ValueError) as exception:
                 logger.error(
                     f"Unable to retrieve task: {task_identifier:s} to prepare it to "
                     f"be merged with error: {exception!s}."
@@ -902,7 +899,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         Args:
           storage_writer (StorageWriter): storage writer for a session storage.
           message (str): message of the warning.
-          path_spec (dfvfs.PathSpec): path specification or None if not available.
+          path_spec (dfvfs.PathSpec): path specification.
 
         Raises:
           RuntimeError: when storage writer is not set.
@@ -1390,8 +1387,6 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         Raises:
           BadConfigOption: if an invalid collection filter was specified or if
               the preferred time zone is invalid.
-          Exception: if an unexpected error occurred while processing the source,
-              which is raised after the worker processes have been stopped.
         """
         self._enable_sigsegv_handler = enable_sigsegv_handler
         self._system_configurations = system_configurations
@@ -1479,20 +1474,27 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         self._StartStatusUpdateThread()
 
-        processing_exception = None
+        completed = False
         try:
             self._ProcessSource(
                 storage_writer, session_identifier, file_system_path_specs
             )
-
-        # An unexpected exception aborts processing, so that the worker processes
-        # and task queue are stopped and the process does not hang on exit.
-        except Exception as exception:  # pylint: disable=broad-except
-            logger.error(f"Unable to process source with error: {exception!s}")
-            processing_exception = exception
-            self._abort = True
-
+            completed = True
         finally:
+            if not completed:
+                self._abort = True
+
+            # Close any open task merge helpers before stopping task storage.
+            if self._task_merge_helper:
+                self._task_merge_helper.Close()
+                self._task_merge_helper = None
+                self._merge_task = None
+
+            if self._task_merge_helper_on_hold:
+                self._task_merge_helper_on_hold.Close()
+                self._task_merge_helper_on_hold = None
+                self._merge_task_on_hold = None
+
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
@@ -1506,31 +1508,33 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             self._task_manager.StopProfiling()
             self._StopProfiling()
 
-        try:
-            self._StopExtractionProcesses(abort=self._abort)
+            try:
+                self._StopExtractionProcesses(abort=self._abort)
 
-        except KeyboardInterrupt:
-            self._AbortKill()
+            except KeyboardInterrupt:
+                self._AbortKill()
 
-            # The abort can leave the main process unresponsive due to incorrectly
-            # finalized IPC.
-            self._KillProcess(os.getpid())
+                # The abort can leave the main process unresponsive due to incorrectly
+                # finalized IPC.
+                self._KillProcess(os.getpid())
 
-        # The task queue should be closed by _StopExtractionProcesses, this close is a
-        # failsafe.
-        self._task_queue.Close(abort=True)
+            # The task queue should be closed by _StopExtractionProcesses, this close is
+            # a failsafe.
+            self._task_queue.Close(abort=True)
 
-        if self._processing_status.error_path_specs:
-            task_storage_abort = True
-        else:
-            task_storage_abort = self._abort
+            if self._processing_status.error_path_specs:
+                task_storage_abort = True
+            else:
+                task_storage_abort = self._abort
 
-        try:
-            self._StopTaskStorage(
-                self._task_storage_format, session_identifier, abort=task_storage_abort
-            )
-        except OSError as exception:
-            logger.error(f"Unable to stop task storage with error: {exception!s}")
+            try:
+                self._StopTaskStorage(
+                    self._task_storage_format,
+                    session_identifier,
+                    abort=task_storage_abort,
+                )
+            except OSError as exception:
+                logger.error(f"Unable to stop task storage with error: {exception!s}")
 
         if self._abort:
             logger.debug("Processing aborted.")
@@ -1551,8 +1555,5 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._system_configurations = None
         self._task_storage_format = None
         self._windows_event_log_providers = None
-
-        if processing_exception:
-            raise processing_exception
 
         return self._processing_status

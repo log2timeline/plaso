@@ -20,6 +20,7 @@ class RedisStorageReader(reader.StorageReader):
         super().__init__()
         self._store = redis_store.RedisAttributeContainerStore()
         self._store.Open(
+            read_only=True,
             redis_client=redis_client,
             session_identifier=session_identifier,
             task_identifier=task_identifier,

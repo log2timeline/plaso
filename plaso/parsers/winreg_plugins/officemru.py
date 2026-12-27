@@ -121,10 +121,15 @@ class OfficeMRUPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             # Ignore any value that is empty or that does not contain a string.
-            if not registry_value.data or not registry_value.DataIsString():
+            if not registry_value.DataIsString():
                 continue
 
-            value_string = registry_value.GetDataAsObject()
+            value_string = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if not value_string:
+                continue
+
             values = self._RE_VALUE_DATA.findall(value_string)
 
             # Values will contain a list containing a tuple containing 2 values.

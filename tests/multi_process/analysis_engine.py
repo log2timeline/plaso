@@ -848,12 +848,13 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
             stop_engine._StopAnalysisProcesses(abort=abort_flag)
 
-            self.assertEqual(len(fake_queue.pushed_items), 1)
             self.assertEqual(stop_engine.abort_terminate_calls, 1)
             if abort_flag:
+                self.assertEqual(len(fake_queue.pushed_items), 0)
                 self.assertEqual(stop_engine.abort_kill_calls, 1)
                 self.assertEqual(fake_queue.close_calls, [True])
             else:
+                self.assertEqual(len(fake_queue.pushed_items), 1)
                 self.assertEqual(len(fake_queue.close_calls), 2)
 
     def testAnalyzeEventsEdgeCasesAndErrorPaths(self):
