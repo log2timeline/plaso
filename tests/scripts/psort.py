@@ -61,6 +61,10 @@ class TestPsortTool:
         if self.check_outdated_exception is not None:
             raise self.check_outdated_exception
 
+    def Close(self):
+        """Closes any output module opened by the tool."""
+        return
+
     def GetVersionInformation(self):
         """Retrieves version information.
 

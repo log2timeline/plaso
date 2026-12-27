@@ -4,6 +4,7 @@
 
 import abc
 import argparse
+import concurrent.futures
 import configparser
 import difflib
 import hashlib
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 # Since os.path.abspath() uses the current working directory (cwd)
 # os.path.abspath(__file__) will point to a different location if
@@ -72,22 +74,39 @@ class TestCase:
         self._test_sources_path = test_sources_path
         self._tools_path = tools_path
 
-    def _GetLoggingOptions(self, command, logging_options):
+    def _GetLoggingOptions(
+        self, command, logging_options, temp_directory=None, test_name=None
+    ):
         """Determines the logging options.
 
         Args:
           command (str): command the logging options are for.
           logging_options (list[str]): logging options from the test definition.
+          temp_directory (Optional[str]): path of a temporary directory to place
+              a per-test log file when no log file option is configured.
+          test_name (Optional[str]): name of the test definition.
 
         Returns:
-          [str]: logging options.
+          list[str]: logging options.
         """
-        return [
+        options = [
             option.replace("%command%", command).replace(
                 "%results%", self._test_results_path
             )
             for option in logging_options
         ]
+        if (
+            temp_directory
+            and test_name
+            and not any(
+                option.startswith(("--logfile", "--log_file", "--log-file"))
+                for option in options
+            )
+        ):
+            log_file = os.path.join(temp_directory, f"{test_name:s}-{command:s}.log.gz")
+            options.extend(["--log-file", log_file])
+
+        return options
 
     def _GetProfilinggOptions(self, profiling_options):
         """Determines the profiling options.
@@ -163,6 +182,7 @@ class TestCase:
 class TestCasesManager:
     """Test cases manager."""
 
+    _lock = threading.Lock()
     _test_case_classes = {}
     _test_case_objects = {}
 
@@ -210,25 +230,26 @@ class TestCasesManager:
           TestCase: test case or None if not available.
         """
         name = name.lower()
-        if name not in cls._test_case_objects:
-            test_case_object = None
+        with cls._lock:
+            if name not in cls._test_case_objects:
+                test_case_object = None
 
-            if name in cls._test_case_classes:
-                test_case_class = cls._test_case_classes[name]
-                test_case_object = test_case_class(
-                    tools_path,
-                    test_sources_path,
-                    test_references_path,
-                    test_results_path,
-                    debug_output=debug_output,
-                )
+                if name in cls._test_case_classes:
+                    test_case_class = cls._test_case_classes[name]
+                    test_case_object = test_case_class(
+                        tools_path,
+                        test_sources_path,
+                        test_references_path,
+                        test_results_path,
+                        debug_output=debug_output,
+                    )
 
-            if not test_case_object:
-                return None
+                if not test_case_object:
+                    return None
 
-            cls._test_case_objects[name] = test_case_object
+                cls._test_case_objects[name] = test_case_object
 
-        return cls._test_case_objects[name]
+            return cls._test_case_objects[name]
 
     @classmethod
     def RegisterTestCase(cls, test_case_class):
@@ -483,18 +504,37 @@ class TestLauncher:
             for test_definition in test_definition_reader.Read(file_object):
                 self._test_definitions.append(test_definition)
 
-    def RunTests(self):
+    def RunTests(self, number_of_jobs=1):
         """Runs the tests.
+
+        Args:
+          number_of_jobs (Optional[int]): number of test cases to run in
+              parallel.
 
         Returns:
           list[str]: names of the failed tests.
         """
         # TODO: set up test environment
 
+        if number_of_jobs <= 1 or len(self._test_definitions) <= 1:
+            failed_tests = []
+            for test_definition in self._test_definitions:
+                if not self._RunTest(test_definition):
+                    failed_tests.append(test_definition.name)
+
+            return failed_tests
+
         failed_tests = []
-        for test_definition in self._test_definitions:
-            if not self._RunTest(test_definition):
-                failed_tests.append(test_definition.name)
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=number_of_jobs
+        ) as executor:
+            futures = [
+                (test_definition.name, executor.submit(self._RunTest, test_definition))
+                for test_definition in self._test_definitions
+            ]
+            for test_name, future in futures:
+                if not future.result():
+                    failed_tests.append(test_name)
 
         return failed_tests
 
@@ -726,7 +766,10 @@ class StorageFileTestCase(TestCase):
             output_options.append(output_filter)
 
         logging_options = self._GetLoggingOptions(
-            "psort", test_definition.logging_options
+            "psort",
+            test_definition.logging_options,
+            temp_directory=temp_directory,
+            test_name=test_definition.name,
         )
         profiling_options = self._GetProfilinggOptions(
             test_definition.profiling_options
@@ -865,7 +908,10 @@ class ExtractAndOutputTestCase(StorageFileTestCase):
             extract_options.extend(["--yara-rules", yara_rules_path])
 
         logging_options = self._GetLoggingOptions(
-            "log2timeline", test_definition.logging_options
+            "log2timeline",
+            test_definition.logging_options,
+            temp_directory=temp_directory,
+            test_name=test_definition.name,
         )
         profiling_options = self._GetProfilinggOptions(
             test_definition.profiling_options
@@ -1626,7 +1672,10 @@ class ImageExportTestCase(TestCase):
         output_options = ["-w", exported_files_path]
 
         logging_options = self._GetLoggingOptions(
-            "image_export", test_definition.logging_options
+            "image_export",
+            test_definition.logging_options,
+            temp_directory=temp_directory,
+            test_name=test_definition.name,
         )
         profiling_options = self._GetProfilinggOptions(
             test_definition.profiling_options
@@ -2164,6 +2213,16 @@ def Main():
         "-h", "--help", action="help", help="show this help message and exit."
     )
     argument_parser.add_argument(
+        "-j",
+        "--jobs",
+        action="store",
+        metavar="NUMBER",
+        dest="number_of_jobs",
+        type=int,
+        default=1,
+        help="The number of test cases to run in parallel.",
+    )
+    argument_parser.add_argument(
         "--references-directory",
         "--references_directory",
         action="store",
@@ -2206,6 +2265,11 @@ def Main():
         help="The location of the plaso scripts directory.",
     )
     options = argument_parser.parse_args()
+
+    if options.number_of_jobs < 1:
+        print(f"Unsupported number of jobs: {options.number_of_jobs:d}")
+        print("")
+        return 1
 
     if not options.config_file:
         options.config_file = os.path.dirname(__file__)
@@ -2267,7 +2331,7 @@ def Main():
     )
     test_launcher.ReadDefinitions(options.config_file)
 
-    failed_tests = test_launcher.RunTests()
+    failed_tests = test_launcher.RunTests(number_of_jobs=options.number_of_jobs)
     if failed_tests:
         print("Failed tests:")
         for failed_test in failed_tests:

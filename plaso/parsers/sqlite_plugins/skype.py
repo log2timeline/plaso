@@ -589,7 +589,11 @@ class SkypePlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if not timestamp:
+        if (
+            not isinstance(timestamp, int)
+            or isinstance(timestamp, bool)
+            or not timestamp
+        ):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -653,16 +657,19 @@ class SkypePlugin(interface.SQLitePlugin):
 
         try:
             aux = guid
-            if aux:
+            if isinstance(aux, str) and aux:
                 aux_list = aux.split("-")
                 src_aux = aux_list[0]
                 dst_aux = aux_list[1]
+            elif aux:
+                src_aux = f"Unknown [{aux!s}]"
+                dst_aux = f"Unknown [{aux!s}]"
             else:
                 src_aux = "Unknown [no GUID]"
                 dst_aux = "Unknown [no GUID]"
         except IndexError:
-            src_aux = f"Unknown [{guid:s}]"
-            dst_aux = f"Unknown [{guid:s}]"
+            src_aux = f"Unknown [{guid!s}]"
+            dst_aux = f"Unknown [{guid!s}]"
 
         if is_incoming == 0:
             user_start_call = True

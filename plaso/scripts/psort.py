@@ -99,6 +99,9 @@ def Main():
         logging.warning(exception)
         return 1
 
+    finally:
+        tool.Close()
+
     return 0
 
 

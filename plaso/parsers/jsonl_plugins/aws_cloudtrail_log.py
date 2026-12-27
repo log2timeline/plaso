@@ -68,7 +68,7 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
               bool: value to indicate the date and time string was corrupted.
         """
         date_time_string = self._GetJSONValue(json_dict, name)
-        if not date_time_string:
+        if date_time_string is None:
             return None, False
 
         if not isinstance(date_time_string, str):
@@ -121,7 +121,7 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
         )
         try:
             cloud_trail_event_json = json.loads(cloud_trail_event)
-        except (json_decoder.JSONDecodeError, TypeError) as exception:
+        except (RecursionError, json_decoder.JSONDecodeError, TypeError) as exception:
             parser_mediator.ProduceWarning(
                 f"Unable to decode CloudTrail event with error: {exception!s}"
             )
@@ -137,12 +137,20 @@ class AWSCloudTrailLogJSONLPlugin(interface.JSONLPlugin):
         if not isinstance(user_identity_json, dict):
             user_identity_json = {}
 
+        account_identifier = self._GetJSONValue(user_identity_json, "accountId")
+        if account_identifier is None:
+            account_identifier = self._GetJSONValue(
+                cloud_trail_event_json, "recipientAccountId"
+            )
+        if account_identifier is None:
+            account_identifier = self._GetJSONValue(cloud_trail_event_json, "accountId")
+
         event_data = AWSCloudTrailEventData()
         event_data.access_key = self._GetJSONValue(json_dict, "AccessKeyId")
-        event_data.account_identifier = self._GetJSONValue(
-            cloud_trail_event_json, "accountId"
+        event_data.account_identifier = account_identifier
+        event_data.cloud_trail_event = (
+            cloud_trail_event if isinstance(cloud_trail_event, str) else None
         )
-        event_data.cloud_trail_event = cloud_trail_event
         event_data.event_name = self._GetJSONValue(json_dict, "EventName")
         event_data.event_source = self._GetJSONValue(json_dict, "EventSource")
         event_data.recorded_time = date_time

@@ -6,12 +6,7 @@ from plaso.storage.fake import fake_store
 
 
 class FakeStorageWriter(writer.StorageWriter):
-    """Fake (in-memory only) storage writer object.
-
-    Attributes:
-      task_completion (TaskCompletion): task completion attribute container.
-      task_start (TaskStart): task start attribute container.
-    """
+    """Fake (in-memory only) storage writer object."""
 
     def __init__(self, storage_type=definitions.STORAGE_TYPE_SESSION):
         """Initializes a storage writer object.
@@ -24,8 +19,6 @@ class FakeStorageWriter(writer.StorageWriter):
         self._first_written_event_source_index = 0
         self._written_event_data_index = 0
         self._written_event_source_index = 0
-        self.task_completion = None
-        self.task_start = None
 
     def GetFirstWrittenEventData(self):
         """Retrieves the first event data that was written after open.

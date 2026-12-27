@@ -142,6 +142,8 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
     def _GetStorageReader(self):
         """Retrieves a storage reader.
 
+        The output module is closed if the storage reader cannot be created.
+
         Returns:
           StorageReader: storage reader.
 
@@ -152,6 +154,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
             self._storage_file_path
         )
         if not storage_reader:
+            self.Close()
             raise errors.BadConfigOption(
                 f"Format of storage file: {self._storage_file_path:s} not supported"
             )
@@ -461,6 +464,12 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         self._output_module = self._CreateOutputModule(options)
 
+    def Close(self):
+        """Closes any output module opened by the tool."""
+        if self._output_module:
+            self._output_module.Close()
+            self._output_module = None
+
     def ProcessStorage(self):
         """Processes a Plaso storage file.
 
@@ -520,8 +529,9 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                 )
             finally:
                 storage_reader.Close()
-                self._output_module.Close()
-                self._output_module = None
+                self.Close()
+        else:
+            self.Close()
 
         if self._quiet_mode:
             return
