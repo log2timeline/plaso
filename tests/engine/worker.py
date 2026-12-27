@@ -6,7 +6,6 @@ import contextlib
 import os
 import types
 import unittest
-from unittest import mock
 
 try:
     import yara
@@ -1605,13 +1604,18 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         """Tests _SetYaraRules when the Yara analyzer is not available."""
         extraction_worker = worker.EventExtractionWorker()
 
-        with mock.patch.object(
-            analyzers_manager.AnalyzersManager,
-            "GetAnalyzerInstance",
-            side_effect=KeyError("yara"),
-        ):
+        yara_analyzer_class = analyzers_manager.AnalyzersManager._analyzer_classes.get(
+            "yara"
+        )
+        if yara_analyzer_class:
+            analyzers_manager.AnalyzersManager.DeregisterAnalyzer(yara_analyzer_class)
+
+        try:
             with self.assertLogs("engine", level="WARNING") as log_context:
                 extraction_worker._SetYaraRules("rule dummy { condition: true }")
+        finally:
+            if yara_analyzer_class:
+                analyzers_manager.AnalyzersManager.RegisterAnalyzer(yara_analyzer_class)
 
         self.assertNotIn("yara", extraction_worker.GetAnalyzerNames())
         self.assertEqual(len(log_context.output), 1)
@@ -1697,6 +1701,7 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         ]
         eds2 = events.EventDataStream()
         extraction_worker._AnalyzeFileObject(file_object, "syslog", eds2)
+        # Hasher was skipped so no empty-file MD5 hash should be recorded.
         self.assertIsNone(getattr(eds2, "md5_hash", None))
         self.assertEqual(getattr(eds2, "test_result", None), "is_vegetable")
 
@@ -2058,6 +2063,108 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
                     events.EventDataStream(),
                 )
             self.assertEqual(reset_calls, [True])
+        finally:
+            storage_writer.Close()
+
+    def testProcessFileEntryDirectoryWithADSAndSkippedFilenameADS(self):
+        """Tests directory metadata with ADS and ADS on skipped filenames."""
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            parser_mediator = parsers_mediator.ParserMediator()
+            parser_mediator.SetStorageWriter(storage_writer)
+
+            class _FakeDataStream:
+                """Minimal data stream stub."""
+
+                def __init__(self, name, is_default):
+                    self.name = name
+                    self._is_default = is_default
+
+                def IsDefault(self):
+                    """Returns whether the stream is the default stream."""
+                    return self._is_default
+
+            file_entry = self._GetTestFileEntry(["syslog", "syslog"])
+
+            # Non-file entry with a named ADS must still extract metadata.
+            metadata_calls = []
+            original_extract_metadata = extraction_worker._ExtractMetadataFromFileEntry
+
+            def _TrackMetadata(mediator, entry, data_stream):
+                metadata_calls.append(data_stream)
+                original_extract_metadata(mediator, entry, data_stream)
+
+            class _DirWithADSEntry:
+                """Minimal directory file entry with a named ADS."""
+
+                type_indicator = file_entry.type_indicator
+                path_spec = file_entry.path_spec
+                data_streams = [_FakeDataStream("Zone.Identifier", False)]
+                name = "secret_dir"
+                number_of_sub_file_entries = 0
+
+                def IsFile(self):
+                    """Returns False for directory."""
+                    return False
+
+                def IsDirectory(self):
+                    """Returns True for directory."""
+                    return True
+
+                def IsRoot(self):
+                    """Returns False."""
+                    return False
+
+                def GetFileSystem(self):
+                    """Returns underlying file system."""
+                    return file_entry.GetFileSystem()
+
+                def GetFileObject(self, data_stream_name=""):
+                    """Returns a real file object for the synthetic ADS."""
+                    if data_stream_name:
+                        return file_entry.GetFileObject()
+                    return None
+
+                def __getattr__(self, name):
+                    """Delegates metadata attributes to the underlying file entry."""
+                    return getattr(file_entry, name)
+
+            setattr(extraction_worker, "_ExtractMetadataFromFileEntry", _TrackMetadata)
+            try:
+                dir_entry = _DirWithADSEntry()
+                parser_mediator.SetFileEntry(dir_entry)
+                extraction_worker._ProcessFileEntry(parser_mediator, dir_entry)
+            finally:
+                setattr(
+                    extraction_worker,
+                    "_ExtractMetadataFromFileEntry",
+                    original_extract_metadata,
+                )
+
+            # Metadata must be extracted with data_stream=None for the directory.
+            self.assertIn(None, metadata_calls)
+
+            # Named ADS on a normally-skipped filename (hiberfil.sys) must not
+            # be skipped by _CanSkipContentExtraction.
+            fs_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            fs_builder.AddFile("/hiberfil.sys", b"hiber")
+            hiberfil_entry = fs_builder.file_system.GetFileEntryByPathSpec(
+                fake_path_spec.FakePathSpec(location="/hiberfil.sys")
+            )
+            self.assertTrue(
+                extraction_worker._CanSkipContentExtraction(
+                    hiberfil_entry, data_stream=_FakeDataStream("", True)
+                )
+            )
+            self.assertFalse(
+                extraction_worker._CanSkipContentExtraction(
+                    hiberfil_entry, data_stream=_FakeDataStream("evil", False)
+                )
+            )
         finally:
             storage_writer.Close()
 
