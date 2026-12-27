@@ -60,23 +60,23 @@ class OLECFParser(interface.FileObjectParser):
             )
             return
 
-        root_item = olecf_file.root_item
-        if not root_item:
-            return
-
-        display_name = parser_mediator.GetDisplayName()
-
-        # Get a list of all items in the root item from the OLECF file.
-        item_names = [item.name for item in root_item.sub_items]
-
-        # Compare the list of available plugin objects.
-        # We will try to use every plugin against the file (except
-        # the default plugin) and run it. Only if none of the plugins
-        # works will we use the default plugin.
-
-        item_names = frozenset(item_names)
-
         try:
+            root_item = olecf_file.root_item
+            if not root_item:
+                return
+
+            display_name = parser_mediator.GetDisplayName()
+
+            # Get a list of all items in the root item from the OLECF file.
+            item_names = [item.name for item in root_item.sub_items]
+
+            # Compare the list of available plugin objects.
+            # We will try to use every plugin against the file (except
+            # the default plugin) and run it. Only if none of the plugins
+            # works will we use the default plugin.
+
+            item_names = frozenset(item_names)
+
             for plugin_name, plugin in self._plugins_per_name.items():
                 if parser_mediator.abort:
                     break

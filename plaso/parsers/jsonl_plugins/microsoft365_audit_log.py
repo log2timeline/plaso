@@ -1,5 +1,7 @@
 """JSON-L parser plugin for Microsoft (Office) 365 audit log files."""
 
+import json
+
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events
@@ -11,8 +13,8 @@ class Microsoft365AuditLogEventData(events.EventData):
     """Microsoft (Office) 365 audit log event data.
 
     Attributes:
-      audit_record_identifier (str): audit record identifier.
       application_access_context (str): application access context
+      audit_record_identifier (str): audit record identifier.
       client_ip (str): client IP address.
       object_identifier (str): object identifier
       operation_name (str): operation name.
@@ -71,8 +73,14 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
               bool: value to indicate the data and time string was corrupted.
         """
         iso8601_string = self._GetJSONValue(json_dict, name)
-        if not iso8601_string:
+        if iso8601_string is None:
             return None, False
+
+        if not isinstance(iso8601_string, str):
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s}"
+            )
+            return None, True
 
         try:
             # Note that Microsoft (Office) 365 audit log uses seconds precision.
@@ -80,7 +88,7 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
             date_time.CopyFromStringISO8601(iso8601_string)
         except ValueError as exception:
             parser_mediator.ProduceWarning(
-                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string:s} "
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s} "
                 f"with error: {exception!s}"
             )
             return None, True
@@ -100,10 +108,14 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
         )
         event_data = Microsoft365AuditLogEventData()
 
+        application_access_context = self._GetJSONValue(json_dict, "AppAccessContext")
+        if isinstance(application_access_context, dict):
+            application_access_context = json.dumps(
+                application_access_context, sort_keys=True
+            )
+
         event_data.audit_record_identifier = self._GetJSONValue(json_dict, "Id")
-        event_data.application_access_context = self._GetJSONValue(
-            json_dict, "AppAccessContext"
-        )
+        event_data.application_access_context = application_access_context
         event_data.client_ip = self._GetJSONValue(json_dict, "ClientIP")
         event_data.object_identifier = self._GetJSONValue(json_dict, "ObjectId")
         event_data.operation_name = self._GetJSONValue(json_dict, "Operation")
@@ -134,7 +146,11 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
         organization_identifier = self._GetJSONValue(json_dict, "OrganizationId")
         creation_time = self._GetJSONValue(json_dict, "CreationTime")
 
-        if None in (audit_record_identifier, creation_time, organization_identifier):
+        if None in (
+            audit_record_identifier,
+            creation_time,
+            organization_identifier,
+        ) or not isinstance(creation_time, str):
             return False
 
         date_time = dfdatetime_time_elements.TimeElements()

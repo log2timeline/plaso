@@ -54,7 +54,7 @@ The popularity-contest output looks like this:
 
     <atime> and <ctime> are the access time and creation time of the
     <mru-program> on your disk, respectively, represented as the number of
-    seconds since midnight GMT on January 1, 1970 (i.e. in Unix time_t format).
+    seconds since midnight GMT on January 1, 1970 (that is, in Unix time_t format).
     Linux updates <atime> whenever you open the file; <ctime> was set when you
     first installed the package.
 
@@ -248,6 +248,17 @@ class PopularityContestTextPlugin(interface.TextPlugin):
 
         parser_mediator.ProduceEventData(event_data)
 
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+        """
+        if self._session_event_data:
+            parser_mediator.ProduceEventData(self._session_event_data)
+            self._session_event_data = None
+
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 
@@ -269,6 +280,8 @@ class PopularityContestTextPlugin(interface.TextPlugin):
             session = self._GetValueFromStructure(structure, "session")
 
             if key == "header_line":
+                if self._session_event_data:
+                    parser_mediator.ProduceEventData(self._session_event_data)
                 self._session_event_data = PopularityContestSessionEventData()
                 self._session_event_data.session = session
                 self._session_event_data.start_time = date_time
@@ -281,6 +294,9 @@ class PopularityContestTextPlugin(interface.TextPlugin):
                 )
 
             elif key == "footer_line":
+                if not self._session_event_data:
+                    raise errors.ParseError("Missing session header.")
+
                 # TODO: check session
 
                 self._session_event_data.end_time = date_time

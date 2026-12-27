@@ -60,7 +60,7 @@ class RestorePointLogParser(interface.FileObjectParser, dtfabric_helper.DtFabric
         file_header_map = self._GetDataTypeMap("rp_log_file_header")
 
         try:
-            file_header, _ = self._ReadStructureFromFileObject(
+            file_header, header_data_size = self._ReadStructureFromFileObject(
                 file_object, 0, file_header_map
             )
         except (ValueError, errors.ParseError) as exception:
@@ -71,6 +71,12 @@ class RestorePointLogParser(interface.FileObjectParser, dtfabric_helper.DtFabric
         file_footer_map = self._GetDataTypeMap("rp_log_file_footer")
 
         file_footer_offset = file_size - 8
+        if file_footer_offset < header_data_size:
+            parser_mediator.ProduceWarning(
+                f"unable to parse file footer: file size {file_size:d} is smaller "
+                f"than header and footer size."
+            )
+            return
 
         try:
             file_footer, _ = self._ReadStructureFromFileObject(

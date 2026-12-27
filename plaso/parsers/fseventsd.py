@@ -120,7 +120,7 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
 
         return event_data
 
-    def _GetParentModificationTime(self, gzip_file_entry):
+    def _GetParentModificationTime(self, gzip_file_entry, resolver_context=None):
         """Retrieves the modification time of the file entry's parent file.
 
         Note that this retrieves the time from the file entry of the parent of the
@@ -134,13 +134,21 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         Args:
           gzip_file_entry (dfvfs.FileEntry): file entry of the gzip file containing
               the fseventsd data.
+          resolver_context (Optional[dfvfs.Context]): resolver context.
 
         Returns:
           dfdatetime.DateTimeValues: parent modification time, or None if not
               available.
         """
+        if (
+            not gzip_file_entry
+            or not gzip_file_entry.path_spec
+            or not gzip_file_entry.path_spec.parent
+        ):
+            return None
+
         parent_file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-            gzip_file_entry.path_spec.parent
+            gzip_file_entry.path_spec.parent, resolver_context=resolver_context
         )
         if not parent_file_entry:
             return None
@@ -168,13 +176,25 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
                 f"Unable to parse page header with error: {exception!s}"
             )
 
+        if page_header.page_size < file_offset:
+            parser_mediator.ProduceWarning(
+                f"Invalid page size: {page_header.page_size:d} in page header at "
+                f"offset: 0x00000000"
+            )
+            return
+
         current_page_end = page_header.page_size
 
         file_entry = parser_mediator.GetFileEntry()
-        date_time = self._GetParentModificationTime(file_entry)
+        date_time = self._GetParentModificationTime(
+            file_entry, resolver_context=parser_mediator.resolver_context
+        )
 
         file_size = file_object.get_size()
         while file_offset < file_size:
+            if parser_mediator.abort:
+                break
+
             if file_offset >= current_page_end:
                 try:
                     page_header, header_size = self._ParseDLSPageHeader(
@@ -186,7 +206,14 @@ class FseventsdParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
                     )
                     break
 
-                current_page_end += page_header.page_size
+                if page_header.page_size < header_size:
+                    parser_mediator.ProduceWarning(
+                        f"Invalid page size: {page_header.page_size:d} in page header "
+                        f"at offset: 0x{file_offset:08x}"
+                    )
+                    break
+
+                current_page_end = file_offset + page_header.page_size
                 file_offset += header_size
                 continue
 

@@ -72,8 +72,6 @@ class FileStatParser(interface.FileEntryParser):
     NAME = "filestat"
     DATA_FORMAT = "file system stat information"
 
-    _TSK_FS_TYPE_MAP = {}
-
     # Maps SleuthKit file system type enumeration values to a string.
     _TSK_FS_TYPE_MAP = {
         pytsk3.TSK_FS_TYPE_EXFAT: "exFAT",
@@ -145,7 +143,16 @@ class FileStatParser(interface.FileEntryParser):
         for attribute in file_entry.attributes:
             attribute_name = getattr(attribute, "name", None)
             if isinstance(attribute_name, bytes):
-                attribute_name = attribute_name.decode("utf-8")
+                try:
+                    attribute_name = attribute_name.decode("utf-8")
+                except UnicodeDecodeError:
+                    parser_mediator.ProduceWarning(
+                        "unable to decode attribute name as UTF-8. Unsupported "
+                        "code points are escaped."
+                    )
+                    attribute_name = attribute_name.decode(
+                        "utf-8", errors="backslashreplace"
+                    )
 
             if file_system_type != "NTFS" and attribute_name:
                 attribute_names.append(attribute_name)
