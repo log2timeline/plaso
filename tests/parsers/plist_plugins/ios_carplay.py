@@ -47,11 +47,15 @@ class IOSCarPlayPlistPluginTest(test_lib.PlistPluginTestCase):
         parser_mediator = self._CreateParserMediator(storage_writer)
         # pylint: disable=protected-access
         plugin._ParsePlist(
-            parser_mediator, match={"CARRecentAppHistory": {"com.example.app": "x"}}
+            parser_mediator,
+            match={"CARRecentAppHistory": {"com.example.app": "x", "com.big": 1e305}},
         )
-        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
-        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
-        self.assertIsNone(event_data.last_run_time)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        for index in range(2):
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.assertIsNone(event_data.last_run_time)
 
 
 if __name__ == "__main__":

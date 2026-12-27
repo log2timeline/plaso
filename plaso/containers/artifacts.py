@@ -615,7 +615,14 @@ class UserAccountArtifact(ArtifactAttributeContainer):
         """
         if not self.user_directory:
             return []
-        return self.user_directory.split(self._path_separator)
+        path_separator = self._path_separator
+        if (
+            path_separator == "/"
+            and "\\" in self.user_directory
+            and "/" not in self.user_directory
+        ):
+            path_separator = "\\"
+        return self.user_directory.split(path_separator)
 
 
 class WindowsEventLogMessageFileArtifact(ArtifactAttributeContainer):
