@@ -16,12 +16,16 @@ class WindowsTimeZonesHelperTest(shared_test_lib.BaseTestCase):
     def testAllTimeZonesResolveInPytz(self):
         """Tests that all mapped IANA time zone names resolve in pytz."""
         for windows_name, iana_name in time_zones.WINDOWS_TIME_ZONES.items():
-            tz_info = pytz.timezone(iana_name)
-            self.assertIsNotNone(tz_info, msg=f"{windows_name:s} -> {iana_name:s}")
+            time_zone_info = pytz.timezone(iana_name)
+            self.assertIsNotNone(
+                time_zone_info, msg=f"{windows_name:s} -> {iana_name:s}"
+            )
 
+        # typos:enable
         self.assertEqual(
             time_zones.WINDOWS_TIME_ZONES["FLE Standard Time"], "Europe/Kyiv"
         )
+        # typos:disble
         self.assertEqual(
             time_zones.WINDOWS_TIME_ZONES["India Standard Time"], "Asia/Kolkata"
         )
