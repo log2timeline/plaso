@@ -67,8 +67,8 @@ class MacOSNotificationCenterPlugin(interface.SQLitePlugin):
             "SELECT a.identifier AS bundle_name, "
             "r.data AS dataBlob, r.delivered_date AS timestamp,"
             "r.presented AS presented "
-            "FROM app a, record r "
-            "WHERE a.app_id = r.app_id",
+            "FROM record r LEFT JOIN app a "
+            "ON a.app_id = r.app_id",
             "ParseNotificationcenterRow",
         )
     ]

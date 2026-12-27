@@ -167,16 +167,16 @@ class ViminfoTextPluginTest(test_lib.TextPluginTestCase):
             b"*encoding=utf-8\n"
             b"\n"
             b"# Expression History (newest to oldest):\n"
-            b"=testexpr\n"
-            b"|2,2,1234567890,,testexpr\n"
+            b"=1 + 2\n"
+            b"|2,2,1234567890,,1 + 2\n"
             b"\n"
             b"# Input Line History (newest to oldest):\n"
-            b"@testinput\n"
-            b"|2,3,1234567891,,testinput\n"
+            b"@hello world\n"
+            b"|2,3,1234567891,,hello world\n"
             b"\n"
             b"# Debug Line History (newest to oldest):\n"
-            b"@testdebug\n"
-            b"|2,4,1234567892,,testdebug\n"
+            b">step 1\n"
+            b"|2,4,1234567892,,step 1\n"
             b"\n"
         )
         file_object = io.BytesIO(data)
@@ -190,7 +190,7 @@ class ViminfoTextPluginTest(test_lib.TextPluginTestCase):
         expected_event_values = {
             "data_type": "viminfo:history",
             "history_type": "Expression History",
-            "history_value": "testexpr",
+            "history_value": "1 + 2",
             "item_number": 0,
             "recorded_time": "2009-02-13T23:31:30+00:00",
         }
@@ -200,7 +200,7 @@ class ViminfoTextPluginTest(test_lib.TextPluginTestCase):
         expected_event_values = {
             "data_type": "viminfo:history",
             "history_type": "Input Line History",
-            "history_value": "testinput",
+            "history_value": "hello world",
             "item_number": 0,
             "recorded_time": "2009-02-13T23:31:31+00:00",
         }
@@ -210,7 +210,7 @@ class ViminfoTextPluginTest(test_lib.TextPluginTestCase):
         expected_event_values = {
             "data_type": "viminfo:history",
             "history_type": "Debug Line History",
-            "history_value": "testdebug",
+            "history_value": "step 1",
             "item_number": 0,
             "recorded_time": "2009-02-13T23:31:32+00:00",
         }

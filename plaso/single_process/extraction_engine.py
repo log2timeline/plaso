@@ -151,42 +151,47 @@ class SingleProcessEngine(engine.BaseEngine):
         if self._processing_profiler:
             self._processing_profiler.StopTiming("get_event_data")
 
-        while event_data:
-            if self._abort:
-                break
+        try:
+            while event_data:
+                if self._abort:
+                    break
 
-            event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
+                event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
 
-            event_data_stream = None
-            if event_data_stream_identifier:
-                if self._processing_profiler:
-                    self._processing_profiler.StartTiming("get_event_data_stream")
+                event_data_stream = None
+                if event_data_stream_identifier:
+                    if self._processing_profiler:
+                        self._processing_profiler.StartTiming("get_event_data_stream")
 
-                event_data_stream = (
-                    self._storage_writer.GetAttributeContainerByIdentifier(
-                        self._CONTAINER_TYPE_EVENT_DATA_STREAM,
-                        event_data_stream_identifier,
+                    event_data_stream = (
+                        self._storage_writer.GetAttributeContainerByIdentifier(
+                            self._CONTAINER_TYPE_EVENT_DATA_STREAM,
+                            event_data_stream_identifier,
+                        )
                     )
+                    if self._processing_profiler:
+                        self._processing_profiler.StopTiming("get_event_data_stream")
+
+                self._event_data_timeliner.ProcessEventData(
+                    self._storage_writer, event_data, event_data_stream
                 )
+                self._number_of_consumed_event_data += 1
+                self._number_of_produced_events += (
+                    self._event_data_timeliner.number_of_produced_events
+                )
+                # TODO: track number of consumed event data containers?
+
                 if self._processing_profiler:
-                    self._processing_profiler.StopTiming("get_event_data_stream")
+                    self._processing_profiler.StartTiming("get_event_data")
 
-            self._event_data_timeliner.ProcessEventData(
-                self._storage_writer, event_data, event_data_stream
-            )
-            self._number_of_consumed_event_data += 1
-            self._number_of_produced_events += (
-                self._event_data_timeliner.number_of_produced_events
-            )
-            # TODO: track number of consumed event data containers?
+                event_data = self._storage_writer.GetNextWrittenEventData()
 
-            if self._processing_profiler:
-                self._processing_profiler.StartTiming("get_event_data")
+                if self._processing_profiler:
+                    self._processing_profiler.StopTiming("get_event_data")
 
-            event_data = self._storage_writer.GetNextWrittenEventData()
-
-            if self._processing_profiler:
-                self._processing_profiler.StopTiming("get_event_data")
+        except KeyboardInterrupt:
+            self._abort = True
+            self._processing_status.aborted = True
 
         if self._abort:
             self._status = definitions.STATUS_INDICATOR_ABORTED
@@ -550,7 +555,8 @@ class SingleProcessEngine(engine.BaseEngine):
         try:
             self._ProcessSource(parser_mediator, file_system_path_specs)
 
-            self._ProcessEventData()
+            if not self._abort:
+                self._ProcessEventData()
 
         finally:
             # Stop the status update thread after close of the storage writer
