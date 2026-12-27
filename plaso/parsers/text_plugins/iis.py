@@ -1,11 +1,16 @@
 """Text parser plugin for Microsoft IIS log files."""
 
+import ipaddress
+import os
+import re
+
 import pyparsing
 
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events
 from plaso.lib import errors
+from plaso.parsers import plugins
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import interface
 
@@ -18,23 +23,23 @@ class IISEventData(events.EventData):
       cs_host (str): HTTP host header name.
       cs_referrer (str): Site that referred to the requested site.
       cs_uri_query (str): URI query that was requested.
-      cs_username (str): Username of the authenticated user that accessed the server,
-          where anonymous users are indicated by a hyphen.
-      dest_ip (str): IP address of the server that generated the logged activity.
-      dest_port (str): Server port number.
+      cs_username (str): Username of the authenticated user that accessed the server.
+      destination_ip_address (str): IP address of the server that generated the
+          logged activity.
+      destination_port (int): Server port number.
       http_method (str): HTTP request method, such as GET or POST.
-      http_status (str): HTTP status code that was returned by the server.
+      http_status_code (int): HTTP status code that was returned by the server.
       last_written_time (dfdatetime.DateTimeValues): entry last written date and time.
       protocol_version (str): HTTP protocol version that was used.
-      received_bytes (str): Number of bytes received and processed by the server.
+      received_bytes (int): Number of bytes received and processed by the server.
       requested_uri_stem (str): File requested, such as index.php or Default.htm
       s_computername (str): Name of the server that generated the logged activity.
       s_sitename (str): Service name and instance number that was running on the client.
-      sc_substatus (str):  HTTP substatus error code that was returned by the server.
-      sc_win32_status (str): Windows status code of the server.
-      sent_bytes (str): Number of bytes sent by the server.
-      source_ip (str): IP address of the client that made the request.
-      time_taken (str): Time taken, in milliseconds, to process the request.
+      sc_substatus (int): HTTP substatus error code that was returned by the server.
+      sc_win32_status (int): Windows status code of the server.
+      sent_bytes (int): Number of bytes sent by the server.
+      source_ip_address (str): IP address of the client that made the request.
+      time_taken (int): Time taken, in milliseconds, to process the request.
       user_agent (str): User agent that was used.
     """
 
@@ -48,10 +53,10 @@ class IISEventData(events.EventData):
         self.cs_referrer = None
         self.cs_uri_query = None
         self.cs_username = None
-        self.dest_ip = None
-        self.dest_port = None
+        self.destination_ip_address = None
+        self.destination_port = None
         self.http_method = None
-        self.http_status = None
+        self.http_status_code = None
         self.last_written_time = None
         self.protocol_version = None
         self.received_bytes = None
@@ -60,7 +65,7 @@ class IISEventData(events.EventData):
         self.sc_substatus = None
         self.sc_win32_status = None
         self.sent_bytes = None
-        self.source_ip = None
+        self.source_ip_address = None
         self.s_sitename = None
         self.time_taken = None
         self.user_agent = None
@@ -72,416 +77,458 @@ class WinIISTextPlugin(interface.TextPlugin):
     NAME = "winiis"
     DATA_FORMAT = "Microsoft IIS log file"
 
-    # Log file are all extended ASCII encoded unless UTF-8 is explicitly enabled.
-    # TODO: fix
-    ENCODING = "utf-8"
+    # Use latin-1 during format verification so non-UTF-8 ANSI bytes (e.g.
+    # Windows-1252) inside the initial 64 KiB read buffer do not prevent the
+    # plugin from claiming the file. Individual lines are decoded in Process()
+    # as UTF-8 with fallback to the mediator's code page.
+    ENCODING = "latin-1"
 
-    _BLANK = pyparsing.Literal("-")
+    _READ_BUFFER_SIZE = 65536
 
-    _HTTP_METHOD = pyparsing.Word(pyparsing.alphanums + "-_") | _BLANK
+    _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+    _TIME_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})$")
+    _DATE_DIRECTIVE_RE = re.compile(
+        r"^#Date:\s+(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s*$"
+    )
+    _IPV6_ZONE_INDEX_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
-    _INTEGER = (
-        pyparsing.Word(pyparsing.nums).set_parse_action(
-            lambda tokens: int(tokens[0], 10)
-        )
-        | _BLANK
+    # Default IIS 6.0 field list used when no #Fields directive is present.
+    _DEFAULT_FIELDS = (
+        "date",
+        "time",
+        "s-sitename",
+        "s-ip",
+        "cs-method",
+        "cs-uri-stem",
+        "cs-uri-query",
+        "s-port",
+        "cs-username",
+        "c-ip",
+        "cs(User-Agent)",
+        "sc-status",
+        "sc-substatus",
+        "sc-win32-status",
     )
 
-    _TWO_DIGITS = pyparsing.Word(pyparsing.nums, exact=2).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
+    _INTEGER_FIELDS = frozenset(
+        [
+            "cs-bytes",
+            "s-port",
+            "sc-bytes",
+            "sc-status",
+            "sc-substatus",
+            "sc-win32-status",
+            "time-taken",
+        ]
     )
 
-    _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
+    _IP_FIELDS = frozenset(["c-ip", "s-ip"])
 
-    # An IPv6 address can have a zone index suffix (RFC 4007), such as "%3" or
-    # "%eth0".
-    _IPV6_ZONE_INDEX = pyparsing.Combine(
-        pyparsing.Literal("%") + pyparsing.Word(pyparsing.alphanums + ".-_")
-    )
+    # Mapping of W3C field names to IISEventData attribute names.
+    _FIELD_ATTRIBUTE_MAP = {
+        "c-ip": "source_ip_address",
+        "cs(Cookie)": "cs_cookie",
+        "cs(Referer)": "cs_referrer",
+        "cs(Referrer)": "cs_referrer",
+        "cs(User-Agent)": "user_agent",
+        "cs-bytes": "received_bytes",
+        "cs-host": "cs_host",
+        "cs-method": "http_method",
+        "cs-uri-query": "cs_uri_query",
+        "cs-uri-stem": "requested_uri_stem",
+        "cs-username": "cs_username",
+        "cs-version": "protocol_version",
+        "s-computername": "s_computername",
+        "s-ip": "destination_ip_address",
+        "s-port": "destination_port",
+        "s-sitename": "s_sitename",
+        "sc-bytes": "sent_bytes",
+        "sc-status": "http_status_code",
+        "sc-substatus": "sc_substatus",
+        "sc-win32-status": "sc_win32_status",
+        "time-taken": "time_taken",
+    }
 
-    _IP_ADDRESS = (
-        pyparsing.pyparsing_common.ipv4_address
-        | pyparsing.Combine(
-            pyparsing.pyparsing_common.ipv6_address
-            + pyparsing.Optional(_IPV6_ZONE_INDEX)
-        )
-        | _BLANK
-    )
-
-    PORT = (
-        pyparsing.Word(pyparsing.nums, max=6).set_parse_action(
-            lambda tokens: int(tokens[0], 10)
-        )
-        | _BLANK
-    )
-
-    # Username can consist of: "domain.username", "domain\username",
-    # "domain\user$", "domain/user", "user@domain" or "-" for an anonymous user.
-    _USERNAME = pyparsing.Word(pyparsing.alphanums + "-.\\$@/") | _BLANK
-
-    _URI_SAFE_CHARACTERS = "/.?&+;_=()-:,%"
-
-    _URI = pyparsing.Word(pyparsing.alphanums + _URI_SAFE_CHARACTERS) | _BLANK
-
-    _URI_STEM = (
-        pyparsing.Word(pyparsing.alphanums + _URI_SAFE_CHARACTERS + "$") | _BLANK
-    )
-
-    _UA = pyparsing.Word(pyparsing.alphanums + _URI_SAFE_CHARACTERS + "[]") | _BLANK
-
-    _COOKIE = (
-        pyparsing.Word(pyparsing.alphanums + _URI_SAFE_CHARACTERS + '@{}"\\') | _BLANK
-    )
-
-    # Per https://blogs.iis.net/nazim/use-of-special-characters-like-in-an-iis-url
-    # IIS does not require that a query comply with RFC1738 restrictions on valid
-    # URI characters
-    _QUERY = (
-        pyparsing.Word(pyparsing.alphanums + _URI_SAFE_CHARACTERS + "{}|\\^~[]`'\"<>@$")
-        | _BLANK
-    )
-
-    _DATE = (
-        _FOUR_DIGITS
-        + pyparsing.Suppress("-")
-        + _TWO_DIGITS
-        + pyparsing.Suppress("-")
-        + _TWO_DIGITS
-    )
-
-    _TIME = (
-        _TWO_DIGITS
-        + pyparsing.Suppress(":")
-        + _TWO_DIGITS
-        + pyparsing.Suppress(":")
-        + _TWO_DIGITS
-    )
-
-    _DATE_TIME_METADATA = (
-        pyparsing.Suppress("Date: ")
-        + _DATE.set_results_name("date")
-        + _TIME.set_results_name("time")
-    )
-
-    _FIELDS_METADATA = pyparsing.Suppress(
-        "Fields: "
-    ) + pyparsing.restOfLine().set_results_name("fields")
-
-    _METADATA = _DATE_TIME_METADATA | _FIELDS_METADATA | pyparsing.restOfLine()
+    _KNOWN_FIELDS = frozenset(_FIELD_ATTRIBUTE_MAP.keys()) | frozenset(["date", "time"])
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
-    _COMMENT_LOG_LINE = pyparsing.Suppress("#") + _METADATA + _END_OF_LINE
-
-    # IIS 6.x fields: date time s-sitename s-ip cs-method cs-uri-stem
-    # cs-uri-query s-port cs-username c-ip cs(User-Agent) sc-status
-    # sc-substatus sc-win32-status
-
-    _IIS_6_0_LOG_LINE = (
-        _DATE.set_results_name("date")
-        + _TIME.set_results_name("time")
-        + _URI.set_results_name("s_sitename")
-        + _IP_ADDRESS.set_results_name("dest_ip")
-        + _HTTP_METHOD.set_results_name("http_method")
-        + _URI.set_results_name("requested_uri_stem")
-        + _URI.set_results_name("cs_uri_query")
-        + PORT.set_results_name("dest_port")
-        + _USERNAME.set_results_name("cs_username")
-        + _IP_ADDRESS.set_results_name("source_ip")
-        + _UA.set_results_name("user_agent")
-        + _INTEGER.set_results_name("http_status")
-        + _INTEGER.set_results_name("sc_substatus")
-        + _INTEGER.set_results_name("sc_win32_status")
-        + _END_OF_LINE
-    )
-
-    # IIS 7.x fields: date time s-ip cs-method cs-uri-stem cs-uri-query
-    # s-port cs-username c-ip cs(User-Agent) sc-status sc-substatus
-    # sc-win32-status time-taken
-
-    _LOG_LINE_STRUCTURES = {}
-
-    # Common fields. Set results name with underscores, not hyphens because regex
-    # will not pick them up.
-
-    _LOG_LINE_STRUCTURES["date"] = _DATE.set_results_name("date")
-    _LOG_LINE_STRUCTURES["time"] = _TIME.set_results_name("time")
-    _LOG_LINE_STRUCTURES["s-sitename"] = _URI.set_results_name("s_sitename")
-    _LOG_LINE_STRUCTURES["s-ip"] = _IP_ADDRESS.set_results_name("dest_ip")
-    _LOG_LINE_STRUCTURES["cs-method"] = _HTTP_METHOD.set_results_name("http_method")
-    _LOG_LINE_STRUCTURES["cs-uri-stem"] = _URI_STEM.set_results_name(
-        "requested_uri_stem"
-    )
-    _LOG_LINE_STRUCTURES["cs-uri-query"] = _QUERY.set_results_name("cs_uri_query")
-    _LOG_LINE_STRUCTURES["s-port"] = PORT.set_results_name("dest_port")
-    _LOG_LINE_STRUCTURES["cs-username"] = _USERNAME.set_results_name("cs_username")
-    _LOG_LINE_STRUCTURES["c-ip"] = _IP_ADDRESS.set_results_name("source_ip")
-    _LOG_LINE_STRUCTURES["cs(User-Agent)"] = _UA.set_results_name("user_agent")
-    _LOG_LINE_STRUCTURES["sc-status"] = _INTEGER.set_results_name("http_status")
-    _LOG_LINE_STRUCTURES["sc-substatus"] = _INTEGER.set_results_name("sc_substatus")
-    _LOG_LINE_STRUCTURES["sc-win32-status"] = _INTEGER.set_results_name(
-        "sc_win32_status"
-    )
-
-    # Less common fields.
-
-    _LOG_LINE_STRUCTURES["s-computername"] = _URI.set_results_name("s_computername")
-    _LOG_LINE_STRUCTURES["sc-bytes"] = _INTEGER.set_results_name("sent_bytes")
-    _LOG_LINE_STRUCTURES["cs-bytes"] = _INTEGER.set_results_name("received_bytes")
-    _LOG_LINE_STRUCTURES["time-taken"] = _INTEGER.set_results_name("time_taken")
-    _LOG_LINE_STRUCTURES["cs-version"] = _URI.set_results_name("protocol_version")
-    _LOG_LINE_STRUCTURES["cs-host"] = _URI.set_results_name("cs_host")
-    _LOG_LINE_STRUCTURES["cs(Cookie)"] = _COOKIE.set_results_name("cs_cookie")
-    _LOG_LINE_STRUCTURES["cs(Referrer)"] = _URI.set_results_name("cs_referrer")
-    _LOG_LINE_STRUCTURES["cs(Referer)"] = _URI.set_results_name("cs_referrer")
-
-    # Define the available log line structures. Default to the IIS v. 6.0
-    # common format.
-
-    _HEADER_GRAMMAR = pyparsing.OneOrMore(_COMMENT_LOG_LINE)
-
-    _LINE_STRUCTURES = [
-        ("comment_line", _COMMENT_LOG_LINE),
-        ("log_line", _IIS_6_0_LOG_LINE),
-    ]
-
     _COMMENT_SOFTWARE_LINE = (
         pyparsing.Regex(
-            "#Software: Microsoft Internet Information Services [0-9]+.[0-9]+"
+            r"#Software: Microsoft Internet Information Services [0-9]+\.[0-9]+"
         )
         + _END_OF_LINE
     )
 
     VERIFICATION_GRAMMAR = (
         pyparsing.ZeroOrMore(
-            pyparsing.Regex("#(Date|Fields|Version): .*") + _END_OF_LINE
+            pyparsing.Regex(r"#(Date|Fields|Version): .*") + _END_OF_LINE
         )
         + _COMMENT_SOFTWARE_LINE
     )
 
     VERIFICATION_LITERALS = ["#Software: Microsoft Internet Information Services "]
 
+    _LINE_STRUCTURES = [
+        (
+            "comment_line",
+            pyparsing.LineStart()
+            + pyparsing.Suppress("#")
+            + pyparsing.rest_of_line()
+            + _END_OF_LINE,
+        ),
+        (
+            "log_line",
+            pyparsing.LineStart() + pyparsing.Regex(r"[^\r\n]+") + _END_OF_LINE,
+        ),
+    ]
+
     def __init__(self):
         """Initializes a parser."""
         super().__init__()
         self._day_of_month = None
+        self._fields = list(self._DEFAULT_FIELDS)
         self._month = None
         self._year = None
 
-    def _ParseFieldsMetadata(self, parser_mediator, fields):
-        """Parses the fields metadata and updates the log line definition to match.
+    def _DecodeLine(self, parser_mediator, raw_line):
+        """Decodes a raw log line as UTF-8, falling back to the mediator code page.
 
         Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers and
-              other components, such as storage and dfVFS.
-          fields (str): field definitions.
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          raw_line (bytes): raw line bytes without line terminators.
+
+        Returns:
+          str: decoded line.
         """
-        log_line_structure = pyparsing.Empty()
-        for member in fields.split(" "):
+        try:
+            return raw_line.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+
+        codepage = parser_mediator.GetCodePage() or "cp1252"
+        normalized_codepage = codepage.lower().replace("_", "-")
+        if normalized_codepage in ("utf-8", "utf8"):
+            return raw_line.decode("utf-8", errors=self._encoding_error_handler_name)
+
+        return raw_line.decode(codepage, errors=self._encoding_error_handler_name)
+
+    def _IsValidIPAddress(self, value):
+        """Checks whether a token is a valid IPv4 or IPv6 (with optional zone) IP.
+
+        Args:
+          value (str): IP address token.
+
+        Returns:
+          bool: True if the token is a valid IP address.
+        """
+        address, separator, zone_index = value.partition("%")
+        try:
+            ip_object = ipaddress.ip_address(address)
+        except ValueError:
+            return False
+
+        if separator:
+            if ip_object.version != 6 or not self._IPV6_ZONE_INDEX_RE.match(zone_index):
+                return False
+
+        return True
+
+    def _ParseDirectiveLine(self, parser_mediator, line):
+        """Parses a W3C metadata directive line starting with '#'.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          line (str): directive line starting with '#'.
+        """
+        if line.startswith("#Fields:"):
+            fields = line[len("#Fields:") :].strip()
+            if fields:
+                self._ParseFieldsMetadata(parser_mediator, fields)
+            return
+
+        if line.startswith("#Date:"):
+            match = self._DATE_DIRECTIVE_RE.match(line)
+            if match:
+                self._year = int(match.group(1), 10)
+                self._month = int(match.group(2), 10)
+                self._day_of_month = int(match.group(3), 10)
+
+    def _ParseFieldsMetadata(self, parser_mediator, fields):
+        """Parses the #Fields metadata and updates the active field list.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          fields (str): space-separated field definitions.
+        """
+        parsed_fields = []
+        for member in fields.split():
             if not member:
                 continue
 
-            field_structure = self._LOG_LINE_STRUCTURES.get(member)
-            if not field_structure:
-                field_structure = self._URI
+            if member not in self._KNOWN_FIELDS:
                 parser_mediator.ProduceWarning(
                     f"missing definition for field: {member:s} defaulting to URI"
                 )
+            parsed_fields.append(member)
 
-            log_line_structure += field_structure
+        if parsed_fields:
+            self._fields = parsed_fields
 
-        log_line_structure += self._END_OF_LINE
-
-        self._SetLineStructures(
-            [
-                ("comment_line", self._COMMENT_LOG_LINE),
-                ("log_line", log_line_structure),
-            ]
-        )
-
-    def _ParseHeader(self, parser_mediator, text_reader):
-        """Parses a text-log file header.
+    def _ParseLogLine(self, parser_mediator, line_number, line):
+        """Parses a single space-delimited IIS log line.
 
         Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers and
-              other components, such as storage and dfVFS.
-          text_reader (EncodedTextReader): text reader.
-
-        Raises:
-          ParseError: when the header cannot be parsed.
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          line_number (int): 1-based line number in the file.
+          line (str): decoded log line.
         """
-        try:
-            structure_generator = self._HEADER_GRAMMAR.scan_string(
-                text_reader.lines, max_matches=1
+        tokens = line.split()
+        if len(tokens) != len(self._fields):
+            truncated_line = f"{line[:77]:s}..." if len(line) > 80 else line
+            parser_mediator.ProduceWarning(
+                f'unable to parse log line: {line_number:d} "{truncated_line:s}"'
             )
-            structure, start, end = next(structure_generator)
+            return
 
-        except StopIteration:
-            structure = None
+        event_data = IISEventData()
+        corrupted = False
+        date_elements = None
+        time_elements = None
 
-        except pyparsing.ParseException as exception:
-            raise errors.ParseError(exception)
+        for field_name, token in zip(self._fields, tokens):
+            if field_name == "date":
+                if token != "-":
+                    match = self._DATE_RE.match(token)
+                    if match:
+                        date_elements = (
+                            int(match.group(1), 10),
+                            int(match.group(2), 10),
+                            int(match.group(3), 10),
+                        )
+                    else:
+                        corrupted = True
+                        parser_mediator.ProduceWarning(
+                            f"unable to parse date value: {token:s} on line: "
+                            f"{line_number:d}"
+                        )
+                continue
 
-        if not structure or start != 0:
-            raise errors.ParseError("No match found.")
+            if field_name == "time":
+                if token != "-":
+                    match = self._TIME_RE.match(token)
+                    if match:
+                        time_elements = (
+                            int(match.group(1), 10),
+                            int(match.group(2), 10),
+                            int(match.group(3), 10),
+                        )
+                    else:
+                        corrupted = True
+                        parser_mediator.ProduceWarning(
+                            f"unable to parse time value: {token:s} on line: "
+                            f"{line_number:d}"
+                        )
+                continue
 
-        date_elements_tuple = self._GetValueFromStructure(structure, "date")
-        if date_elements_tuple:
-            self._year, self._month, self._day_of_month = date_elements_tuple
+            attribute_name = self._FIELD_ATTRIBUTE_MAP.get(field_name)
+            if not attribute_name:
+                continue
 
-        fields = self._GetValueFromStructure(structure, "fields", default_value="")
-        fields = fields.strip()
-        if fields:
-            self._ParseFieldsMetadata(parser_mediator, fields)
+            if token == "-":
+                continue
 
-        text_reader.SkipAhead(end)
+            if field_name in self._INTEGER_FIELDS:
+                if token.isascii() and token.isdigit():
+                    setattr(event_data, attribute_name, int(token, 10))
+                else:
+                    corrupted = True
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse integer field: {field_name:s} value: "
+                        f"{token:s} on line: {line_number:d}"
+                    )
+                continue
 
-    def _ParseLogLine(self, parser_mediator, structure):
-        """Parse a single log line.
+            if field_name in self._IP_FIELDS and not self._IsValidIPAddress(token):
+                corrupted = True
+                parser_mediator.ProduceWarning(
+                    f"unable to parse IP address field: {field_name:s} value: "
+                    f"{token:s} on line: {line_number:d}"
+                )
+
+            setattr(event_data, attribute_name, token)
+
+        event_data.last_written_time, time_corrupted = self._BuildTimeElements(
+            parser_mediator, line_number, date_elements, time_elements
+        )
+        corrupted = corrupted or time_corrupted
+
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+    def _BuildTimeElements(
+        self, parser_mediator, line_number, date_elements, time_elements
+    ):
+        """Builds a dfdatetime.TimeElements value from parsed date and time fields.
 
         Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers and
-              other components, such as storage and dfVFS.
-          structure (pyparsing.ParseResults): tokens from a parsed log line.
-        """
-        event_data = IISEventData()
-        event_data.cs_cookie = self._GetValueFromStructure(structure, "cs_cookie")
-        event_data.cs_host = self._GetValueFromStructure(structure, "cs_host")
-        event_data.cs_referrer = self._GetValueFromStructure(structure, "cs_referrer")
-        event_data.cs_uri_query = self._GetValueFromStructure(structure, "cs_uri_query")
-        event_data.cs_username = self._GetValueFromStructure(structure, "cs_username")
-        event_data.dest_ip = self._GetValueFromStructure(structure, "dest_ip")
-        event_data.dest_port = self._GetValueFromStructure(structure, "dest_port")
-        event_data.http_method = self._GetValueFromStructure(structure, "http_method")
-        event_data.http_status = self._GetValueFromStructure(structure, "http_status")
-        event_data.protocol_version = self._GetValueFromStructure(
-            structure, "protocol_version"
-        )
-        event_data.last_written_time = self._ParseTimeElements(structure)
-        event_data.received_bytes = self._GetValueFromStructure(
-            structure, "received_bytes"
-        )
-        event_data.requested_uri_stem = self._GetValueFromStructure(
-            structure, "requested_uri_stem"
-        )
-        event_data.s_computername = self._GetValueFromStructure(
-            structure, "s_computername"
-        )
-        event_data.sc_substatus = self._GetValueFromStructure(structure, "sc_substatus")
-        event_data.sc_win32_status = self._GetValueFromStructure(
-            structure, "sc_win32_status"
-        )
-        event_data.sent_bytes = self._GetValueFromStructure(structure, "sent_bytes")
-        event_data.source_ip = self._GetValueFromStructure(structure, "source_ip")
-        event_data.s_sitename = self._GetValueFromStructure(structure, "s_sitename")
-        event_data.time_taken = self._GetValueFromStructure(structure, "time_taken")
-        event_data.user_agent = self._GetValueFromStructure(structure, "user_agent")
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          line_number (int): 1-based line number in the file.
+          date_elements (Optional[tuple[int, int, int]]): year, month, day.
+          time_elements (Optional[tuple[int, int, int]]): hours, minutes, seconds.
 
-        parser_mediator.ProduceEventData(event_data)
+        Returns:
+          tuple[dfdatetime.TimeElements|None, bool]: date and time value (or None)
+              and True if the date/time values were invalid or incomplete.
+        """
+        if time_elements is None:
+            return None, False
+
+        if date_elements is not None:
+            year, month, day_of_month = date_elements
+        else:
+            year, month, day_of_month = self._year, self._month, self._day_of_month
+
+        if year is None or month is None or day_of_month is None:
+            parser_mediator.ProduceWarning(
+                f"unable to determine date for time value on line: {line_number:d}"
+            )
+            return None, True
+
+        hours, minutes, seconds = time_elements
+        try:
+            date_time = dfdatetime_time_elements.TimeElements(
+                time_elements_tuple=(year, month, day_of_month, hours, minutes, seconds)
+            )
+        except ValueError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to parse time elements on line: {line_number:d} with "
+                f"error: {exception!s}"
+            )
+            return None, True
+
+        return date_time, False
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 
         Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers and
-              other components, such as storage and dfVFS.
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
           key (str): name of the parsed structure.
           structure (pyparsing.ParseResults): tokens from a parsed log line.
-
-        Raises:
-          ParseError: if the structure cannot be parsed.
         """
-        if key == "comment_line":
-            date_elements_tuple = self._GetValueFromStructure(structure, "date")
-            if date_elements_tuple:
-                self._year, self._month, self._day_of_month = date_elements_tuple
+        return
 
-            fields = self._GetValueFromStructure(structure, "fields", default_value="")
-            fields = fields.strip()
-            if fields:
-                self._ParseFieldsMetadata(parser_mediator, fields)
-            return
-
-        self._ParseLogLine(parser_mediator, structure)
-
-    def _ParseTimeElements(self, structure):
-        """Parses date and time elements of a log line.
+    def _ReadRawLines(self, file_object):
+        """Streams raw byte lines with their starting file offset.
 
         Args:
-          structure (pyparsing.ParseResults): tokens from a parsed log line.
+          file_object (dfvfs.FileIO): file-like object.
 
-        Returns:
-          dfdatetime.TimeElements: date and time value.
-
-        Raises:
-          ParseError: if a valid date and time value cannot be derived from
-              the time elements.
+        Yields:
+          tuple[int, bytes]: starting byte offset and raw line without trailing
+              CR/LF characters.
         """
-        try:
-            time_elements_structure = self._GetValueFromStructure(structure, "time")
+        buffer_data = b""
+        line_offset = 0
 
-            hours, minutes, seconds = time_elements_structure
+        while True:
+            chunk = file_object.read(self._READ_BUFFER_SIZE)
+            if not chunk:
+                if buffer_data:
+                    yield line_offset, buffer_data.rstrip(b"\r")
+                break
 
-            date_elements_structure = self._GetValueFromStructure(structure, "date")
-            if date_elements_structure:
-                year, month, day_of_month = date_elements_structure
+            buffer_data += chunk
+            start = 0
+            while True:
+                newline_index = buffer_data.find(b"\n", start)
+                if newline_index == -1:
+                    buffer_data = buffer_data[start:]
+                    break
 
-                time_elements_tuple = (
-                    year,
-                    month,
-                    day_of_month,
-                    hours,
-                    minutes,
-                    seconds,
-                )
-            else:
-                time_elements_tuple = (
-                    self._year,
-                    self._month,
-                    self._day_of_month,
-                    hours,
-                    minutes,
-                    seconds,
-                )
-
-            return dfdatetime_time_elements.TimeElements(
-                time_elements_tuple=time_elements_tuple
-            )
-
-        except (IndexError, TypeError, ValueError) as exception:
-            raise errors.ParseError(
-                f"Unable to parse time elements with error: {exception!s}"
-            )
+                raw_line = buffer_data[start:newline_index].rstrip(b"\r")
+                yield line_offset, raw_line
+                line_offset += newline_index - start + 1
+                start = newline_index + 1
 
     def _ResetState(self):
         """Resets stored values."""
         self._day_of_month = None
+        self._fields = list(self._DEFAULT_FIELDS)
         self._month = None
         self._year = None
-
-        self._SetLineStructures(self._LINE_STRUCTURES)
 
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the plugin.
 
         Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers and
-              other components, such as storage and dfVFS.
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
           text_reader (EncodedTextReader): text reader.
 
         Returns:
           bool: True if this is the correct plugin, False otherwise.
         """
+        sample_text = text_reader.lines
+        if sample_text.startswith("\xef\xbb\xbf"):
+            sample_text = sample_text[3:]
+
         try:
-            self._VerifyString(text_reader.lines)
+            self._VerifyString(sample_text)
         except errors.ParseError:
             return False
 
         self._ResetState()
 
         return True
+
+    # pylint: disable=arguments-differ
+    def Process(self, parser_mediator, file_object=None, **kwargs):
+        """Extracts events from a Microsoft IIS W3C log file.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          file_object (Optional[dfvfs.FileIO]): a file-like object.
+        """
+        plugins.BasePlugin.Process(self, parser_mediator, **kwargs)
+
+        self._ResetState()
+        self._parser_mediator = parser_mediator
+
+        try:
+            file_object.seek(0, os.SEEK_SET)
+            self._current_offset = 0
+
+            for line_number, (byte_offset, raw_line) in enumerate(
+                self._ReadRawLines(file_object), start=1
+            ):
+                if parser_mediator.abort:
+                    break
+
+                self._current_offset = byte_offset
+                line = self._DecodeLine(parser_mediator, raw_line)
+
+                if line_number == 1 and line.startswith("\ufeff"):
+                    line = line[1:]
+
+                if not line.strip():
+                    continue
+
+                if line.startswith("#"):
+                    self._ParseDirectiveLine(parser_mediator, line)
+                    continue
+
+                self._ParseLogLine(parser_mediator, line_number, line)
+
+        finally:
+            self._parser_mediator = None
 
 
 text_parser.TextLogParser.RegisterPlugin(WinIISTextPlugin)
