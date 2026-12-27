@@ -18,8 +18,8 @@ class ChromeCookieEventData(events.EventData):
       creation_time (dfdatetime.DateTimeValues): date and time the cookie was created.
       data (str): value of the cookie.
       expiration_time (dfdatetime.DateTimeValues): date and time the cookie expires.
-      httponly (bool): True if the cookie cannot be accessed through client side script.
       hostname (str): name of the host or domain the cookie is tied to.
+      httponly (bool): True if the cookie cannot be accessed through client side script.
       path (str): path where the cookie got set.
       persistent (bool): True if the cookie is persistent.
       query (str): SQL query that was used to obtain the event data.
@@ -52,15 +52,6 @@ class BaseChromeCookiePlugin(
 ):
     """Shared functionality for a Google Chrome cookies SQLite parser plugin."""
 
-    # Google Analytics __utmz variable translation.
-    GA_UTMZ_TRANSLATION = {
-        "utmcsr": "Last source used to access.",
-        "utmccn": "Ad campaign information.",
-        "utmcmd": "Last type of visit.",
-        "utmctr": "Keywords used to find site.",
-        "utmcct": "Path to the page of referring link.",
-    }
-
     def _GetDateTimeRowValue(self, query_hash, row, value_name):
         """Retrieves a date and time value from the row.
 
@@ -74,7 +65,7 @@ class BaseChromeCookiePlugin(
           dfdatetime.WebKitTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_webkit_time.WebKitTime(timestamp=timestamp)
@@ -94,7 +85,9 @@ class BaseChromeCookiePlugin(
         cookie_data = self._GetRowValue(query_hash, row, "value")
 
         hostname = self._GetRowValue(query_hash, row, "host_key")
-        if hostname.startswith("."):
+        if not isinstance(hostname, str):
+            hostname = ""
+        elif hostname.startswith("."):
             hostname = hostname[1:]
 
         httponly = self._GetRowValue(query_hash, row, "httponly")
@@ -107,7 +100,8 @@ class BaseChromeCookiePlugin(
         else:
             scheme = "http"
 
-        url = f"{scheme:s}://{hostname:s}{path:s}"
+        path_string = path if isinstance(path, str) else ""
+        url = f"{scheme:s}://{hostname:s}{path_string:s}"
 
         event_data = ChromeCookieEventData()
         event_data.access_time = self._GetDateTimeRowValue(

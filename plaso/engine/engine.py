@@ -1,6 +1,9 @@
 """The processing engine."""
 
 import os
+import re
+
+import yaml
 
 from artifacts import errors as artifacts_errors
 from artifacts import reader as artifacts_reader
@@ -190,8 +193,8 @@ class BaseEngine:
         environment_variables,
         user_accounts,
         artifact_filter_names=None,
-        filter_file_path=None,
         enable_artifacts_map=False,
+        filter_file_path=None,
     ):
         """Builds collection filters from artifacts or filter file if available.
 
@@ -202,9 +205,9 @@ class BaseEngine:
           artifact_filter_names (Optional[list[str]]): names of artifact
               definitions that are used for filtering file system and Windows
               Registry key paths.
-          filter_file_path (Optional[str]): path of filter file.
           enable_artifacts_map (Optional[bool]): True if the artifacts path map
               should be generated. Defaults to False.
+          filter_file_path (Optional[str]): path of filter file.
 
         Raises:
           InvalidFilter: if no valid file system find specifications are built.
@@ -233,7 +236,7 @@ class BaseEngine:
                     environment_variables=environment_variables,
                     user_accounts=user_accounts,
                     enable_artifacts_map=enable_artifacts_map,
-                    original_registry_artifact_filter_names=(
+                    original_registry_artifact_filter_names=set(
                         filters_helper.registry_find_specs_artifact_names
                     ),
                 )
@@ -260,12 +263,27 @@ class BaseEngine:
             )
 
             filter_file_object = yaml_filter_file.YAMLFilterFile()
-            filter_file_path_filters = filter_file_object.ReadFromFile(filter_file_path)
-
             filters_helper = path_filters.PathCollectionFiltersHelper()
-            filters_helper.BuildFindSpecs(
-                filter_file_path_filters, environment_variables=environment_variables
-            )
+            try:
+                filter_file_path_filters = filter_file_object.ReadFromFile(
+                    filter_file_path
+                )
+                filters_helper.BuildFindSpecs(
+                    filter_file_path_filters,
+                    environment_variables=environment_variables,
+                )
+            except (
+                OSError,
+                UnicodeDecodeError,
+                ValueError,
+                errors.ParseError,
+                re.error,
+                yaml.YAMLError,
+            ) as exception:
+                raise errors.InvalidFilter(
+                    f"Unable to build find specifications from filter file: "
+                    f"{filter_file_path:s} with error: {exception!s}"
+                )
 
             if (
                 not filters_helper.excluded_file_system_find_specs
@@ -391,7 +409,6 @@ class BaseEngine:
         """
         mediator = preprocess_mediator.PreprocessMediator(storage_writer)
 
-        detected_operating_systems = []
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -402,51 +419,52 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
-            preprocess_manager.PreprocessPluginsManager.RunPlugins(
-                self._artifacts_registry, file_system, mount_point, mediator
-            )
+            try:
+                preprocess_manager.PreprocessPluginsManager.RunPlugins(
+                    self._artifacts_registry, file_system, mount_point, mediator
+                )
 
-            operating_system = mediator.GetValue("operating_system")
-            if not operating_system:
-                continue
+                operating_system = mediator.GetValue("operating_system")
+                if not operating_system:
+                    continue
 
-            detected_operating_systems.append(operating_system)
+                system_configuration = artifacts.SystemConfigurationArtifact(
+                    code_page=mediator.code_page, language=mediator.language
+                )
+                # Ensure environment_variables is a list otherwise serialization will
+                # fail.
+                system_configuration.environment_variables = list(
+                    mediator.GetEnvironmentVariables()
+                )
+                system_configuration.hostname = mediator.hostname
+                system_configuration.keyboard_layout = mediator.GetValue(
+                    "keyboard_layout"
+                )
+                system_configuration.operating_system = mediator.GetValue(
+                    "operating_system"
+                )
+                system_configuration.operating_system_product = mediator.GetValue(
+                    "operating_system_product"
+                )
+                system_configuration.operating_system_version = mediator.GetValue(
+                    "operating_system_version"
+                )
+                # TODO: add support for multi file system system configurations.
+                system_configuration.path_specs = [path_spec]
 
-            system_configuration = artifacts.SystemConfigurationArtifact(
-                code_page=mediator.code_page, language=mediator.language
-            )
-            # Ensure environment_variables is a list otherwise serialization will
-            # fail.
-            system_configuration.environment_variables = list(
-                mediator.GetEnvironmentVariables()
-            )
-            system_configuration.hostname = mediator.hostname
-            system_configuration.keyboard_layout = mediator.GetValue("keyboard_layout")
-            system_configuration.operating_system = mediator.GetValue(
-                "operating_system"
-            )
-            system_configuration.operating_system_product = mediator.GetValue(
-                "operating_system_product"
-            )
-            system_configuration.operating_system_version = mediator.GetValue(
-                "operating_system_version"
-            )
-            # TODO: add support for multi file system system configurations.
-            system_configuration.path_specs = [path_spec]
+                if mediator.time_zone:
+                    system_configuration.time_zone = mediator.time_zone.zone
 
-            if mediator.time_zone:
-                system_configuration.time_zone = mediator.time_zone.zone
-
-            system_configurations.append(system_configuration)
-
-            mediator.Reset()
+                system_configurations.append(system_configuration)
+            finally:
+                mediator.Reset()
 
         if system_configurations:
             # TODO: kept for backwards compatibility.
             self.knowledge_base.ReadSystemConfigurationArtifact(
                 system_configurations[0]
             )
-            for environment_variable in system_configuration.environment_variables:
+            for environment_variable in system_configurations[0].environment_variables:
                 self.knowledge_base.AddEnvironmentVariable(environment_variable)
 
         return system_configurations

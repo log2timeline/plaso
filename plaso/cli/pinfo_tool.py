@@ -8,14 +8,13 @@ import uuid
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
-from plaso.cli import logger
 from plaso.cli import tool_options
 from plaso.cli import tools
 from plaso.cli import views
 from plaso.cli.helpers import manager as helpers_manager
 from plaso.containers import counts
-from plaso.containers import events
 from plaso.containers import event_sources
+from plaso.containers import events
 from plaso.containers import reports
 from plaso.containers import warnings
 from plaso.engine import path_helper
@@ -100,6 +99,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         """
         super().__init__(input_reader=input_reader, output_writer=output_writer)
         self._compare_storage_file_path = None
+        self._output_file_object = None
         self._output_filename = None
         self._output_format = "text"
         self._hash_type = self._DEFAULT_HASH_TYPE
@@ -227,39 +227,6 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             timelining_warnings_by_parser_chain
         )
         return storage_counters
-
-    def _CheckStorageFile(self, storage_file_path, warn_about_existing=False):
-        """Checks if the storage file path is valid.
-
-        Args:
-          storage_file_path (str): path of the storage file.
-          warn_about_existing (bool): True if the user should be warned about
-              the storage file already existing.
-
-        Raises:
-          BadConfigOption: if the storage file path is invalid.
-        """
-        if os.path.exists(storage_file_path):
-            if not os.path.isfile(storage_file_path):
-                raise errors.BadConfigOption(
-                    f"Storage file: {storage_file_path:s} already exists and is not a "
-                    f"file."
-                )
-
-            if warn_about_existing:
-                logger.warning("Appending to an already existing storage file.")
-
-        dirname = os.path.dirname(storage_file_path)
-        if not dirname:
-            dirname = "."
-
-        # TODO: add a more thorough check to see if the storage file really is
-        # a plaso storage file.
-
-        if not os.access(dirname, os.W_OK):
-            raise errors.BadConfigOption(
-                f"Unable to write to storage file: {storage_file_path:s}"
-            )
 
     def _CompareCounter(self, counter, compare_counter):
         """Compares two counters.
@@ -514,19 +481,30 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         self._output_writer.Write(",\n")
 
                 attribute_values = analysis_result.CopyToDict()
-                for key in attribute_names:
-                    value = attribute_values.get(key)
-                    if value is None:
-                        value = ""
-                    elif isinstance(value, int):
-                        value = attribute_mappings.get(key, {}).get(value, value)
-                    elif self._output_format == "json":
-                        value = json.dumps(value, ensure_ascii=False)[1:-1]
-                    attribute_values[key] = value
+                if self._output_format == "json":
+                    record = {}
+                    for key in attribute_names:
+                        value = attribute_values.get(key)
+                        if value is None:
+                            value = ""
+                        elif isinstance(value, int):
+                            value = attribute_mappings.get(key, {}).get(value, value)
+                        record[key] = value
 
-                self._output_writer.Write(
-                    entry_format_string.format(**attribute_values)
-                )
+                    serialized_record = json.dumps(record, ensure_ascii=False)
+                    self._output_writer.Write(f"    {serialized_record:s}")
+                else:
+                    for key in attribute_names:
+                        value = attribute_values.get(key)
+                        if value is None:
+                            value = ""
+                        elif isinstance(value, int):
+                            value = attribute_mappings.get(key, {}).get(value, value)
+                        attribute_values[key] = value
+
+                    self._output_writer.Write(
+                        entry_format_string.format(**attribute_values)
+                    )
 
         self._GenerateReportFooter()
 
@@ -661,14 +639,18 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
                 attribute_values = {
                     "identifier": artifact.identifier or "",
-                    "event_message_files": artifact.event_message_files or [],
                     "log_sources": artifact.log_sources or [],
                     "log_types": artifact.log_types or [],
+                    "event_message_files": artifact.event_message_files or [],
                     "parameter_message_files": artifact.parameter_message_files or [],
                 }
-                self._output_writer.Write(
-                    entry_format_string.format(**attribute_values)
-                )
+                if self._output_format == "json":
+                    serialized_record = json.dumps(attribute_values, ensure_ascii=False)
+                    self._output_writer.Write(f"    {serialized_record:s}")
+                else:
+                    self._output_writer.Write(
+                        entry_format_string.format(**attribute_values)
+                    )
 
         self._GenerateReportFooter()
 
@@ -815,11 +797,14 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         table_view = views.ViewsFactory.GetTableView(
             self._views_format_type, column_names=column_names, title=title
         )
-        for key, numbers_of_events in sorted(differences.items()):
+        for key, numbers_of_events in sorted(
+            differences.items(), key=lambda item: item[0] or ""
+        ):
             value_string = f"{numbers_of_events[0]:d} ({numbers_of_events[1]:d})"
 
+            key_string = key if key is not None else "N/A"
             # A key, such as a path specification, can consist of multiple lines.
-            lines = [line for line in key.split("\n") if line] or [key]
+            lines = [line for line in key_string.split("\n") if line] or [key_string]
             for line in lines:
                 if reverse:
                     table_view.AddRow([value_string, line])
@@ -1085,16 +1070,17 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
             table_view.Write(self._output_writer)
 
-    def _PrintSessionDetailsAsJSON(self, session):
+    def _PrintSessionDetailsAsJSON(self, session, session_identifier):
         """Prints the details of a session as JSON.
 
         Args:
           session (Session): session.
+          session_identifier (str): session identifier, formatted as a UUID.
         """
         json_string = json_serializer.JSONAttributeContainerSerializer.WriteSerialized(
             session
         )
-        self._output_writer.Write(f'"session": {json_string:s}')
+        self._output_writer.Write(f'"{session_identifier:s}": {json_string:s}')
 
     def _PrintSessionDetailsAsTable(self, session, session_identifier):
         """Prints the details of a session as a table.
@@ -1159,6 +1145,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         if self._output_format == "json":
             self._output_writer.Write('"sessions": {')
 
+        json_system_configurations = []
         for session_index, session in enumerate(storage_reader.GetSessions()):
             session_identifier = str(uuid.UUID(hex=session.identifier))
 
@@ -1166,7 +1153,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                 if session_index != 0:
                     self._output_writer.Write(", ")
 
-                self._PrintSessionDetailsAsJSON(session)
+                self._PrintSessionDetailsAsJSON(session, session_identifier)
 
             elif self._output_format in ("markdown", "text"):
                 self._PrintSessionDetailsAsTable(session, session_identifier)
@@ -1176,13 +1163,20 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     "system_configuration", session_index
                 )
                 if system_configuration:
-                    self._PrintSystemConfigurations(
-                        storage_reader,
-                        [system_configuration],
-                        session_identifier=session_identifier,
-                    )
+                    if self._output_format == "json":
+                        json_system_configurations.append(system_configuration)
+                    else:
+                        self._PrintSystemConfigurations(
+                            storage_reader,
+                            [system_configuration],
+                            session_identifier=session_identifier,
+                        )
 
         if self._output_format == "json":
+            if json_system_configurations:
+                self._PrintSystemConfigurations(
+                    storage_reader, json_system_configurations
+                )
             self._output_writer.Write("}")
 
     def _PrintSessionsOverview(self, storage_reader):
@@ -1280,12 +1274,8 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         # TODO: filter time zones on specific system configuration.
         for time_zone in storage_reader.GetAttributeContainers("time_zone"):
-            hours_from_utc, minutes_from_utc = divmod(time_zone.offset, 60)
-            if hours_from_utc < 0:
-                sign = "+"
-                hours_from_utc *= -1
-            else:
-                sign = "-"
+            sign = "+" if time_zone.offset < 0 else "-"
+            hours_from_utc, minutes_from_utc = divmod(abs(time_zone.offset), 60)
 
             time_zone_offset = f"{sign:s}{hours_from_utc:02d}:{minutes_from_utc:02d}"
             table_view.AddRow([time_zone.name, time_zone_offset])
@@ -1303,7 +1293,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         # TODO: filter user accounts on specific system configuration.
         for user_account in storage_reader.GetAttributeContainers("user_account"):
-            table_view.AddRow([user_account.username, user_account.user_directory])
+            table_view.AddRow(
+                [user_account.username or "N/A", user_account.user_directory]
+            )
 
         table_view.Write(self._output_writer)
 
@@ -1328,10 +1320,14 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
                 json_string = (
                     json_serializer.JSONAttributeContainerSerializer.WriteSerialized(
-                        configuration.system_configuration
+                        configuration
                     )
                 )
-                self._output_writer.Write(f'"system_configuration": {json_string:s}')
+                if configuration_index == 0:
+                    key_name = "system_configuration"
+                else:
+                    key_name = f"system_configuration_{configuration_index:d}"
+                self._output_writer.Write(f'"{key_name:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
                 self._PrintSystemConfiguration(
@@ -1450,7 +1446,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         source
                     )
                 )
-                self._output_writer.Write(f'"source": {json_string:s}')
+                identifier = source.GetIdentifier()
+                identifier_string = identifier.CopyToString()
+                self._output_writer.Write(f'"{identifier_string:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
                 if self._verbose or "sources" in self._sections:
@@ -1528,10 +1526,6 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
         write_comma = False
 
-        sorted_warnings = sorted(
-            warnings_by_path_spec.items(),
-            key=lambda item: item[1].number_of_events,
-        )
         for key, count_container in sorted(warnings_by_path_spec.items()):
             if write_comma:
                 self._output_writer.Write(", ")
@@ -1612,11 +1606,15 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         has_recovery_warnings = storage_reader.HasAttributeContainers(
             self._CONTAINER_TYPE_RECOVERY_WARNING
         )
+        has_timelining_warnings = storage_reader.HasAttributeContainers(
+            self._CONTAINER_TYPE_TIMELINING_WARNING
+        )
         if (
             self._output_format == "text"
             and not has_extraction_warnings
             and not has_preprocessing_warnings
             and not has_recovery_warnings
+            and not has_timelining_warnings
         ):
             self._output_writer.Write("\nNo warnings stored.\n")
 
@@ -1705,13 +1703,17 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
           BadConfigOption: if the storage file format is not supported.
         """
         storage_reader = self._GetStorageReader(self._storage_file_path)
-        compare_storage_reader = self._GetStorageReader(self._compare_storage_file_path)
+        compare_storage_reader = None
 
         try:
+            compare_storage_reader = self._GetStorageReader(
+                self._compare_storage_file_path
+            )
             result = self._CompareStores(storage_reader, compare_storage_reader)
 
         finally:
-            compare_storage_reader.Close()
+            if compare_storage_reader:
+                compare_storage_reader.Close()
             storage_reader.Close()
 
         if result:
@@ -2024,11 +2026,23 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     f"Output file: {self._output_filename:s} already exists."
                 )
 
-            # pylint: disable=consider-using-with
-            output_file_object = open(self._output_filename, "wb")
-            self._output_writer = tools.FileObjectOutputWriter(output_file_object)
+            try:
+                # pylint: disable=consider-using-with
+                self._output_file_object = open(self._output_filename, "wb")
+            except OSError as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to open output file: {self._output_filename:s} with "
+                    f"error: {exception!s}"
+                )
+            self._output_writer = tools.FileObjectOutputWriter(self._output_file_object)
 
         self._EnforceProcessMemoryLimit(self._process_memory_limit)
+
+    def Close(self):
+        """Closes any output file opened by the tool."""
+        if self._output_file_object:
+            self._output_file_object.close()
+            self._output_file_object = None
 
     def PrintStorageInformation(self):
         """Prints the storage information.

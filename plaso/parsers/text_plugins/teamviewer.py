@@ -36,7 +36,7 @@ class TeamViewerConnectionsIncomingEventData(events.EventData):
     Attributes:
       activity_type (str): Type of the activity, such as RemoteSupport or
           FileTransfer.
-      connection_display_name (string): The display name of the incoming connection
+      connection_display_name (str): The display name of the incoming connection
           source. Usually the computer name or the TeamViewer user name.
       connection_identifier (str): identifier of the connection, contains an UUID.
       end_time (dfdatetime.DateTimeValues): connection end time in UTC.
@@ -191,13 +191,16 @@ class TeamViewerApplicationLogTextPlugin(interface.TextPluginWithLineContinuatio
           ParseError: if the structure cannot be parsed.
         """
         if key == "_line_continuation":
-            message_body = structure.strip()
-            self._body_lines.append(message_body)
+            if self._body_lines is not None:
+                message_body = structure.strip()
+                self._body_lines.append(message_body)
 
         else:
             if self._event_data:
                 self._event_data.message_body = "".join(self._body_lines)
                 parser_mediator.ProduceEventData(self._event_data)
+                self._event_data = None
+                self._body_lines = None
 
             self._ParseLogLine(structure)
 
@@ -233,6 +236,7 @@ class TeamViewerApplicationLogTextPlugin(interface.TextPluginWithLineContinuatio
             date_time = dfdatetime_time_elements.TimeElementsInMilliseconds(
                 time_elements_tuple=time_elements_tuple
             )
+            date_time.is_local_time = True
             return date_time
 
         except (IndexError, TypeError, ValueError) as exception:

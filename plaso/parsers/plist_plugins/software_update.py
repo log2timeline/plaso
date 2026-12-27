@@ -70,11 +70,15 @@ class MacOSSoftwareUpdatePlistPlugin(interface.PlistPlugin):
 
         recommended_updates = []
         if match.get("LastUpdatesAvailable"):
-            for update_property in match.get("RecommendedUpdates", []):
-                identifier = update_property.get("Identifier")
-                product_key = update_property.get("Product Key")
+            updates = match.get("RecommendedUpdates")
+            if isinstance(updates, list):
+                for update_property in updates:
+                    if not isinstance(update_property, dict):
+                        continue
+                    identifier = update_property.get("Identifier")
+                    product_key = update_property.get("Product Key")
 
-                recommended_updates.append(f"{identifier:s} ({product_key:s})")
+                    recommended_updates.append(f"{identifier!s} ({product_key!s})")
 
         event_data = MacOSSoftwareUpdateEventData()
         event_data.full_update_time = self._GetDateTimeValueFromPlistKey(
