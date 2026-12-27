@@ -19,8 +19,8 @@ class MongoDBLogEventData(events.EventData):
     """MongoDB log event data.
 
     Attributes:
-      attributes (list[str]): additional attributes of the log message, formatted
-          as "name: value".
+      attributes (str): additional attributes of the log message, formatted as
+          comma separated "name: value" pairs.
       component (str): functional component of the log message, such as
           "NETWORK".
       context (str): name of the thread that caused the log message.
@@ -52,25 +52,6 @@ class MongoDBLogJSONLPlugin(interface.JSONLPlugin):
     NAME = "mongodb_log"
     DATA_FORMAT = "MongoDB log file"
 
-    def _GetDateTimeString(self, json_dict):
-        """Retrieves the date and time string of a log message.
-
-        Args:
-          json_dict (dict): JSON dictionary of the log record.
-
-        Returns:
-          str: ISO 8601 date and time string or None if not available.
-        """
-        time_value = json_dict.get("t")
-        if not isinstance(time_value, dict):
-            return None
-
-        date_time_string = time_value.get("$date")
-        if not isinstance(date_time_string, str):
-            return None
-
-        return date_time_string
-
     def _ParseRecord(self, parser_mediator, json_dict):
         """Parses a MongoDB log record.
 
@@ -93,13 +74,20 @@ class MongoDBLogJSONLPlugin(interface.JSONLPlugin):
         corrupted = False
 
         # The date and time is stored as: "t": {"$date": "2020-05-01T15:16:17.180Z"}
-        if self._GetDateTimeString(json_dict):
+        time_value = self._GetJSONValue(json_dict, "t")
+        if isinstance(time_value, dict):
             date_time, corrupted = self._ParseISO8601DateTimeString(
-                parser_mediator, json_dict["t"], "$date"
+                parser_mediator, time_value, "$date"
             )
+        elif time_value is not None:
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: t: {time_value!s} with error: unsupported "
+                f"value type"
+            )
+            corrupted = True
 
         event_data = MongoDBLogEventData()
-        event_data.attributes = attribute_strings or None
+        event_data.attributes = ", ".join(attribute_strings) or None
         event_data.component = self._GetJSONValue(json_dict, "c")
         event_data.context = self._GetJSONValue(json_dict, "ctx")
         event_data.message_body = self._GetJSONValue(json_dict, "msg")
@@ -118,13 +106,23 @@ class MongoDBLogJSONLPlugin(interface.JSONLPlugin):
         Returns:
           bool: True if this is the correct parser, False otherwise.
         """
-        date_time_string = self._GetDateTimeString(json_dict)
+        time_value = json_dict.get("t")
         component = json_dict.get("c")
         message_identifier = json_dict.get("id")
         message_body = json_dict.get("msg")
         severity = json_dict.get("s")
 
-        if not date_time_string or not isinstance(message_identifier, int):
+        if not isinstance(time_value, dict):
+            return False
+
+        date_time_string = time_value.get("$date")
+        if not date_time_string or not isinstance(date_time_string, str):
+            return False
+
+        # Note that a JSON boolean value is an integer in Python.
+        if isinstance(message_identifier, bool) or not isinstance(
+            message_identifier, int
+        ):
             return False
 
         if not isinstance(component, str) or not isinstance(severity, str):

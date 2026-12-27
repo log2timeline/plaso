@@ -610,6 +610,7 @@ message:
 - 'Identifier: {message_identifier}'
 - 'Context: {context}'
 - 'Message: {message_body}'
+- 'Attributes: {attributes}'
 short_message:
 - 'Severity: {severity}'
 - 'Component: {component}'

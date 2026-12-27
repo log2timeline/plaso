@@ -11,6 +11,8 @@ from tests.parsers.jsonl_plugins import test_lib
 class MongoDBLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
     """Tests for the JSON-L parser plugin for MongoDB log files."""
 
+    # pylint: disable=protected-access
+
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
         plugin = mongodb_log.MongoDBLogJSONLPlugin()
@@ -85,6 +87,17 @@ class MongoDBLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         }
         self.assertFalse(plugin.CheckRequiredFormat(json_dict))
 
+        # Check that a record with a message identifier that is a boolean does not
+        # match.
+        json_dict = {
+            "t": {"$date": "2025-10-07T11:02:13.640+02:00"},
+            "s": "I",
+            "c": "NETWORK",
+            "id": True,
+            "msg": "Connection ended",
+        }
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
+
         # Check that a Docker container log record does not match.
         json_dict = {
             "log": "Connection ended\n",
@@ -141,7 +154,7 @@ class MongoDBLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
 
         # A record with attributes that are not strings.
         expected_event_values = {
-            "attributes": ["port: 27017", "ssl: off"],
+            "attributes": "port: 27017, ssl: off",
             "component": "NETWORK",
             "context": "listener",
             "data_type": "mongodb:log:entry",
@@ -156,12 +169,11 @@ class MongoDBLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
 
         # A record with nested attributes.
         expected_event_values = {
-            "attributes": [
-                "type: command",
-                "ns: inventory.items",
-                'command: {"find":"items","filter":{"sku":"A-100"}}',
-                "durationMillis: 214",
-            ],
+            "attributes": (
+                "type: command, ns: inventory.items, "
+                'command: {"find":"items","filter":{"sku":"A-100"}}, '
+                "durationMillis: 214"
+            ),
             "data_type": "mongodb:log:entry",
             "message_body": "Slow query",
             "severity": "W",
@@ -183,6 +195,44 @@ class MongoDBLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 6)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithInvalidDateTime(self):
+        """Tests the Process function with invalid date and time values."""
+        plugin = mongodb_log.MongoDBLogJSONLPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "mongod.log",
+            b'{"t":{"$date":"2025-10-06T09:15:02.104+00:00"},"s":"I","c":"CONTROL",'
+            b'"id":1,"msg":"message 1"}\n'
+            b'{"t":{"$date":1759741013640},"s":"I","c":"CONTROL","id":2,'
+            b'"msg":"message 2"}\n'
+            b'{"t":"2025-10-06T09:15:02.104+00:00","s":"I","c":"CONTROL","id":3,'
+            b'"msg":"message 3"}\n'
+            b'{"s":"I","c":"CONTROL","id":4,"msg":"message 4"}\n',
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
+
+        event_data = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data), 4)
+
+        self.assertIsNotNone(event_data[0].recorded_time)
+        self.assertFalse(event_data[0]._corrupted)
+
+        for index in (1, 2):
+            self.assertIsNone(event_data[index].recorded_time)
+            self.assertTrue(event_data[index]._corrupted)
+
+        # A record without a date and time value is not considered corrupted.
+        self.assertIsNone(event_data[3].recorded_time)
+        self.assertFalse(event_data[3]._corrupted)
 
 
 if __name__ == "__main__":
