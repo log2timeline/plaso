@@ -1,9 +1,9 @@
 """Parser for the Windows Search ESE database (Windows.edb).
 
-The Windows Search (also known as Windows Desktop Search) database stores
-the properties of the items indexed by the Windows Search service. This plugin
-supports the Windows 7 format, where the item properties are stored in the
-SystemIndex_0A table with one column per property.
+The Windows Search (also known as Windows Desktop Search) database stores the properties
+of the items indexed by the Windows Search service. This plugin supports the Windows 7
+format, where the item properties are stored in the SystemIndex_0A table with one column
+per property.
 """
 
 from plaso.containers import events
@@ -74,9 +74,10 @@ class WindowsSearchESEDBPlugin(interface.ESEDBPlugin):
         ]
     )
 
-    # Windows Search fills values that are not set, such as the size of
-    # a directory, with "*" (0x2a) bytes.
-    _EMPTY_VALUE_BYTE = b"*"
+    # Windows Search fills fixed size values that are not set, such as the size
+    # of a directory, with "*" (0x2a) bytes.
+    _EMPTY_FILE_ATTRIBUTE_FLAGS = 0x2A2A2A2A
+    _EMPTY_INTEGER_VALUE_DATA = b"********"
 
     _SUPPORTED_COLUMNS = frozenset(
         [
@@ -94,6 +95,30 @@ class WindowsSearchESEDBPlugin(interface.ESEDBPlugin):
         ]
     )
 
+    def _GetBigEndianIntegerRecordValue(self, record, value_entry):
+        """Retrieves a 64-bit big-endian integer value from the record.
+
+        Args:
+          record (pyesedb.record): ESE record.
+          value_entry (int): value entry.
+
+        Returns:
+          int: value or None if not set.
+
+        Raises:
+          ParseError: if the integer value cannot be parsed.
+        """
+        if record.is_long_value(value_entry):
+            long_value = record.get_value_data_as_long_value(value_entry)
+            value_data = long_value.get_data() if long_value else None
+        else:
+            value_data = record.get_value_data(value_entry)
+
+        if value_data == self._EMPTY_INTEGER_VALUE_DATA:
+            return None
+
+        return self._ConvertValueBinaryDataToUBInt64(value_data)
+
     def _GetSupportedRecordValues(
         self, parser_mediator, table_name, record_index, record, column_indexes
     ):
@@ -108,24 +133,29 @@ class WindowsSearchESEDBPlugin(interface.ESEDBPlugin):
           column_indexes (dict[str, int]): value entry per column name.
 
         Returns:
-          dict[str,object]: values per column name, where values that are not
-              set are None.
+          tuple: containing:
+
+              dict[str,object]: values per column name, where values that are not
+                  set are None.
+              bool: value to indicate the record values were corrupted.
         """
+        corrupted = False
         record_values = {}
         for column_name, value_entry in column_indexes.items():
             try:
-                value_data = record.get_value_data(value_entry)
-                if value_data and value_data == self._EMPTY_VALUE_BYTE * len(
-                    value_data
-                ):
-                    value = None
-                elif column_name in self._BIG_ENDIAN_INTEGER_COLUMNS:
-                    value = self._ConvertValueBinaryDataToUBInt64(value_data)
+                if column_name in self._BIG_ENDIAN_INTEGER_COLUMNS:
+                    value = self._GetBigEndianIntegerRecordValue(record, value_entry)
                 else:
                     value = self._GetRecordValue(record, value_entry)
+                    if (
+                        column_name == "System_FileAttributes"
+                        and value == self._EMPTY_FILE_ATTRIBUTE_FLAGS
+                    ):
+                        value = None
 
-            except (IOError, ValueError, errors.ParseError) as exception:
+            except (OSError, ValueError, errors.ParseError) as exception:
                 value = None
+                corrupted = True
                 parser_mediator.ProduceWarning(
                     f"unable to parse value: {column_name:s} in record: "
                     f"{record_index:d} in table: {table_name:s} with error: "
@@ -134,7 +164,7 @@ class WindowsSearchESEDBPlugin(interface.ESEDBPlugin):
 
             record_values[column_name] = value
 
-        return record_values
+        return record_values, corrupted
 
     def ParseSystemIndexTable(self, parser_mediator, table=None, **unused_kwargs):
         """Parses the SystemIndex_0A table.
@@ -159,7 +189,7 @@ class WindowsSearchESEDBPlugin(interface.ESEDBPlugin):
             if parser_mediator.abort:
                 break
 
-            record_values = self._GetSupportedRecordValues(
+            record_values, corrupted = self._GetSupportedRecordValues(
                 parser_mediator, table.name, record_index, esedb_record, column_indexes
             )
 
@@ -184,7 +214,7 @@ class WindowsSearchESEDBPlugin(interface.ESEDBPlugin):
                 record_values, "System_DateModified"
             )
 
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 esedb.ESEDBParser.RegisterPlugin(WindowsSearchESEDBPlugin)
