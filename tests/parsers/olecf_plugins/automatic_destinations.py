@@ -267,6 +267,45 @@ class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
             fake_winlnk_parser.calls, [(parser_mediator, lnk_item, "# 1a")]
         )
 
+        # Corrupt DestList and failing LNK stream do not prevent parsing sibling LNKs.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer,
+            file_entry=types.SimpleNamespace(
+                name="jump.automaticDestinations-ms", path_spec=None
+            ),
+        )
+        bad_dest_list = _FakeOLECFItem("DestList", b"\x00\x01")
+        bad_lnk = _FakeOLECFItem("1", b"bad")
+        good_lnk = _FakeOLECFItem("2", b"good")
+        root_item = _FakeOLECFItem(
+            "Root Entry", sub_items=[bad_dest_list, bad_lnk, good_lnk]
+        )
+
+        class _PartialFailWinLnkParser(_FakeWinLnkParser):
+            """Fake WinLnk parser that raises OSError on stream '1'."""
+
+            def ParseFileLNKFile(self, parser_mediator, file_object, display_name):
+                if file_object.name == "1":
+                    raise OSError("corrupt stream")
+                super().ParseFileLNKFile(parser_mediator, file_object, display_name)
+
+        partial_parser = _PartialFailWinLnkParser()
+
+        class _PartialTestPlugin(
+            automatic_destinations.AutomaticDestinationsOLECFPlugin
+        ):
+            """Test plugin using a partially failing WinLnk parser."""
+
+            _WINLNK_PARSER = partial_parser
+
+        _PartialTestPlugin().Process(parser_mediator, root_item=root_item)
+        self.assertEqual(len(partial_parser.calls), 1)
+        self.assertEqual(partial_parser.calls[0][1].name, "2")
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

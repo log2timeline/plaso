@@ -187,8 +187,10 @@ class SCCMTextPlugin(interface.TextPlugin):
                     year,
                 ) = time_elements_structure
 
+                # SCCM writes Windows TIME_ZONE_INFORMATION.Bias where
+                # UTC = local + bias (for example -330 for UTC+05:30).
                 time_zone_offset = utc_offset_minutes[1]
-                if utc_offset_minutes[0] == "-":
+                if utc_offset_minutes[0] == "+":
                     time_zone_offset *= -1
 
             else:

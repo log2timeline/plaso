@@ -72,13 +72,14 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
         r"([0-9][0-9]):([0-9][0-9]):([0-9][0-9]) ([AP]M)"
     )
 
-    def _ParseUpdateKeyValue(self, parser_mediator, registry_value):
+    def _ParseUpdateKeyValue(self, parser_mediator, registry_value, registry_key=None):
         """Parses the UpdateKey value.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+          registry_key (Optional[dfwinreg.WinRegistryKey]): Windows Registry key.
 
         Returns:
           dfdatetime_time_elements.TimeElements: date and time value or None if not
@@ -91,7 +92,9 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
             )
             return None
 
-        date_time_string = registry_value.GetDataAsObject()
+        date_time_string = self._GetValueAsObject(
+            parser_mediator, registry_key, registry_value
+        )
         if not date_time_string:
             parser_mediator.ProduceWarning("missing UpdateKey value data")
             return None
@@ -162,10 +165,15 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             if registry_value.name == "UpdateKey":
-                date_time = self._ParseUpdateKeyValue(parser_mediator, registry_value)
+                date_time = self._ParseUpdateKeyValue(
+                    parser_mediator, registry_value, registry_key=registry_key
+                )
             else:
-                value = registry_value.GetDataAsObject()
-                configuration.append(f"{registry_value.name:s}: {value!s}")
+                value = self._GetValueAsObject(
+                    parser_mediator, registry_key, registry_value
+                )
+                if value is not None:
+                    configuration.append(f"{registry_value.name:s}: {value!s}")
 
         if date_time:
             event_data = CCleanerUpdateEventData()

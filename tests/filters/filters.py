@@ -604,6 +604,10 @@ class RegexpInsensitiveOperatorTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(ValueError):
             filters.RegexpInsensitive(arguments=["first", "["])
 
+        # Non-string regexp operand must raise ValueError instead of TypeError.
+        with self.assertRaises(ValueError):
+            filters.Regexp(arguments=["first", 1.5])
+
     def testCompareValue(self):
         """Tests the _CompareValue function."""
         filter_object = filters.RegexpInsensitive(arguments=["first", "Te.t"])
