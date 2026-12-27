@@ -898,21 +898,23 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         return file_entry
 
     def _ProduceExtractionWarning(self, storage_writer, message, path_spec):
-        """Produces an extraction warning.
+        """Produces an extraction warning and logs an error if that fails.
 
         Args:
           storage_writer (StorageWriter): storage writer for a session storage.
           message (str): message of the warning.
           path_spec (dfvfs.PathSpec): path specification or None if not available.
-
-        Raises:
-          RuntimeError: when storage writer is not set.
         """
         if path_spec:
             self._processing_status.error_path_specs.append(path_spec)
 
         warning = warnings.ExtractionWarning(message=message, path_spec=path_spec)
-        storage_writer.AddAttributeContainer(warning)
+        try:
+            storage_writer.AddAttributeContainer(warning)
+        except Exception as exception:  # pylint: disable=broad-except
+            logger.error(
+                f"Unable to produce extraction warning with error: {exception!s}"
+            )
 
     def _ProduceMergeWarning(self, storage_writer, message):
         """Produces an extraction warning for an attribute container merge failure.
@@ -1039,7 +1041,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 warning_message = (
                     f"unable to process path specification with error: {exception!s}"
                 )
-                self._TryProduceExtractionWarning(
+                self._ProduceExtractionWarning(
                     storage_writer, warning_message, path_spec
                 )
 
@@ -1065,7 +1067,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         for task in self._task_manager.GetFailedTasks():
             for path_spec in task.path_specs:
-                self._TryProduceExtractionWarning(
+                self._ProduceExtractionWarning(
                     storage_writer,
                     "Worker failed to process path specification",
                     path_spec,
@@ -1261,21 +1263,6 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         # Kill any lingering processes.
         self._AbortKill()
-
-    def _TryProduceExtractionWarning(self, storage_writer, message, path_spec):
-        """Produces an extraction warning and logs an error if that fails.
-
-        Args:
-          storage_writer (StorageWriter): storage writer for a session storage.
-          message (str): message of the warning.
-          path_spec (dfvfs.PathSpec): path specification or None if not available.
-        """
-        try:
-            self._ProduceExtractionWarning(storage_writer, message, path_spec)
-        except Exception as exception:  # pylint: disable=broad-except
-            logger.error(
-                f"Unable to produce extraction warning with error: {exception!s}"
-            )
 
     def _UpdateForemanProcessStatus(self):
         """Update the foreman process status."""

@@ -210,6 +210,9 @@ class DSVParser(interface.FileObjectParser):
           UnicodeDecodeError: if a line cannot be read with the specified encoding.
         """
         end_of_line = self._end_of_line.encode(encoding)
+        if not end_of_line or len(end_of_line) != len(self._end_of_line):
+            return None
+
         number_of_lines = self.NUMBER_OF_HEADER_LINES + self._NUMBER_OF_SAMPLE_LINES
 
         # The last value contains the remaining data, which is not a complete line.
@@ -330,18 +333,29 @@ class DSVParser(interface.FileObjectParser):
               have been read.
         """
         end_of_line = self._end_of_line.encode(encoding)
+        if not end_of_line or len(end_of_line) != len(self._end_of_line):
+            raise _InsufficientSampleDataError()
 
-        # The last value contains the remaining data, which is not a complete line.
-        lines = sample_data.split(end_of_line)
+        end_of_line_length = len(end_of_line)
+        start_offset = 0
+        line_index = 0
 
-        for index, line in enumerate(lines[:-1]):
-            decoded_line = b"".join([line, end_of_line]).decode(encoding)
+        while True:
+            match_offset = sample_data.find(end_of_line, start_offset)
+            if match_offset == -1:
+                break
+
+            line_end_offset = match_offset + end_of_line_length
+            decoded_line = sample_data[start_offset:line_end_offset].decode(encoding)
 
             # Remove a byte-order mark at the start of the file.
-            if index == 0 and decoded_line[0] == "\ufeff":
+            if line_index == 0 and decoded_line[0] == "\ufeff":
                 decoded_line = decoded_line[1:]
 
             yield decoded_line
+
+            start_offset = line_end_offset
+            line_index += 1
 
         # Note that ending the iteration here would cause the csv module to return
         # an incomplete row, which can differ from the row the line reader returns.
