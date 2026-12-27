@@ -362,9 +362,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
 
         # Generate a map between artifacts and extracted paths.
         if self._enable_artifacts_map:
-            for artifact_name in self._filter_collection.GetMatchingArtifacts(
-                path, os.sep
-            ):
+            for artifact_name in self._GetMatchingArtifacts(path):
                 path_list = self._artifacts_paths_map.setdefault(artifact_name, [])
                 path_list.append(path)
 
@@ -484,6 +482,30 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             self._ExtractDataStream(
                 file_entry, "", destination_path, skip_duplicates=skip_duplicates
             )
+
+    def _GetMatchingArtifacts(self, path):
+        """Retrieves the artifacts that match an extracted path.
+
+        The contents of a directory that matches an artifact are extracted as well,
+        hence the parent directories of the path are also matched.
+
+        Args:
+          path (str): path relative to the destination path.
+
+        Returns:
+          list[str]: sorted names of the artifacts that match the path or one of its
+              parent directories.
+        """
+        artifact_names = set()
+
+        parent_path = None
+        while path and path != parent_path:
+            artifact_names.update(
+                self._filter_collection.GetMatchingArtifacts(path, os.sep)
+            )
+            parent_path, path = path, os.path.dirname(path)
+
+        return sorted(artifact_names)
 
     # TODO: merge with collector and/or engine.
     def _Extract(

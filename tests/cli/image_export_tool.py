@@ -15,6 +15,7 @@ from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.cli import image_export_tool
 from plaso.cli.helpers import manager as helpers_manager
+from plaso.engine import artifacts_trie
 from plaso.engine import engine
 from plaso.lib import errors
 
@@ -712,6 +713,29 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
         with shared_test_lib.TempDirectory() as temp_directory:
             file_entry = path_spec_resolver.Resolver.OpenFileEntry(tsk_path_spec)
             test_tool._ExtractFileEntry(file_entry, temp_directory, output_writer)
+
+    def testGetMatchingArtifacts(self):
+        """Tests the _GetMatchingArtifacts function."""
+        trie = artifacts_trie.ArtifactsTrie()
+        trie.AddPath("TestDirectory", f"{os.sep:s}a_directory", os.sep)
+        trie.AddPath("TestFile", os.sep.join(["", "a_directory", "a_file"]), os.sep)
+        trie.AddPath("TestGlob", os.sep.join(["", "*", "sub_directory"]), os.sep)
+
+        test_tool = image_export_tool.ImageExportTool()
+        test_tool._filter_collection.SetArtifactsTrie(trie)
+
+        for path_segments, expected_artifact_names in (
+            (["a_directory", "a_file"], ["TestDirectory", "TestFile"]),
+            (["a_directory", "another_file"], ["TestDirectory"]),
+            (["other", "sub_directory", "sub", "a_file"], ["TestGlob"]),
+            (["other", "a_file"], []),
+            (["passwords.txt"], []),
+        ):
+            path = os.path.join(*path_segments)
+            with self.subTest(path=path):
+                self.assertEqual(
+                    test_tool._GetMatchingArtifacts(path), expected_artifact_names
+                )
 
     def testParseExtensionsString(self):
         """Tests the _ParseExtensionsString function."""
