@@ -19,6 +19,7 @@ from plaso.parsers.plist_plugins import launchd
 from plaso.parsers.plist_plugins import macos_background_items
 from plaso.parsers.plist_plugins import macos_login_items
 from plaso.parsers.plist_plugins import spotlight_searched_terms
+from plaso.parsers.sqlite_plugins import ios_health
 from plaso.parsers.winreg_plugins import bagmru
 from plaso.parsers.winreg_plugins import diagnosed_applications
 from plaso.storage.fake import writer as fake_writer
@@ -29,21 +30,6 @@ from tests.parsers.plist_plugins import test_lib as plist_plugins_test_lib
 
 class FormattersDataTest(shared_test_lib.BaseTestCase):
     """Tests the formatters configuration files."""
-
-    def _GetFormattersPerDataType(self, path):
-        """Retrieves the formatters per data type defined in a file.
-
-        Args:
-          path (str): path of the formatters file.
-
-        Returns:
-          dict[str, EventFormatter]: formatters per data type.
-        """
-        formatters_file = yaml_formatters_file.YAMLFormattersFile()
-        return {
-            formatter.data_type: formatter
-            for formatter in formatters_file.ReadFromFile(path)
-        }
 
     def testConditionalFormatStringPieces(self):
         """Tests that conditional format string pieces contain 1 attribute name."""
@@ -72,84 +58,6 @@ class FormattersDataTest(shared_test_lib.BaseTestCase):
                     )
 
         self.assertEqual(issues, [])
-
-    def testIOSHealthMessages(self):
-        """Tests the iOS Health messages."""
-        formatters_file_path = self._GetDataFilePath(["formatters", "ios.yaml"])
-        self._SkipIfPathNotExists(formatters_file_path)
-
-        formatters = self._GetFormattersPerDataType(formatters_file_path)
-
-        formatter = formatters["ios:health:heart_rate"]
-
-        event_values = {
-            "bpm": 73,
-            "context": 1.0,
-            "device_name": "Apple Watch",
-            "hardware": "Watch4,3",
-            "software_version": "6.1.3",
-            "source_name": "This Is’s Apple Watch",
-            "time_zone": "America/New_York",
-        }
-        formatter.FormatEventValues(None, event_values)
-
-        expected_message = (
-            "Heart Rate: 73 BPM Context: Background Device: Apple Watch "
-            "Hardware: Watch4,3 Source: This Is’s Apple Watch "
-            "Software version: 6.1.3 Time Zone: America/New_York"
-        )
-        self.assertEqual(formatter.GetMessage(event_values), expected_message)
-        self.assertEqual(formatter.GetMessageShort(event_values), "73 BPM (Background)")
-
-        event_values = {
-            "bpm": 73,
-            "context": None,
-            "device_name": "Apple Watch",
-            "hardware": None,
-            "software_version": None,
-            "source_name": "This Is’s Apple Watch",
-            "time_zone": None,
-        }
-        formatter.FormatEventValues(None, event_values)
-
-        expected_message = (
-            "Heart Rate: 73 BPM Device: Apple Watch Source: This Is’s Apple Watch"
-        )
-        self.assertEqual(formatter.GetMessage(event_values), expected_message)
-        self.assertEqual(formatter.GetMessageShort(event_values), "73 BPM")
-
-        formatter = formatters["ios:health:source_devices"]
-
-        event_values = {
-            "device_name": "iPhone",
-            "firmware": None,
-            "hardware": "iPhone8,4",
-            "local_identifier": None,
-            "manufacturer": "Apple Inc.",
-            "model": "iPhone",
-            "software": "13.3.1",
-            "synchronization_provenance": 0,
-        }
-
-        expected_message = (
-            "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
-            "Hardware Version: iPhone8,4 Software: 13.3.1 "
-            "Synchronization Provenance: 0"
-        )
-        self.assertEqual(formatter.GetMessage(event_values), expected_message)
-        self.assertEqual(
-            formatter.GetMessageShort(event_values), "Source Device: iPhone (iPhone)"
-        )
-
-        event_values["firmware"] = "1.0"
-        event_values["software"] = None
-
-        expected_message = (
-            "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
-            "Hardware Version: iPhone8,4 Firmware: 1.0 "
-            "Synchronization Provenance: 0"
-        )
-        self.assertEqual(formatter.GetMessage(event_values), expected_message)
 
 
 class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
@@ -282,6 +190,70 @@ class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
                                 f"{format_string_piece:s}"
                             ),
                         )
+
+    def testIOSHealthHeartRateMessage(self):
+        """Tests the ios:health:heart_rate message."""
+        event_data = ios_health.IOSHealthHeartRateEventData()
+        event_data.bpm = 73
+        event_data.context = 1.0
+        event_data.device_name = "Apple Watch"
+        event_data.hardware = "Watch4,3"
+        event_data.software_version = "6.1.3"
+        event_data.source_name = "This Is’s Apple Watch"
+        event_data.time_zone = "America/New_York"
+
+        expected_message = (
+            "Heart Rate: 73 BPM Context: Background Device: Apple Watch "
+            "Hardware: Watch4,3 Source: This Is’s Apple Watch "
+            "Software version: 6.1.3 Time Zone: America/New_York"
+        )
+        message, message_short = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, "73 BPM (Background)")
+
+        # A heart rate without context, hardware, software version and time zone.
+        event_data.context = None
+        event_data.hardware = None
+        event_data.software_version = None
+        event_data.time_zone = None
+
+        expected_message = (
+            "Heart Rate: 73 BPM Device: Apple Watch Source: This Is’s Apple Watch"
+        )
+        message, message_short = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, "73 BPM")
+
+    def testIOSHealthSourceDevicesMessage(self):
+        """Tests the ios:health:source_devices message."""
+        event_data = ios_health.IOSHealthSourceDevicesEventData()
+        event_data.device_name = "iPhone"
+        event_data.hardware = "iPhone8,4"
+        event_data.manufacturer = "Apple Inc."
+        event_data.model = "iPhone"
+        event_data.software = "13.3.1"
+        event_data.synchronization_provenance = 0
+
+        expected_message = (
+            "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
+            "Hardware Version: iPhone8,4 Software: 13.3.1 "
+            "Synchronization Provenance: 0"
+        )
+        message, message_short = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, "Source Device: iPhone (iPhone)")
+
+        # A source device with firmware and without software.
+        event_data.firmware = "1.0"
+        event_data.software = None
+
+        expected_message = (
+            "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
+            "Hardware Version: iPhone8,4 Firmware: 1.0 "
+            "Synchronization Provenance: 0"
+        )
+        message, _ = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
 
     def testMacOSBackgroundItemsMessage(self):
         """Tests the macos:background_items:entry message."""
