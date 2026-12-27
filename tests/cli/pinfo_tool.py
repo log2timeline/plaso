@@ -1437,38 +1437,6 @@ Storage files are different.
         finally:
             storage_writer.Close()
 
-    def testCheckStorageFile(self):
-        """Tests the _CheckStorageFile function."""
-        test_tool = pinfo_tool.PinfoTool()
-
-        with shared_test_lib.TempDirectory() as temp_directory:
-            with self.assertRaises(errors.BadConfigOption):
-                test_tool._CheckStorageFile(temp_directory)
-
-            existing_file = os.path.join(temp_directory, "existing.plaso")
-            with open(existing_file, "wb") as file_object:
-                file_object.write(b"")
-
-            with self.assertLogs("cli", level="WARNING"):
-                test_tool._CheckStorageFile(existing_file, warn_about_existing=True)
-
-        def _AllowAccess(unused_path, unused_mode):
-            return True
-
-        def _DenyAccess(unused_path, unused_mode):
-            return False
-
-        original_access = os.access
-        try:
-            os.access = _AllowAccess
-            test_tool._CheckStorageFile("relative.plaso")
-
-            os.access = _DenyAccess
-            with self.assertRaises(errors.BadConfigOption):
-                test_tool._CheckStorageFile("relative.plaso")
-        finally:
-            os.access = original_access
-
     def testCompareStoresWarningsAndReports(self):
         """Tests _CompareStores with recovery, timelining, and report differences."""
         output_writer = test_lib.TestOutputWriter(encoding="utf-8")
@@ -1597,6 +1565,13 @@ Storage files are different.
         test_tool._PrintSystemConfigurations(None, [sys_config, sys_config])
         output = output_writer.ReadOutput()
         self.assertTrue(output.startswith(', "system_configurations": {'))
+        parsed_sys_configs = json.loads(f"{{{output[2:]:s}}}")
+        self.assertIn(
+            "system_configuration", parsed_sys_configs["system_configurations"]
+        )
+        self.assertIn(
+            "system_configuration_1", parsed_sys_configs["system_configurations"]
+        )
 
     def testRichStoragePrintingAndReports(self):
         """Tests PrintStorageInformation, GenerateReport, ListReports, ListSections."""

@@ -106,6 +106,28 @@ class UniqueDomainsPluginTest(test_lib.AnalysisPluginTestCase):
         )
         self.assertEqual(len(analysis_report.analysis_counter), 0)
 
+    def testExamineEventSafariSQLiteAndStripsCredentials(self):
+        """Tests safari:history:visit_sqlite support and hostname extraction."""
+        test_events = [
+            {
+                "_parser_chain": "sqlite/safari_historydb",
+                "data_type": "safari:history:visit_sqlite",
+                "timestamp": "2020-01-01 01:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+                "url": "https://user:secret@Example.COM:8443/path",
+            }
+        ]
+        plugin = unique_domains_visited.UniqueDomainsVisitedPlugin()
+        storage_writer = self._AnalyzeEvents(test_events, plugin)
+
+        analysis_report = storage_writer.GetAttributeContainerByIndex(
+            reports.AnalysisReport.CONTAINER_TYPE, 0
+        )
+        self.assertEqual(analysis_report.analysis_counter["example.com"], 1)
+        self.assertNotIn(
+            "user:secret@Example.COM:8443", analysis_report.analysis_counter
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

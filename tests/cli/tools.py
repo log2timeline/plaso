@@ -8,7 +8,6 @@ import os
 import sys
 import types
 import unittest
-from unittest import mock
 
 import pytz
 
@@ -619,11 +618,10 @@ class FileObjectOutputWriterTest(unittest.TestCase):
 
     def testFlush(self):
         """Tests the Flush function."""
-        file_object = io.BytesIO()
+        file_object = FakeStdout()
         output_writer = tools.FileObjectOutputWriter(file_object)
-        with mock.patch.object(file_object, "flush", wraps=file_object.flush) as flush:
-            output_writer.Flush()
-        flush.assert_called_once_with()
+        output_writer.Flush()
+        self.assertEqual(file_object.flush_calls, 1)
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
@@ -663,10 +661,15 @@ class StdoutOutputWriterTest(unittest.TestCase):
 
     def testFlush(self):
         """Tests the Flush function."""
-        output_writer = tools.StdoutOutputWriter()
-        with mock.patch.object(sys.stdout, "flush", wraps=sys.stdout.flush) as flush:
+        fake_stdout = FakeStdout()
+        original_stdout = sys.stdout
+        sys.stdout = fake_stdout
+        try:
+            output_writer = tools.StdoutOutputWriter()
             output_writer.Flush()
-        flush.assert_called_once_with()
+        finally:
+            sys.stdout = original_stdout
+        self.assertEqual(fake_stdout.flush_calls, 1)
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
