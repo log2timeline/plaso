@@ -64,6 +64,10 @@ class TestPstealTool:
         if self.check_outdated_exception is not None:
             raise self.check_outdated_exception
 
+    def Close(self):
+        """Closes any output module opened by the tool."""
+        return
+
     def ExtractEventsFromSources(self):
         """Records a call to ExtractEventsFromSources or raises an exception."""
         self.extract_events_calls += 1
