@@ -2,7 +2,6 @@
 """Tests for the line-based JSON (JSON-L) log format parser."""
 
 import unittest
-from unittest import mock
 
 from plaso.lib import errors
 from plaso.parsers import jsonl_parser
@@ -240,14 +239,17 @@ class JSONLParserTest(test_lib.ParserTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
+        def _RaiseRecursionError(unused_line):
+            raise RecursionError("maximum recursion depth exceeded")
+
         file_object = self._CreateFileObject("nested.jsonl", b'{"a": 1}\n')
-        with mock.patch.object(
-            jsonl_parser.json,
-            "loads",
-            side_effect=RecursionError("maximum recursion depth exceeded"),
-        ):
+        original_loads = jsonl_parser.json.loads
+        jsonl_parser.json.loads = _RaiseRecursionError
+        try:
             with self.assertRaises(errors.WrongParser):
                 parser.ParseFileObject(parser_mediator, file_object)
+        finally:
+            jsonl_parser.json.loads = original_loads
 
 
 if __name__ == "__main__":

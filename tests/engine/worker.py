@@ -6,7 +6,6 @@ import contextlib
 import os
 import types
 import unittest
-from unittest import mock
 
 try:
     import yara
@@ -1478,13 +1477,18 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         """Tests _SetYaraRules when the Yara analyzer is not available."""
         extraction_worker = worker.EventExtractionWorker()
 
-        with mock.patch.object(
-            analyzers_manager.AnalyzersManager,
-            "GetAnalyzerInstance",
-            side_effect=KeyError("yara"),
-        ):
+        yara_analyzer_class = analyzers_manager.AnalyzersManager._analyzer_classes.get(
+            "yara"
+        )
+        if yara_analyzer_class:
+            analyzers_manager.AnalyzersManager.DeregisterAnalyzer(yara_analyzer_class)
+
+        try:
             with self.assertLogs("engine", level="WARNING") as log_context:
                 extraction_worker._SetYaraRules("rule dummy { condition: true }")
+        finally:
+            if yara_analyzer_class:
+                analyzers_manager.AnalyzersManager.RegisterAnalyzer(yara_analyzer_class)
 
         self.assertNotIn("yara", extraction_worker.GetAnalyzerNames())
         self.assertEqual(len(log_context.output), 1)
