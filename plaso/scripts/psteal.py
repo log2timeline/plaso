@@ -106,6 +106,8 @@ def Main():
         errors.BadConfigOption,
         errors.SourceScannerError,
     ) as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
 
