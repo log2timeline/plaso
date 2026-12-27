@@ -65,13 +65,27 @@ class AzureActivityLogJSONLPlugin(interface.JSONLPlugin):
               other components, such as storage and dfVFS.
           json_dict (dict): JSON dictionary of the log record.
         """
-        event_name_json = self._GetJSONValue(json_dict, "event_name") or {}
-        http_request_json = self._GetJSONValue(json_dict, "http_request") or {}
-        resource_provider_name_json = (
-            self._GetJSONValue(json_dict, "resource_provider_name") or {}
+        event_name_json = self._GetJSONValue(json_dict, "event_name")
+        if not isinstance(event_name_json, dict):
+            event_name_json = {}
+
+        http_request_json = self._GetJSONValue(json_dict, "http_request")
+        if not isinstance(http_request_json, dict):
+            http_request_json = {}
+
+        resource_provider_name_json = self._GetJSONValue(
+            json_dict, "resource_provider_name"
         )
-        resource_type_json = self._GetJSONValue(json_dict, "resource_type") or {}
-        operation_name_json = self._GetJSONValue(json_dict, "operation_name") or {}
+        if not isinstance(resource_provider_name_json, dict):
+            resource_provider_name_json = {}
+
+        resource_type_json = self._GetJSONValue(json_dict, "resource_type")
+        if not isinstance(resource_type_json, dict):
+            resource_type_json = {}
+
+        operation_name_json = self._GetJSONValue(json_dict, "operation_name")
+        if not isinstance(operation_name_json, dict):
+            operation_name_json = {}
 
         date_time, corrupted = self._ParseISO8601DateTimeString(
             parser_mediator, json_dict, "event_timestamp"
@@ -117,7 +131,9 @@ class AzureActivityLogJSONLPlugin(interface.JSONLPlugin):
         event_timestamp = json_dict.get("event_timestamp") or None
         subscription_identifier = json_dict.get("subscription_id") or None
 
-        if None in (event_timestamp, subscription_identifier):
+        if None in (event_timestamp, subscription_identifier) or not isinstance(
+            event_timestamp, str
+        ):
             return False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()

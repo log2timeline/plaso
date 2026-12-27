@@ -68,7 +68,7 @@ class Task(interface.AttributeContainer):
         self.completion_time = None
         self.file_entry_type = None
         self.has_retry = False
-        self.identifier = f"{uuid.uuid4().hex:s}"
+        self.identifier = uuid.uuid4().hex
         self.last_processing_time = None
         self.merge_priority = None
         self.number_of_retries = 0

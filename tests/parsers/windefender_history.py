@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the Windows Defender History parser."""
 
+import io
+import struct
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import windefender_history
 
 from tests.parsers import test_lib
@@ -166,6 +169,45 @@ class WinDefenderHistoryUnitTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseFileObjectErrors(self):
+        """Tests ParseFileObject on truncated, invalid, and bad tracking data."""
+        parser = windefender_history.WinDefenderHistoryParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        class _SizedBytesIO(io.BytesIO):
+            """BytesIO stub exposing dfVFS get_size()."""
+
+            # pylint: disable=invalid-name
+            def get_size(self):
+                """Returns buffer length."""
+                return len(self.getvalue())
+
+        # Truncated value at offset 0 raises WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, _SizedBytesIO(b"\x01\x02"))
+
+        # Valid uint32 value (type 0x05, aligned to 8 bytes) + trailing truncation.
+        uint_entry = struct.pack("<IIII", 4, 0x05, 42, 0)
+        parser.ParseFileObject(parser_mediator, _SizedBytesIO(uint_entry + b"\x01\x02"))
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Two signature values + 5th value in set 2 with non-bytes and bad bytes.
+        sig_bytes = "Magic.Version:1.2\x00".encode("utf-16-le")
+        sig_pad = b"\x00" * ((8 - (len(sig_bytes) % 8)) % 8)
+        sig_entry = struct.pack("<II", len(sig_bytes), 0x15) + sig_bytes + sig_pad
+        # Binary data (type 0x28) containing values_data_size=1 with truncated header.
+        bad_blob = struct.pack("<II", 4, 0x28) + struct.pack("<II", 1, 0)
+        stream_non_bytes = sig_entry + sig_entry + (uint_entry * 5)
+        stream_bad_bytes = sig_entry + sig_entry + (uint_entry * 4) + bad_blob
+        parser.ParseFileObject(parser_mediator, _SizedBytesIO(stream_non_bytes))
+        parser.ParseFileObject(parser_mediator, _SizedBytesIO(stream_bad_bytes))
+        self.assertGreaterEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+        )
 
 
 if __name__ == "__main__":

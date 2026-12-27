@@ -28,7 +28,8 @@ def Main():
     if tool.show_troubleshooting:
         print(f"Using Python version {sys.version!s}")
         print()
-        print(f"Path: {os.path.abspath(__file__)!s}")
+        script_path = os.path.abspath(__file__)
+        print(f"Path: {script_path:s}")
         print()
         print(tool.GetVersionInformation())
         print()
@@ -78,6 +79,9 @@ def Main():
     except errors.BadConfigOption as exception:
         logging.warning(exception)
         return 1
+
+    finally:
+        tool.Close()
 
     if not result:
         return 1

@@ -1,5 +1,7 @@
 """Plist parser plugin for iOS identity services status cache files."""
 
+import math
+
 from dfdatetime import cocoa_time as dfdatetime_cocoa_time
 
 from plaso.containers import events
@@ -52,7 +54,11 @@ class IOSIdstatusachePlistPlugin(interface.PlistPlugin):
               available.
         """
         timestamp = plist_key.get(plist_value_name)
-        if timestamp is None:
+        if (
+            not isinstance(timestamp, (int, float))
+            or isinstance(timestamp, bool)
+            or not math.isfinite(timestamp)
+        ):
             return None
 
         return dfdatetime_cocoa_time.CocoaTime(timestamp=timestamp)
@@ -68,10 +74,12 @@ class IOSIdstatusachePlistPlugin(interface.PlistPlugin):
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
         for _, process_name, process_values in self._RecurseKey(top_level, depth=1):
-            if process_name == "CacheVersion":
+            if process_name == "CacheVersion" or not isinstance(process_values, dict):
                 continue
 
             for apple_identifier, apple_identifier_values in process_values.items():
+                if not isinstance(apple_identifier_values, dict):
+                    continue
                 event_data = IOSIdstatusacheEventData()
                 event_data.apple_identifier = apple_identifier
                 event_data.lookup_time = self._GetDateTimeValueFromPlistKey(

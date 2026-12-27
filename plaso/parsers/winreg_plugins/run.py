@@ -82,9 +82,11 @@ class AutoRunsPlugin(interface.WindowsRegistryPlugin):
             if not registry_value.data or not registry_value.DataIsString():
                 continue
 
-            value_data = registry_value.GetDataAsObject()
-
-            entries.append(f"{registry_value.name:s}: {value_data:s}")
+            value_data = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if isinstance(value_data, str):
+                entries.append(f"{registry_value.name:s}: {value_data:s}")
 
         event_data = RunKeyEventData()
         event_data.entries = sorted(entries)

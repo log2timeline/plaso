@@ -6,25 +6,17 @@ import collections
 from plaso.containers import counts
 from plaso.containers import event_sources
 from plaso.containers import events
-from plaso.containers import reports
-from plaso.containers import warnings
 from plaso.lib import definitions
+from plaso.storage import logger
 from plaso.storage import reader
 
 
 class StorageWriter(reader.StorageReader):
     """Storage writer interface."""
 
-    _CONTAINER_TYPE_ANALYSIS_REPORT = reports.AnalysisReport.CONTAINER_TYPE
-    _CONTAINER_TYPE_ANALYSIS_WARNING = warnings.AnalysisWarning.CONTAINER_TYPE
-    _CONTAINER_TYPE_EVENT = events.EventObject.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
-    _CONTAINER_TYPE_EVENT_DATA_STREAM = events.EventDataStream.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_SOURCE = event_sources.EventSource.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
-    _CONTAINER_TYPE_EXTRACTION_WARNING = warnings.ExtractionWarning.CONTAINER_TYPE
-    _CONTAINER_TYPE_PREPROCESSING_WARNING = warnings.PreprocessingWarning.CONTAINER_TYPE
-    _CONTAINER_TYPE_RECOVERY_WARNING = warnings.RecoveryWarning.CONTAINER_TYPE
 
     # The maximum number of cached event tags
     _MAXIMUM_CACHED_EVENT_TAGS = 32 * 1024
@@ -37,6 +29,7 @@ class StorageWriter(reader.StorageReader):
         """
         super().__init__()
         self._attribute_containers_counter = collections.Counter()
+        self._event_tag_cache_complete = None
         self._event_tag_per_event_identifier = collections.OrderedDict()
         self._storage_type = storage_type
 
@@ -51,6 +44,7 @@ class StorageWriter(reader.StorageReader):
             self._MAXIMUM_CACHED_EVENT_TAGS
         ):
             self._event_tag_per_event_identifier.popitem(last=True)
+            self._event_tag_cache_complete = False
 
         lookup_key = event_identifier.CopyToString()
 
@@ -69,17 +63,25 @@ class StorageWriter(reader.StorageReader):
         Raises:
           OSError: when there is an error querying the storage file.
         """
+        if self._event_tag_cache_complete is None:
+            self._event_tag_cache_complete = not self._store.HasAttributeContainers(
+                self._CONTAINER_TYPE_EVENT_TAG
+            )
+
         lookup_key = event_identifier.CopyToString()
 
         event_tag = self._event_tag_per_event_identifier.get(lookup_key)
-        if not event_tag:
+        if not event_tag and not self._event_tag_cache_complete:
             generator = self._store.GetAttributeContainers(
                 self._CONTAINER_TYPE_EVENT_TAG,
-                filter_expression=f'_event_identifier == "{lookup_key:s}"',
+                filter_expression=f"_event_identifier == {lookup_key!r}",
             )
 
             existing_event_tags = list(generator)
-            if len(existing_event_tags) == 1:
+            if existing_event_tags:
+                if len(existing_event_tags) > 1:
+                    logger.warning("More than 1 event tag returned.")
+
                 event_tag = existing_event_tags[0]
 
                 if len(self._event_tag_per_event_identifier) >= (
@@ -116,6 +118,9 @@ class StorageWriter(reader.StorageReader):
 
         self._store.AddAttributeContainer(container)
 
+        if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_TAG:
+            self._event_tag_cache_complete = False
+
         self._attribute_containers_counter[container.CONTAINER_TYPE] += 1
 
     def AddOrUpdateEventTag(self, event_tag):
@@ -133,12 +138,14 @@ class StorageWriter(reader.StorageReader):
 
         existing_event_tag = self._GetCachedEventTag(event_identifier)
         if not existing_event_tag:
+            cache_complete = self._event_tag_cache_complete
             self.AddAttributeContainer(event_tag)
+            self._event_tag_cache_complete = cache_complete
 
             self._CacheEventTagByEventIdentifier(event_tag, event_identifier)
 
         else:
-            if not set(existing_event_tag.labels).issubset(event_tag.labels):
+            if not set(event_tag.labels).issubset(existing_event_tag.labels):
                 # No need to update the storage if all the labels are already set.
                 existing_event_tag.AddLabels(event_tag.labels)
                 self._store.UpdateAttributeContainer(existing_event_tag)
@@ -156,6 +163,8 @@ class StorageWriter(reader.StorageReader):
 
         self._store.Close()
         self._store = None
+        self._event_tag_cache_complete = None
+        self._event_tag_per_event_identifier.clear()
 
     @abc.abstractmethod
     def GetFirstWrittenEventData(self):
@@ -228,8 +237,8 @@ class StorageWriter(reader.StorageReader):
                 self.UpdateAttributeContainer(data_type_count)
             else:
                 data_type_count = counts.DataTypeCount(name=key, number_of_events=value)
-                data_types_counter[key] = data_type_count
                 self.AddAttributeContainer(data_type_count)
+                stored_data_types_counter[key] = data_type_count
 
     def UpdateEventLabelsCounter(
         self, stored_event_labels_counter, event_labels_counter
@@ -251,8 +260,8 @@ class StorageWriter(reader.StorageReader):
                 event_label_count = counts.EventLabelCount(
                     label=key, number_of_events=value
                 )
-                event_labels_counter[key] = event_label_count
                 self.AddAttributeContainer(event_label_count)
+                stored_event_labels_counter[key] = event_label_count
 
     def UpdateParsersCounter(self, stored_parsers_counter, parsers_counter):
         """Updates the parsers counter.
@@ -269,5 +278,5 @@ class StorageWriter(reader.StorageReader):
                 self.UpdateAttributeContainer(parser_count)
             else:
                 parser_count = counts.ParserCount(name=key, number_of_events=value)
-                parsers_counter[key] = parser_count
                 self.AddAttributeContainer(parser_count)
+                stored_parsers_counter[key] = parser_count

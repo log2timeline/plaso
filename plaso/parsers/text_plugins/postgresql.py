@@ -126,51 +126,53 @@ class PostgreSQLTextPlugin(interface.TextPlugin):
 
     # Extracted from /usr/share/postgresql/13/timezonesets/Default
     # See https://www.postgresql.org/docs/current/datetime-config-files.html
-    _PSQL_TIME_ZONE_MAPPING = {
-        "ACDT": "Australia/Adelaide",
-        "ACST": "Australia/Adelaide",
-        "ADT": "America/Glace_Bay",
-        "AEDT": "Australia/Brisbane",
-        "AEST": "Australia/Brisbane",
-        "AKDT": "America/Anchorage",
-        "AKST": "America/Anchorage",
-        "AST": "America/Anguilla",
-        "AWST": "Australia/Perth",
-        "BST": "Europe/London",
-        "CDT": "America/Chicago",
-        "CEST": "Africa/Ceuta",
-        "CET": "Africa/Algiers",
-        "CETDST": "Africa/Ceuta",
-        "CST": "America/Chicago",
-        "EAT": "Africa/Addis_Ababa",
-        "EDT": "America/Detroit",
-        "EEST": "Africa/Cairo",
-        "EET": "Africa/Cairo",
-        "EETDST": "Africa/Cairo",
-        "EST": "America/Cancun",
-        "GMT": "Africa/Abidjan",
-        "HKT": "Asia/Hong_Kong",
-        "HST": "Pacific/Honolulu",
-        "IDT": "Asia/Jerusalem",
-        "IST": "Asia/Jerusalem",
-        "JST": "Asia/Tokyo",
-        "KST": "Asia/Seoul",
-        "MDT": "America/Boise",
-        "MSK": "Europe/Moscow",
-        "MST": "America/Boise",
-        "NDT": "America/St_Johns",
-        "NST": "America/St_Johns",
-        "NZDT": "Antarctica/McMurdo",
-        "NZST": "Antarctica/McMurdo",
-        "PDT": "America/Dawson",
-        "PKST": "Asia/Karachi",
-        "PKT": "Asia/Karachi",
-        "PST": "America/Dawson",
-        "SAST": "Africa/Johannesburg",
-        "UCT": "Etc/UCT",
-        "WAT": "Africa/Bangui",
-        "WET": "Africa/Casablanca",
-        "WETDST": "Atlantic/Canary",
+    # Time zone offsets are in minutes relative to UTC.
+    _PSQL_TIME_ZONE_OFFSETS = {
+        "ACDT": 630,
+        "ACST": 570,
+        "ADT": -180,
+        "AEDT": 660,
+        "AEST": 600,
+        "AKDT": -480,
+        "AKST": -540,
+        "AST": -240,
+        "AWST": 480,
+        "BST": 60,
+        "CDT": -300,
+        "CEST": 120,
+        "CET": 60,
+        "CETDST": 120,
+        "CST": -360,
+        "EAT": 180,
+        "EDT": -240,
+        "EEST": 180,
+        "EET": 120,
+        "EETDST": 180,
+        "EST": -300,
+        "GMT": 0,
+        "HKT": 480,
+        "HST": -600,
+        "IDT": 180,
+        "IST": 120,
+        "JST": 540,
+        "KST": 540,
+        "MDT": -360,
+        "MSK": 180,
+        "MST": -420,
+        "NDT": -150,
+        "NST": -210,
+        "NZDT": 780,
+        "NZST": 720,
+        "PDT": -420,
+        "PKST": 360,
+        "PKT": 300,
+        "PST": -480,
+        "SAST": 120,
+        "UCT": 0,
+        "UTC": 0,
+        "WAT": 60,
+        "WET": 0,
+        "WETDST": 60,
     }
 
     def _ParseRecord(self, parser_mediator, key, structure):
@@ -200,12 +202,11 @@ class PostgreSQLTextPlugin(interface.TextPlugin):
         )
         username_and_database = "".join(username_and_database)
 
-        # TODO: move this into timeliner
-        time_zone_string = self._PSQL_TIME_ZONE_MAPPING.get(
-            time_zone_string, time_zone_string
+        time_zone_offset = self._PSQL_TIME_ZONE_OFFSETS.get(time_zone_string)
+        date_time = self._ParseTimeElements(
+            time_elements_structure, time_zone_offset=time_zone_offset
         )
-        date_time = self._ParseTimeElements(time_elements_structure)
-        if time_zone_string != "UTC":
+        if time_zone_offset is None:
             date_time.is_local_time = True
             date_time.time_zone_hint = time_zone_string
 
@@ -218,12 +219,13 @@ class PostgreSQLTextPlugin(interface.TextPlugin):
 
         parser_mediator.ProduceEventData(event_data)
 
-    def _ParseTimeElements(self, time_elements_structure):
+    def _ParseTimeElements(self, time_elements_structure, time_zone_offset=None):
         """Parses date and time elements of a log line.
 
         Args:
           time_elements_structure (pyparsing.ParseResults): date and time elements
               of a log line.
+          time_zone_offset (Optional[int]): time zone offset in minutes.
 
         Returns:
           dfdatetime.TimeElements: date and time value.
@@ -250,7 +252,8 @@ class PostgreSQLTextPlugin(interface.TextPlugin):
                         hours,
                         minutes,
                         seconds,
-                    )
+                    ),
+                    time_zone_offset=time_zone_offset,
                 )
 
             else:
@@ -266,7 +269,8 @@ class PostgreSQLTextPlugin(interface.TextPlugin):
                         minutes,
                         seconds,
                         milliseconds,
-                    )
+                    ),
+                    time_zone_offset=time_zone_offset,
                 )
 
             return date_time

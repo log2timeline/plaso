@@ -18,8 +18,8 @@ class FirefoxCookieEventData(events.EventData):
       creation_time (dfdatetime.DateTimeValues): date and time the cookie was created.
       data (str): cookie data.
       expiration_time (dfdatetime.DateTimeValues): date and time the cookie expires.
-      httponly (bool): True if the cookie cannot be accessed through client side script.
       hostname (str): name of the host or domain the cookie is tied to.
+      httponly (bool): True if the cookie cannot be accessed through client side script.
       offset (str): identifier of the row, from which the event data was extracted.
       path (str): URI of the page that set the cookie.
       query (str): SQL query that was used to obtain the event data.
@@ -67,7 +67,7 @@ class BaseFirefoxCookiePlugin(
         timestamp = self._GetRowValue(query_hash, row, value_name)
         # Note that pysqlite3 can return an empty string for a NULL value.
         # Also see: https://github.com/log2timeline/plaso/issues/4961
-        if timestamp is None or not isinstance(timestamp, int):
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -87,6 +87,8 @@ class BaseFirefoxCookiePlugin(
         cookie_name = self._GetRowValue(query_hash, row, "name")
 
         hostname = self._GetRowValue(query_hash, row, "host")
+        if not isinstance(hostname, str):
+            hostname = ""
         if hostname.startswith("."):
             hostname = hostname[1:]
 
@@ -97,7 +99,8 @@ class BaseFirefoxCookiePlugin(
             url_scheme = "http"
 
         path = self._GetRowValue(query_hash, row, "path")
-        url = f"{url_scheme:s}://{hostname:s}{path:s}"
+        path_string = path if isinstance(path, str) else ""
+        url = f"{url_scheme:s}://{hostname:s}{path_string:s}"
 
         event_data = FirefoxCookieEventData()
         event_data.access_time = self._GetPosixTimeInMicrosecondsRowValue(
@@ -231,6 +234,22 @@ class FirefoxCookie10Plugin(BaseFirefoxCookiePlugin):
             )
         }
     ]
+
+    def CheckRequiredTablesAndColumns(self, database):
+        """Checks if the database has the required tables and columns.
+
+        Args:
+          database (SQLiteDatabase): database.
+
+        Returns:
+          bool: True if the database has the required tables and columns and does
+              not match schema version 2 (which includes baseDomain).
+        """
+        if not super().CheckRequiredTablesAndColumns(database):
+            return False
+
+        columns = database.columns_per_table.get("moz_cookies", ())
+        return "baseDomain" not in columns
 
 
 sqlite.SQLiteParser.RegisterPlugins([FirefoxCookie2Plugin, FirefoxCookie10Plugin])

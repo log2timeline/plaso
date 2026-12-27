@@ -182,6 +182,13 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
             record_offset + attribute_values_data_offset + attribute_value_offset
         )
         attribute_value_offset -= attribute_values_data_offset + 1
+        if attribute_value_offset < 0 or attribute_value_offset >= len(
+            attribute_values_data
+        ):
+            raise errors.ParseError(
+                f"Binary data attribute value offset out of bounds at offset: "
+                f"0x{file_offset:08x}"
+            )
         attribute_value_data = attribute_values_data[attribute_value_offset:]
 
         try:
@@ -228,6 +235,13 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
             record_offset + attribute_values_data_offset + attribute_value_offset
         )
         attribute_value_offset -= attribute_values_data_offset + 1
+        if attribute_value_offset < 0 or attribute_value_offset >= len(
+            attribute_values_data
+        ):
+            raise errors.ParseError(
+                f"Date time attribute value offset out of bounds at offset: "
+                f"0x{file_offset:08x}"
+            )
         attribute_value_data = attribute_values_data[attribute_value_offset:]
 
         try:
@@ -274,6 +288,13 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
             record_offset + attribute_values_data_offset + attribute_value_offset
         )
         attribute_value_offset -= attribute_values_data_offset + 1
+        if attribute_value_offset < 0 or attribute_value_offset >= len(
+            attribute_values_data
+        ):
+            raise errors.ParseError(
+                f"Integer attribute value offset out of bounds at offset: "
+                f"0x{file_offset:08x}"
+            )
         attribute_value_data = attribute_values_data[attribute_value_offset:]
 
         try:
@@ -318,6 +339,13 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
             record_offset + attribute_values_data_offset + attribute_value_offset
         )
         attribute_value_offset -= attribute_values_data_offset + 1
+        if attribute_value_offset < 0 or attribute_value_offset >= len(
+            attribute_values_data
+        ):
+            raise errors.ParseError(
+                f"String attribute value offset out of bounds at offset: "
+                f"0x{file_offset:08x}"
+            )
         attribute_value_data = attribute_values_data[attribute_value_offset:]
 
         try:
@@ -354,8 +382,8 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
             or file_header.minor_format_version != self._MINOR_VERSION
         ):
             raise errors.ParseError(
-                f"Unsupported format version: {file_header.major_format_version:s}."
-                f"{file_header.minor_format_version:s}"
+                f"Unsupported format version: {file_header.major_format_version:d}."
+                f"{file_header.minor_format_version:d}"
             )
 
         return file_header
@@ -390,6 +418,11 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         file_offset = file_object.tell()
         record_data_offset = file_offset - record_offset
         record_data_size = record_header.data_size - (file_offset - record_offset)
+        if record_data_size < 0:
+            raise errors.ParseError(
+                f"Invalid record data size: {record_data_size:d} at offset: "
+                f"0x{record_offset:08x}"
+            )
         record_data = file_object.read(record_data_size)
 
         if record_header.key_data_size > 0:
@@ -500,6 +533,11 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         attribute_values_data_size = record_header.data_size - (
             file_offset - record_offset
         )
+        if attribute_values_data_size < 0:
+            raise errors.ParseError(
+                f"Invalid schema attributes data size: {attribute_values_data_size:d} "
+                f"at offset: 0x{record_offset:08x}"
+            )
         attribute_values_data = file_object.read(attribute_values_data_size)
 
         relation_identifier = self._ReadAttributeValueInteger(
@@ -538,16 +576,28 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
 
         if not table:
             raise errors.ParseError(
-                f"Missing table for relation identifier: {relation_identifier:d}"
+                f"Missing table for relation identifier: {relation_identifier!s}"
             )
 
         if attribute_name is None and attribute_value_offsets[1] != 0:
             attribute_value_offset = attribute_value_offsets[1]
             attribute_value_offset -= attribute_values_data_offset + 1
+            if attribute_value_offset < 0 or (
+                attribute_value_offset + 4 > len(attribute_values_data)
+            ):
+                raise errors.ParseError(
+                    f"Attribute name offset out of bounds: {attribute_value_offset:d}"
+                )
             attribute_name = attribute_values_data[
                 attribute_value_offset : attribute_value_offset + 4
             ]
-            attribute_name = attribute_name.decode("ascii")
+            try:
+                attribute_name = attribute_name.decode("ascii")
+            except UnicodeDecodeError as exception:
+                raise errors.ParseError(
+                    f"Unable to decode attribute name as ASCII with error: "
+                    f"{exception!s}"
+                )
 
         column = KeychainDatabaseColumn()
         column.attribute_data_type = attribute_data_type
@@ -644,7 +694,12 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         record_values, _ = self._ReadStructureFromFileObject(
             file_object, file_offset, data_type_map
         )
-        relation_name = record_values.relation_name.decode("ascii")
+        try:
+            relation_name = record_values.relation_name.decode("ascii")
+        except UnicodeDecodeError as exception:
+            raise errors.ParseError(
+                f"Unable to decode relation name as ASCII with error: {exception!s}"
+            )
 
         table = KeychainDatabaseTable()
         table.relation_identifier = record_values.relation_identifier
@@ -765,11 +820,15 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
                   if the value does not represent a valid string.
               bool: value to indicate the date and time value was corrupted.
         """
-        date_time_value = record[name]
+        date_time_value = record.get(name)
         if not date_time_value:
             return None, False
 
-        if date_time_value[14] != "Z":
+        if (
+            not isinstance(date_time_value, str)
+            or len(date_time_value) < 15
+            or date_time_value[14] != "Z"
+        ):
             parser_mediator.ProduceWarning(
                 f"unsupported date and time value: {date_time_value!s}"
             )
@@ -818,9 +877,15 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
                   be extracted or binary data value is None (NULL).
               bool: value to indicate the binary data value was corrupted.
         """
-        binary_data_value = record[name]
+        binary_data_value = record.get(name)
         if not binary_data_value:
             return None, False
+
+        if not isinstance(binary_data_value, bytes):
+            parser_mediator.ProduceWarning(
+                f"Unsupported binary data value type for: {name:s}"
+            )
+            return None, True
 
         corrupted = False
 
@@ -853,12 +918,18 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
                   None (NULL).
               bool: value to indicate the tag string value was corrupted.
         """
-        integer_value = record[name]
+        integer_value = record.get(name)
         if not integer_value:
             return None, False
 
+        if not isinstance(integer_value, int) or isinstance(integer_value, bool):
+            parser_mediator.ProduceWarning(
+                f"Unsupported integer tag value type for: {name:s}"
+            )
+            return None, True
+
         corrupted = False
-        tag_string = codecs.decode(f"{integer_value:08x}", "hex")
+        tag_string = codecs.decode(f"{integer_value & 0xFFFFFFFF:08x}", "hex")
 
         try:
             tag_string = tag_string.decode("utf-8")
@@ -909,6 +980,8 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
             record,
             "acct",
         )
+        corrupted = corrupted or value_corrupted
+
         event_data.comments, value_corrupted = self._ParseIntegerTagString(
             parser_mediator, record, "crtr"
         )
@@ -961,17 +1034,27 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
 
         corrupted = False
 
-        protocol_value = record["ptcl"]
-        protocol_string = codecs.decode(f"{protocol_value:08x}", "hex")
-
-        try:
-            protocol_string = protocol_string.decode("utf-8")
-        except UnicodeDecodeError:
-            parser_mediator.ProduceWarning(
-                "Unable to decode ptcl as UTF-8. Unsupported code points are escaped."
-            )
-            protocol_string = protocol_string.decode("utf-8", errors="backslashreplace")
+        protocol_value = record.get("ptcl")
+        if protocol_value is None:
+            protocol_string = None
+        elif not isinstance(protocol_value, int) or isinstance(protocol_value, bool):
+            parser_mediator.ProduceWarning("Unsupported ptcl value type.")
+            protocol_string = None
             corrupted = True
+        else:
+            protocol_string = codecs.decode(f"{protocol_value & 0xFFFFFFFF:08x}", "hex")
+
+            try:
+                protocol_string = protocol_string.decode("utf-8")
+            except UnicodeDecodeError:
+                parser_mediator.ProduceWarning(
+                    "Unable to decode ptcl as UTF-8. Unsupported code points are "
+                    "escaped."
+                )
+                protocol_string = protocol_string.decode(
+                    "utf-8", errors="backslashreplace"
+                )
+                corrupted = True
 
         ssgp_hash = codecs.encode(key[4:], "hex")
         try:
@@ -1029,7 +1112,7 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         )
         corrupted = corrupted or value_corrupted
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -1058,17 +1141,39 @@ class KeychainParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper)
         except (ValueError, errors.ParseError):
             raise errors.WrongParser("Unable to parse file header.")
 
-        tables = self._ReadTablesArray(file_object, file_header.tables_array_offset)
+        try:
+            tables = self._ReadTablesArray(file_object, file_header.tables_array_offset)
+        except (OSError, ValueError, errors.ParseError) as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to parse keychain tables array with error: {exception!s}"
+            )
+            return
 
         table = tables.get(self._RECORD_TYPE_APPLICATION_PASSWORD)
         if table:
             for record in table.records:
-                self._ParseApplicationPasswordRecord(parser_mediator, record)
+                if parser_mediator.abort:
+                    break
+                try:
+                    self._ParseApplicationPasswordRecord(parser_mediator, record)
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"Unable to parse application password record with error: "
+                        f"{exception!s}"
+                    )
 
         table = tables.get(self._RECORD_TYPE_INTERNET_PASSWORD)
         if table:
             for record in table.records:
-                self._ParseInternetPasswordRecord(parser_mediator, record)
+                if parser_mediator.abort:
+                    break
+                try:
+                    self._ParseInternetPasswordRecord(parser_mediator, record)
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"Unable to parse Internet password record with error: "
+                        f"{exception!s}"
+                    )
 
 
 manager.ParsersManager.RegisterParser(KeychainParser)
