@@ -646,6 +646,12 @@ class AppCompatCacheWindowsRegistryPlugin(
         if not data_type_map_name:
             raise errors.ParseError(f"Unsupported format type: {format_type:d}")
 
+        if (
+            format_type == self._FORMAT_TYPE_10
+            and value_data[:4] == b"\x34\x00\x00\x00"
+        ):
+            data_type_map_name = "appcompatcache_header_10_creators"
+
         data_type_map = self._GetDataTypeMap(data_type_map_name)
         context = dtfabric_data_maps.DataTypeMapContext()
 
@@ -678,11 +684,14 @@ class AppCompatCacheWindowsRegistryPlugin(
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
         """
         value = registry_key.GetValueByName("AppCompatCache")
-        if not value or not value.data:
+        if not value:
             return
 
-        value_data = value.data
-        value_data_size = len(value.data)
+        value_data = self._GetValueData(parser_mediator, registry_key, value)
+        if not value_data:
+            return
+
+        value_data_size = len(value_data)
 
         try:
             format_type = self._CheckSignature(value_data)

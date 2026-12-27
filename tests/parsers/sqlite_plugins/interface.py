@@ -355,11 +355,26 @@ class SQLiteInterfaceTest(test_lib.SQLitePluginTestCase):
             )
         )
 
-        # _HashRow falls back to repr() on UnicodeDecodeError.
-        row_hash = plugin._HashRow(  # pylint: disable=protected-access
-            [_BadStrValue(), "ok"]
+        # _HashRow distinguishes column boundaries, types, and unhashable values.
+        self.assertNotEqual(
+            plugin._HashRow(["a b", "c"]),  # pylint: disable=protected-access
+            plugin._HashRow(["a", "b c"]),  # pylint: disable=protected-access
         )
-        self.assertEqual(row_hash, hash("<BadStrValue> ok"))
+        self.assertNotEqual(
+            plugin._HashRow([None]),  # pylint: disable=protected-access
+            plugin._HashRow(["None"]),  # pylint: disable=protected-access
+        )
+        self.assertNotEqual(
+            plugin._HashRow([1]),  # pylint: disable=protected-access
+            plugin._HashRow(["1"]),  # pylint: disable=protected-access
+        )
+        unhashable_row_hash = plugin._HashRow(  # pylint: disable=protected-access
+            [bytearray(b"abc"), "ok"]
+        )
+        self.assertEqual(
+            unhashable_row_hash,
+            hash(((bytearray, repr(bytearray(b"abc"))), (str, "ok"))),
+        )
 
     def testErrorAndAbortPaths(self):
         """Tests error handling, missing callbacks, and abort in SQLitePlugin."""

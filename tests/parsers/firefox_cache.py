@@ -379,6 +379,34 @@ class FirefoxCacheParserTest(test_lib.ParserTestCase):
                 parser_mediator, cache_file, "_CACHE_001_", config.block_size
             )
 
+        # ParseError inside _GetFirefoxConfig advances past bad blocks to EOF
+        # instead of infinite-looping.
+        slice_end = config.first_record_offset + config.block_size * 4
+        small_file = self._CreateFileObject("_CACHE_001_", valid_data[:slice_end])
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            failing_parser.ParseFileObject(parser_mediator, small_file)
+
+        # ParseError inside ParseFileObject advances by block_size and continues.
+        class _FailAfterFirstFirefoxCacheParser(firefox_cache.FirefoxCacheParser):
+            """Parser that fails body parsing after _GetFirefoxConfig succeeds."""
+
+            def _ParseCacheEntry(
+                self, parser_mediator, file_object, display_name, block_size
+            ):
+                if parser_mediator is not None:
+                    raise errors.ParseError("corrupt body")
+                return super()._ParseCacheEntry(
+                    parser_mediator, file_object, display_name, block_size
+                )
+
+        small_file = self._CreateFileObject("_CACHE_001_", valid_data[:slice_end])
+        _FailAfterFirstFirefoxCacheParser().ParseFileObject(parser_mediator, small_file)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
 
 class FirefoxCache2ParserTest(test_lib.ParserTestCase):
     """Tests for the Firefox cache version 2 file parser."""

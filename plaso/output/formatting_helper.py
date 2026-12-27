@@ -270,17 +270,17 @@ class FieldFormattingHelper:
                     return "Invalid"
 
         else:
-            if not event.date_time or event.date_time.is_local_time:
-                timestamp = event.timestamp
-            else:
-                timestamp = event.date_time.GetPlasoTimestamp()
-
-            # For now check if event.timestamp is set, to mimic existing behavior of
-            # using 0000-00-00T00:00:00.000000+00:00 for 0 timestamp values
-            if not timestamp:
-                return "0000-00-00T00:00:00.000000+00:00"
-
             try:
+                if not event.date_time or event.date_time.is_local_time:
+                    timestamp = event.timestamp
+                else:
+                    timestamp = event.date_time.GetPlasoTimestamp()
+
+                # For now check if event.timestamp is set, to mimic existing behavior of
+                # using 0000-00-00T00:00:00.000000+00:00 for 0 timestamp values
+                if not timestamp:
+                    return "0000-00-00T00:00:00.000000+00:00"
+
                 # Note that setting tzinfo to None can have unexpected results on
                 # certain platforms.
                 datetime_object = datetime.datetime(
@@ -665,7 +665,9 @@ class FieldFormattingHelper:
             "windows:registry:service",
         ):
             value_strings = []
-            for name, data_type, data in sorted(values):
+            for name, data_type, data in sorted(
+                values, key=lambda item: (item[0] or "", item[1] or "")
+            ):
                 name_string = name or "(default)"
                 if data is None or data in ("", b""):
                     data_string = "(empty)"
@@ -734,12 +736,14 @@ class FieldFormattingHelper:
         """
         event_identifier = event.GetIdentifier()
         event_identifier_string = event_identifier.CopyToString()
+        timestamp_desc = getattr(event, "timestamp_desc", None) or "N/A"
+        data_type = getattr(event_data, "data_type", None) or "N/A"
         display_name = getattr(event_data, "display_name", None) or "N/A"
         parser_chain = getattr(event_data, "_parser_chain", None) or "N/A"
 
         logger.error(
             f"Event: {event_identifier_string!s} description: "
-            f"{event.timestamp_desc:s} data type: {event_data.data_type:s} "
+            f"{timestamp_desc:s} data type: {data_type:s} "
             f"display name: {display_name:s} parser chain: {parser_chain:s} with "
             f"error: {error_message:s}"
         )
