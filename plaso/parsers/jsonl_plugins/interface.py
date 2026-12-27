@@ -62,7 +62,7 @@ class JSONLPlugin(plugins.BasePlugin):
               bool: value to indicate the date and time string was corrupted.
         """
         iso8601_string = self._GetJSONValue(json_dict, name)
-        if not iso8601_string:
+        if iso8601_string is None:
             return None, False
 
         if not isinstance(iso8601_string, str):
@@ -158,7 +158,12 @@ class JSONLPlugin(plugins.BasePlugin):
 
             try:
                 json_dict = json.loads(line)
-            except (json_decoder.JSONDecodeError, TypeError, ValueError) as exception:
+            except (
+                RecursionError,
+                json_decoder.JSONDecodeError,
+                TypeError,
+                ValueError,
+            ) as exception:
                 logger.debug(f"unable to parse json with error: {exception!s}")
 
                 if len(line) > 80:

@@ -28,6 +28,7 @@ class UniqueDomainsVisitedPlugin(interface.AnalysisPlugin):
             "msie:webcache:container",
             "opera:history:entry",
             "safari:history:visit",
+            "safari:history:visit_sqlite",
         ]
     )
 
@@ -55,7 +56,7 @@ class UniqueDomainsVisitedPlugin(interface.AnalysisPlugin):
             except ValueError:
                 return
 
-            domain = getattr(parsed_url, "netloc", None)
+            domain = getattr(parsed_url, "hostname", None)
             if domain:
                 self._analysis_counter[domain] += 1
 
