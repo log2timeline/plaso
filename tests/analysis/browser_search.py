@@ -124,6 +124,15 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
             ),
             "funny cats",
         )
+        self.assertIsNone(
+            plugin._ExtractQueryStringValue("https://duckduckgo.com/?q= &t=h_", "q")
+        )
+        self.assertEqual(
+            plugin._ExtractQueryStringValue(
+                "https://duckduckgo.com/?q=&q=funny+cats", "q"
+            ),
+            "funny cats",
+        )
 
         # GMail
         self.assertIsNone(
@@ -178,31 +187,37 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
 
         # Yahoo
         self.assertIsNone(
-            plugin._ExtractKeyValue("https://search.yahoo.com/search", "p")
+            plugin._ExtractQueryStringValue("https://search.yahoo.com/search", "p")
         )
         self.assertIsNone(
-            plugin._ExtractKeyValue("https://search.yahoo.com/search?p=&fr=1", "p")
+            plugin._ExtractQueryStringValue(
+                "https://search.yahoo.com/search?p=&fr=1", "p"
+            )
         )
         self.assertEqual(
-            plugin._ExtractKeyValue(
+            plugin._ExtractQueryStringValue(
                 "https://search.yahoo.com/search?p=funny+cats&fr=yfp", "p"
             ),
             "funny cats",
         )
         self.assertIsNone(
-            plugin._ExtractKeyValue("https://search.yahoo.com/search?p= &fr=1", "p")
+            plugin._ExtractQueryStringValue(
+                "https://search.yahoo.com/search?p= &fr=1", "p"
+            )
         )
         self.assertIsNone(
-            plugin._ExtractKeyValue("https://search.yahoo.com/search?top=1&fr=1", "p")
+            plugin._ExtractQueryStringValue(
+                "https://search.yahoo.com/search?top=1&fr=1", "p"
+            )
         )
         self.assertEqual(
-            plugin._ExtractKeyValue(
+            plugin._ExtractQueryStringValue(
                 "https://search.yahoo.com/search?top=1&p=actual+query", "p"
             ),
             "actual query",
         )
         self.assertEqual(
-            plugin._ExtractKeyValue(
+            plugin._ExtractQueryStringValue(
                 "https://search.yahoo.com/search;?p=funny+cats", "p"
             ),
             "funny cats",
@@ -210,24 +225,26 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
 
         # Yandex
         self.assertIsNone(
-            plugin._ExtractKeyValue("https://www.yandex.com/search/", "text")
+            plugin._ExtractQueryStringValue("https://www.yandex.com/search/", "text")
         )
         self.assertIsNone(
-            plugin._ExtractKeyValue("https://www.yandex.com/search/?text=&lr=1", "text")
+            plugin._ExtractQueryStringValue(
+                "https://www.yandex.com/search/?text=&lr=1", "text"
+            )
         )
         self.assertEqual(
-            plugin._ExtractKeyValue(
+            plugin._ExtractQueryStringValue(
                 "https://www.yandex.com/search/?text=funny+cats&lr=1", "text"
             ),
             "funny cats",
         )
         self.assertIsNone(
-            plugin._ExtractKeyValue(
+            plugin._ExtractQueryStringValue(
                 "https://www.yandex.com/search/?text= &lr=1", "text"
             )
         )
         self.assertEqual(
-            plugin._ExtractKeyValue(
+            plugin._ExtractQueryStringValue(
                 "https://www.yandex.com/search/?oldtext=draft&text=actual+query", "text"
             ),
             "actual query",
@@ -481,6 +498,49 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
             "browser_search_analysis_result"
         )
         self.assertEqual(number_of_results, 0)
+
+    def testNoCrossEngineMatchAndExactParameterExtraction(self):
+        """Tests query strings do not cross-match engines and exact params parse."""
+        # pylint: disable=protected-access
+        plugin = browser_search.BrowserSearchPlugin()
+
+        # Yahoo/Yandex must match exact parameter names, not substrings like
+        # app= or context=.
+        self.assertEqual(
+            plugin._ExtractQueryStringValue(
+                "https://search.yahoo.com/search?app=123&p=funny+cats#top", "p"
+            ),
+            "funny cats",
+        )
+        self.assertEqual(
+            plugin._ExtractQueryStringValue(
+                "https://www.yandex.com/search/?context=123&text=funny+cats#top", "text"
+            ),
+            "funny cats",
+        )
+        self.assertEqual(
+            plugin._ExtractSearchQueryStringValue(
+                "https://www.google.com/search?q=funny+cats#imgrc=1", "q"
+            ),
+            "funny cats",
+        )
+
+        # Google search for "youtube.com" must only match Google Search once.
+        event_values_list = [
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.google.com/search?q=youtube.com",
+            }
+        ]
+        storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+        analysis_results = list(
+            storage_writer.GetAttributeContainers("browser_search_analysis_result")
+        )
+        self.assertEqual(len(analysis_results), 1)
+        self.assertEqual(analysis_results[0].search_engine, "Google Search")
+        self.assertEqual(analysis_results[0].search_term, "youtube.com")
 
 
 if __name__ == "__main__":

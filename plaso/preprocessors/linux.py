@@ -1,6 +1,7 @@
 """Linux preprocessor plugins."""
 
 import datetime
+import struct
 
 from dateutil import tz
 
@@ -200,7 +201,7 @@ class LinuxTimeZonePlugin(interface.FileEntryArtifactPreprocessorPlugin):
                     date_time = datetime.datetime(2017, 1, 1)
                     time_zone = time_zone_file.tzname(date_time)
 
-                except ValueError:
+                except (struct.error, ValueError):
                     mediator.ProducePreprocessingWarning(
                         self.ARTIFACT_DEFINITION_NAME,
                         "Unable to read time zone information file.",

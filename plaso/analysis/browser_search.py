@@ -108,13 +108,13 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
             (
                 "Yahoo",
                 re.compile(r"yahoo\.com/search"),
-                "_ExtractKeyValue",
+                "_ExtractQueryStringValue",
                 ("p",),
             ),
             (
                 "Yandex",
                 re.compile(r"yandex\.com/search"),
-                "_ExtractKeyValue",
+                "_ExtractQueryStringValue",
                 ("text",),
             ),
             (
@@ -146,49 +146,34 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
         return line.replace("+", " ")
 
-    def _ExtractKeyValue(self, url, key):
+    def _ExtractQueryStringValue(self, url, key):
         """Extracts a search query from the query string of a URL.
 
-        Unlike _ExtractQueryStringValue only the value up to the first whitespace
-        is used.
-
+        DuckDuckGo: https://duckduckgo.com/?q=query
+        Google Docs: https://docs.google.com/.*/u/0/?q=query
         Yahoo: https://search.yahoo.com/search?p=query
         Yahoo: https://search.yahoo.com/search;?p=query
         Yandex: https://www.yandex.com/search/?text=query
 
         Args:
           url (str): URL.
-          key (str): key of the key value pair, such as "p".
-
-        Returns:
-          str: search query or None if no query was found.
-        """
-        value = self._GetQueryStringValue(url, key)
-        if value:
-            value = value.strip()
-        if not value:
-            return None
-
-        return value.split()[0].replace("+", " ")
-
-    def _ExtractQueryStringValue(self, url, key):
-        """Extracts a search query from the query string of a URL.
-
-        DuckDuckGo: https://duckduckgo.com/?q=query
-        Google Docs: https://docs.google.com/.*/u/0/?q=query
-
-        Args:
-          url (str): URL.
           key (str): key of the key value pair, such as "q".
 
         Returns:
-          str: search query or None if no query was found.
+          str: search query, the first value of the key that is not empty, or None
+              if no query was found.
         """
-        value = self._GetQueryStringValue(url, key)
-        if not value:
-            return None
+        # Make sure we're analyzing the query part of the URL without fragment.
+        _, _, query = url.partition("?")
+        query, _, _ = query.partition("#")
+        for parameter in query.split("&"):
+            if parameter.startswith(f"{key:s}="):
+                _, _, value = parameter.partition("=")
+                value = value.strip()
+                if value:
+                    return value.replace("+", " ")
 
-        return value.replace("+", " ")
+        return None
 
     def _ExtractSearchQueryStringValue(self, url, key):
         """Extracts a search query from the query string of a search URL.
@@ -226,28 +211,11 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query or None if no query was found.
         """
-        if self._GetQueryStringValue(url, "search_query") is not None:
-            return self._ExtractKeyValue(url, "search_query")
+        search_query = self._ExtractQueryStringValue(url, "search_query")
+        if search_query:
+            return search_query
 
         return self._ExtractSearchQueryStringValue(url, "q")
-
-    def _GetQueryStringValue(self, url, key):
-        """Retrieves a value from the query string of a URL.
-
-        Args:
-          url (str): URL.
-          key (str): key of the key value pair, such as "q".
-
-        Returns:
-          str: value of the first key value pair with the key, which can be an
-              empty string, or None if the query string does not contain the key.
-        """
-        _, _, query_string = url.partition("?")
-        for parameter in query_string.split("&"):
-            if parameter.startswith(f"{key:s}="):
-                return parameter[len(key) + 1 :]
-
-        return None
 
     def CompileReport(self, analysis_mediator):
         """Compiles an analysis report.
@@ -288,6 +256,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         if not url:
             return
 
+        url_without_query, _, _ = url.partition("?")
         for engine, url_expression, method_name, arguments in self._URL_FILTERS:
             callback_method = getattr(self, method_name, None)
             if not callback_method:
@@ -296,7 +265,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                 )
                 continue
 
-            match = url_expression.search(url)
+            match = url_expression.search(url_without_query)
             if not match:
                 continue
 
@@ -306,7 +275,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                     f"Unable to determine search query: {method_name:s} in URL: {url:s}"
                 )
                 analysis_mediator.ProduceAnalysisWarning(message, self.NAME)
-                continue
+                break
 
             try:
                 search_query = urlparse.unquote(search_query)
@@ -318,13 +287,14 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                     f"Unable to decode search query: {method_name:s} in URL: {url:s}"
                 )
                 analysis_mediator.ProduceAnalysisWarning(message, self.NAME)
-                continue
+                break
 
             event_tag = self._CreateEventTag(event, self._EVENT_TAG_LABELS)
             analysis_mediator.ProduceEventTag(event_tag)
 
             lookup_key = ":".join([engine, search_query])
             self._analysis_counter[lookup_key] += 1
+            break
 
 
 manager.AnalysisPluginManager.RegisterPlugin(BrowserSearchPlugin)

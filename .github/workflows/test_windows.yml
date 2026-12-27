@@ -22,6 +22,10 @@ jobs:
           python-version: '3.14'
           toxenv: 'end2end'
     steps:
+    - name: Configure Windows Defender exclusions
+      shell: pwsh
+      run: |
+        try { Add-MpPreference -ExclusionPath "${{ github.workspace }}", "${{ runner.temp }}", "$env:TEMP", "$env:LOCALAPPDATA\pip" } catch { Write-Warning "Unable to configure Windows Defender exclusions: $_" }
     - name: Configure git
       run: git config --global core.autocrlf false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,11 +36,13 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
-        cache-dependency-path: 'tox.ini'
+        cache-dependency-path: |
+          pyproject.toml
+          tox.ini
     - name: Install tox
       run: |
         python -m pip install --upgrade pip
-        python -m pip install tox tox-gh-actions
+        python -m pip install tox
     - name: Install pywin32 to ensure sys.platform is working as expected
       shell: cmd
       env:
@@ -45,7 +51,5 @@ jobs:
         python -m pip install pywin32
         python "%PYTHON%\Scripts\pywin32_postinstall.py" -install
     - name: Run tests
-      env:
-        PIP_CACHE_DIR: ~\AppData\Local\pip\Cache
       run: |
-        tox -e ${{ matrix.toxenv }}
+        tox -e ${{ matrix.toxenv }} -- --jobs 4
