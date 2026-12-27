@@ -329,6 +329,13 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
 
     # pylint: disable=abstract-method
 
+    # A process identifier has at most 10 digits, which is sufficient for any 32-bit
+    # value. A longer number is not matched, not even its first 10 digits. Note that
+    # int() raises ValueError for a string of more than 4300 digits.
+    _PROCESS_IDENTIFIER = pyparsing.Regex(r"[0-9]{1,10}(?![0-9])").set_parse_action(
+        lambda tokens: int(tokens[0], 10)
+    )
+
     # cron writes the account name as is, which is not limited to letters and
     # digits, hence the name is determined by the text inside the parentheses.
     _CRON_USERNAME = (
@@ -1041,13 +1048,6 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         + pyparsing.Optional(pyparsing.Suppress(":") + _TWO_DIGITS)
     )
 
-    # A process identifier can have more than 5 digits, for example Linux allows
-    # values up to 4194304 (PID_MAX_LIMIT). The number of digits is not bounded
-    # since pyparsing.Word with max matches the first digits of a longer number.
-    _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
     _REPORTER = pyparsing.Word(_REPORTER_CHARACTERS)
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
@@ -1067,7 +1067,7 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         + pyparsing.Optional(pyparsing.Suppress(":"))
         + pyparsing.Optional(
             pyparsing.Suppress("[")
-            + _PROCESS_IDENTIFIER.set_results_name("pid")
+            + BaseSyslogTextPlugin._PROCESS_IDENTIFIER.set_results_name("pid")
             + pyparsing.Suppress("]")
         )
     )
@@ -1083,7 +1083,7 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         + _REPORTER.set_results_name("reporter")
         + pyparsing.Optional(
             pyparsing.Suppress("[")
-            + _PROCESS_IDENTIFIER.set_results_name("pid")
+            + BaseSyslogTextPlugin._PROCESS_IDENTIFIER.set_results_name("pid")
             + pyparsing.Suppress("]")
         )
         + pyparsing.Optional(
@@ -1122,7 +1122,10 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         + pyparsing.Word(pyparsing.printables).set_results_name("hostname")
         + _REPORTER.set_results_name("reporter")
         + pyparsing.Or(
-            [pyparsing.Suppress("-"), _PROCESS_IDENTIFIER.set_results_name("pid")]
+            [
+                pyparsing.Suppress("-"),
+                BaseSyslogTextPlugin._PROCESS_IDENTIFIER.set_results_name("pid"),
+            ]
         )
         + pyparsing.Word(pyparsing.printables).set_results_name("message_identifier")
         + pyparsing.Word(pyparsing.printables).set_results_name("structured_data")
@@ -1387,13 +1390,6 @@ class TraditionalSyslogTextPlugin(
         + pyparsing.Optional(pyparsing.Suppress(".") + pyparsing.Word(pyparsing.nums))
     )
 
-    # A process identifier can have more than 5 digits, for example Linux allows
-    # values up to 4194304 (PID_MAX_LIMIT). The number of digits is not bounded
-    # since pyparsing.Word with max matches the first digits of a longer number.
-    _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
     _REPORTER = pyparsing.Word(_REPORTER_CHARACTERS)
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
@@ -1410,7 +1406,7 @@ class TraditionalSyslogTextPlugin(
         + _REPORTER.set_results_name("reporter")
         + pyparsing.Optional(
             pyparsing.Suppress("[")
-            + _PROCESS_IDENTIFIER.set_results_name("pid")
+            + BaseSyslogTextPlugin._PROCESS_IDENTIFIER.set_results_name("pid")
             + pyparsing.Suppress("]")
         )
         + pyparsing.Optional(
