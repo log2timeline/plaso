@@ -3,7 +3,6 @@
 
 import os
 import threading
-import time
 import unittest
 
 from plaso.analysis import interface as analysis_interface
@@ -16,6 +15,7 @@ from plaso.lib import errors
 from plaso.multi_process import analysis_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
+from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
 from tests.multi_process import test_lib
@@ -65,9 +65,18 @@ class TestAnalysisPlugin(analysis_interface.AnalysisPlugin):
 
 
 class TestFailingAnalysisPlugin(TestAnalysisPlugin):
-    """Analysis plugin that fails to examine events for testing."""
+    """Analysis plugin that fails to examine events for testing.
+
+    Attributes:
+      error_message (str): message of the error that is raised.
+    """
 
     NAME = "test_failing_plugin"
+
+    def __init__(self):
+        """Initializes an analysis plugin for testing."""
+        super().__init__()
+        self.error_message = "Unable to examine event."
 
     def ExamineEvent(self, mediator, event, event_data, event_data_stream):
         """Analyzes an event.
@@ -82,7 +91,7 @@ class TestFailingAnalysisPlugin(TestAnalysisPlugin):
         Raises:
           RuntimeError: always.
         """
-        raise RuntimeError("Unable to examine event.")
+        raise RuntimeError(self.error_message)
 
 
 class TestEventQueue(plaso_queue.Queue):
@@ -182,6 +191,8 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
 
     # pylint: disable=protected-access
 
+    _PROCESS_JOIN_TIMEOUT = 60
+
     _QUEUE_TIMEOUT = 5
 
     def testInitialization(self):
@@ -225,8 +236,10 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
 
     def testMain(self):
         """Tests the _Main function."""
+        # The output event queue cannot push items before the analysis process
+        # has started and connected to it, which can take a while.
         output_event_queue = zeromq_queue.ZeroMQPushBindQueue(
-            name="test output event queue", timeout_seconds=self._QUEUE_TIMEOUT
+            name="test output event queue", timeout_seconds=self._PROCESS_JOIN_TIMEOUT
         )
         output_event_queue.Open()
 
@@ -258,13 +271,21 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
             setattr(test_process, "_FOREMAN_STATUS_WAIT", 1)
 
             test_process.start()
+            try:
+                output_event_queue.PushItem(plaso_queue.QueueAbort())
 
-            output_event_queue.PushItem(plaso_queue.QueueAbort(), block=False)
-            output_event_queue.Close(abort=True)
+                # Wait for the process to exit, before the temporary directory
+                # is removed.
+                test_process.join(timeout=self._PROCESS_JOIN_TIMEOUT)
+                self.assertFalse(test_process.is_alive())
+                self.assertEqual(test_process.exitcode, 0)
 
-            # Sleep for 1 second to allow the analysis process to terminate.
-            # Before the temporary directory is removed.
-            time.sleep(1)
+            finally:
+                if test_process.is_alive():
+                    test_process.kill()
+                    test_process.join()
+
+                output_event_queue.Close(abort=True)
 
     def testProcessEventTriple(self):
         """Tests the _ProcessEventTriple function."""
@@ -273,7 +294,11 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
         event_triple.event_data = events.EventData()
         event_triple.event_data_stream = events.EventDataStream()
 
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
         test_mediator = analysis_mediator.AnalysisMediator()
+        test_mediator.SetStorageWriter(storage_writer)
 
         with shared_test_lib.TempDirectory() as temp_directory:
             configuration = configurations.ProcessingConfiguration()
@@ -296,19 +321,50 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
                 ],
             )
 
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "analysis_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
             # Test with an analysis plugin that raises an exception.
             analysis_plugin = TestFailingAnalysisPlugin()
             test_process = analysis_process.AnalysisProcess(
                 None, analysis_plugin, configuration, [], name="TestAnalysis"
             )
+            test_process._ProcessEventTriple(test_mediator, event_triple)
 
-            with self.assertLogs("multi_process", level="WARNING") as log_context:
+            warnings = list(storage_writer.GetAttributeContainers("analysis_warning"))
+            self.assertEqual(len(warnings), 1)
+            self.assertEqual(warnings[0].plugin_name, "test_failing_plugin")
+            self.assertEqual(
+                warnings[0].message,
+                (
+                    "Unhandled exception while processing event with error: "
+                    "RuntimeError('Unable to examine event.')"
+                ),
+            )
+
+            # Test that the same error is only stored once.
+            test_process._ProcessEventTriple(test_mediator, event_triple)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "analysis_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            # Test that the number of different errors that are stored is limited.
+            maximum_number_of_warnings = test_process._MAXIMUM_NUMBER_OF_EVENT_WARNINGS
+
+            for index in range(maximum_number_of_warnings + 5):
+                analysis_plugin.error_message = f"Unable to examine event: {index:d}"
                 test_process._ProcessEventTriple(test_mediator, event_triple)
 
-            self.assertIn(
-                "Unhandled exception while processing event object.",
-                log_context.output[0],
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "analysis_warning"
             )
+            self.assertEqual(number_of_warnings, maximum_number_of_warnings)
+
+        storage_writer.Close()
 
     def testSignalAbort(self):
         """Tests the SignalAbort function."""

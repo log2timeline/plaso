@@ -51,11 +51,6 @@ class ExtractionTool(
       list_time_zones (bool): True if the time zones should be listed.
     """
 
-    _BYTES_IN_A_MIB = 1024 * 1024
-
-    # Approximately 250 MB of queued items per worker.
-    _DEFAULT_QUEUE_SIZE = 125000
-
     _PRESETS_FILE_NAME = "presets.yaml"
 
     _SOURCE_TYPES_TO_PREPROCESS = frozenset(
@@ -86,7 +81,6 @@ class ExtractionTool(
         super().__init__(input_reader=input_reader, output_writer=output_writer)
         self._archive_types_string = "none"
         self._artifacts_registry = None
-        self._buffer_size = 0
         self._command_line_arguments = None
         self._enable_sigsegv_handler = False
         self._expanded_parser_filter_expression = None
@@ -102,7 +96,6 @@ class ExtractionTool(
         self._presets_manager = parsers_presets.ParserPresetsManager()
         self._process_compressed_streams = True
         self._process_memory_limit = None
-        self._queue_size = self._DEFAULT_QUEUE_SIZE
         self._resolver_context = dfvfs_context.Context()
         self._single_process_mode = False
         self._status_view = status_view.StatusView(self._output_writer, self.NAME)
@@ -217,6 +210,7 @@ class ExtractionTool(
         configuration.profiling.profilers = self._profilers
         configuration.task_storage_format = self._task_storage_format
         configuration.temporary_directory = self._temporary_directory
+        configuration.vfs_back_end = self._vfs_back_end
 
         return configuration
 
@@ -400,29 +394,20 @@ class ExtractionTool(
     def _ParsePerformanceOptions(self, options):
         """Parses the performance options.
 
+        The performance options are deprecated and have no effect.
+
         Args:
           options (argparse.Namespace): command line arguments.
-
-        Raises:
-          BadConfigOption: if the options are invalid.
         """
-        self._buffer_size = getattr(options, "buffer_size", 0)
-        if self._buffer_size:
-            # TODO: turn this into a generic function that supports more size
-            # suffixes both MB and MiB and also that does not allow m as a valid
-            # indicator for MiB since m represents milli not Mega.
-            try:
-                if self._buffer_size[-1].lower() == "m":
-                    self._buffer_size = int(self._buffer_size[:-1], 10)
-                    self._buffer_size *= self._BYTES_IN_A_MIB
-                else:
-                    self._buffer_size = int(self._buffer_size, 10)
-            except ValueError:
-                raise errors.BadConfigOption(
-                    f"Invalid buffer size: {self._buffer_size!s}."
-                )
+        if getattr(options, "buffer_size", None) is not None:
+            self._PrintUserWarning(
+                "The --buffer_size option is deprecated and has no effect."
+            )
 
-        self._queue_size = self.ParseNumericOption(options, "queue_size")
+        if getattr(options, "queue_size", None) is not None:
+            self._PrintUserWarning(
+                "The --queue_size option is deprecated and has no effect."
+            )
 
     def _ParseProcessingOptions(self, options):
         """Parses the processing options.
@@ -445,47 +430,7 @@ class ExtractionTool(
             options, self, names=argument_helper_names
         )
 
-        if self._vfs_back_end == "fsext":
-            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_EXT
-            )
-
-        elif self._vfs_back_end == "fsfat":
-            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_FAT
-            )
-
-        elif self._vfs_back_end == "fshfs":
-            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_HFS
-            )
-
-        elif self._vfs_back_end == "fsntfs":
-            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_NTFS
-            )
-
-        elif self._vfs_back_end == "tsk":
-            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION
-            )
-            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-
-        elif self._vfs_back_end == "vsgpt":
-            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_GPT
-            )
+        engine.BaseEngine.SetPreferredVFSBackEnd(self._vfs_back_end)
 
     def _ProcessSource(self, session, storage_writer):
         """Processes the source and extract events.
@@ -804,8 +749,8 @@ class ExtractionTool(
             "--bs",
             dest="buffer_size",
             action="store",
-            default=0,
-            help=("The buffer size for the output (defaults to 196MiB)."),
+            default=None,
+            help="WARNING: this option is deprecated and has no effect.",
         )
 
         argument_group.add_argument(
@@ -813,11 +758,8 @@ class ExtractionTool(
             "--queue-size",
             dest="queue_size",
             action="store",
-            default=0,
-            help=(
-                f"The maximum number of queued items per worker (defaults to "
-                f"{self._DEFAULT_QUEUE_SIZE:d})"
-            ),
+            default=None,
+            help="WARNING: this option is deprecated and has no effect.",
         )
 
     def AddProcessingOptions(self, argument_group):
@@ -851,8 +793,7 @@ class ExtractionTool(
 
         Raises:
           BadConfigOption: if the storage file path is invalid, or the storage
-              format not supported, or there was a failure to writing to the
-              storage.
+              format not supported, or the storage file could not be opened.
           OSError: if the extraction engine could not write to the storage.
           SourceScannerError: if the source scanner could not find a supported
               file system.
@@ -907,7 +848,10 @@ class ExtractionTool(
         try:
             storage_writer.Open(path=self._storage_file_path)
         except OSError as exception:
-            raise OSError(f"Unable to open storage with error: {exception!s}")
+            raise errors.BadConfigOption(
+                f"Unable to open storage file: {self._storage_file_path:s} with "
+                f"error: {exception!s}"
+            )
 
         processing_status = None
         number_of_extraction_warnings = 0
