@@ -156,8 +156,7 @@ class ArtifactDefinitionsFiltersHelper:
                             original_registry_artifact_filter_names
                         ),
                     )
-                    if specifications:
-                        find_specs.extend(specifications)
+                    find_specs.extend(specifications)
 
             else:
                 logger.warning(
