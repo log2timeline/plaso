@@ -103,7 +103,9 @@ class ProfilingArgumentsHelper(interface.ArgumentsHelper):
 
         if not profilers:
             profilers = set()
-        elif profilers.lower() != "list":
+        elif profilers.lower() == "list":
+            profilers = "list"
+        else:
             profilers = set(profilers.split(","))
 
             supported_profilers = set(cls.PROFILERS_INFORMATION.keys())

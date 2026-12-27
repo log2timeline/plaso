@@ -426,24 +426,39 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
             if parser_mediator.abort:
                 break
 
-            current_offset = usn_change_journal.get_offset()
+            current_offset = max(
+                0, usn_change_journal.get_offset() - len(usn_record_data)
+            )
 
             try:
                 usn_record = self._ReadStructureFromByteStream(
                     usn_record_data, current_offset, usn_record_map
                 )
             except (ValueError, errors.ParseError) as exception:
-                raise errors.ParseError(
-                    f"Unable to parse USN record at offset: 0x{current_offset:08x} "
+                parser_mediator.ProduceWarning(
+                    f"unable to parse USN record at offset: 0x{current_offset:08x} "
                     f"with error: {exception!s}"
                 )
+                usn_record_data = usn_change_journal.read_usn_record()
+                continue
+
+            if usn_record.major_version != 2:
+                parser_mediator.ProduceWarning(
+                    f"unsupported USN record version: {usn_record.major_version:d}."
+                    f"{usn_record.minor_version:d} at offset: 0x{current_offset:08x}"
+                )
+                usn_record_data = usn_change_journal.read_usn_record()
+                continue
 
             # Per MSDN we need to use name offset for forward compatibility.
             name_offset = usn_record.name_offset - 60
             if name_offset < 0:
-                raise errors.ParseError(
-                    f"Invalid USN record name offset: {usn_record.name_offset:d}"
+                parser_mediator.ProduceWarning(
+                    f"invalid USN record name offset: {usn_record.name_offset:d} at "
+                    f"offset: 0x{current_offset:08x}"
                 )
+                usn_record_data = usn_change_journal.read_usn_record()
+                continue
             ucs2_stream = usn_record.name[
                 name_offset : name_offset + usn_record.name_size
             ]

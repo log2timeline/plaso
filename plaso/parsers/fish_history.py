@@ -95,7 +95,7 @@ class FishHistoryParser(interface.FileObjectParser):
 
         try:
             fish_history = yaml.load(file_object, Loader=_NoAliasSafeLoader)
-        except yaml.YAMLError as exception:
+        except (RecursionError, yaml.YAMLError) as exception:
             parser_mediator.ProduceWarning(
                 f"Error reading YAML with error: {exception!s}"
             )

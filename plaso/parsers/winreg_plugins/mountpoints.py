@@ -78,7 +78,7 @@ class MountPoints2Plugin(interface.WindowsRegistryPlugin):
 
             label_value = subkey.GetValueByName("_LabelFromReg")
             if label_value:
-                label = label_value.GetDataAsObject()
+                label = self._GetValueAsObject(parser_mediator, subkey, label_value)
             else:
                 label = None
 
