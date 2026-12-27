@@ -48,4 +48,4 @@ jobs:
       env:
         PIP_CACHE_DIR: ~\AppData\Local\pip\Cache
       run: |
-        tox -e ${{ matrix.toxenv }}
+        tox -e ${{ matrix.toxenv }} -- --jobs 4
