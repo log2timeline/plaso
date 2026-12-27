@@ -59,6 +59,10 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
 
     _MIME_NAMESPACE = "http://www.freedesktop.org/standards/shared-mime-info"
 
+    # GLib 2.62 and 2.64 write a visited date and time that is not set as the string
+    # representation of -1.
+    _DATE_TIME_NOT_SET = "1969-12-31T23:59:59Z"
+
     def _ParseDateTimeValue(self, parser_mediator, bookmark_node, name):
         """Parses a date and time value of a bookmark.
 
@@ -72,11 +76,11 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
           tuple: containing:
 
               dfdatetime.TimeElementsInMicroseconds: date and time value or None if
-                  not available or not supported.
+                  not available, not set or not supported.
               bool: value to indicate the date and time value was corrupted.
         """
         date_time_string = bookmark_node.get(name)
-        if not date_time_string:
+        if not date_time_string or date_time_string == self._DATE_TIME_NOT_SET:
             return None, False
 
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()

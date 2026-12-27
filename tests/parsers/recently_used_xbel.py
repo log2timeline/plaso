@@ -173,6 +173,32 @@ class RecentlyUsedXBELParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseWithNotSetDateTimeValue(self):
+        """Tests the Parse function with a visited time that is not set."""
+        storage_writer = self._ParseData(
+            self._XML_HEADER
+            + self._XBEL_ROOT_START
+            + b'  <bookmark href="file:///home/user/notes.txt" '
+            b'added="2020-05-06T07:08:09Z" modified="2020-05-06T07:08:09Z" '
+            b'visited="1969-12-31T23:59:59Z"/>\n'
+            b"</xbel>\n"
+        )
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "added_time": "2020-05-06T07:08:09.000000+00:00",
+            "data_type": "linux:recently_used:entry",
+            "last_visited_time": None,
+            "modification_time": "2020-05-06T07:08:09.000000+00:00",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testParseWithUnsupportedFileSize(self):
         """Tests the Parse function with a file that is too large."""
         data = self._XML_HEADER + self._XBEL_ROOT_START + b"</xbel>\n"
