@@ -17,20 +17,20 @@ class AppCompatCacheEventData(events.EventData):
     """Application Compatibility Cache event data.
 
     Attributes:
+      control_set (int): Control set number of AppCompatCache registry key.
       entry_index (int): cache entry index number for the record.
       file_entry_modification_time (dfdatetime.DateTimeValues): last modification date
           and time of the corresponding file entry.
+      insertion_flags (int): Execution flag.
       key_path (str): Windows Registry key path.
       last_update_time (dfdatetime.DateTimeValues): last update date and time of the
           Application Compatibility Cache entry.
       offset (int): offset of the Application Compatibility Cache entry relative to the
           start of the Windows Registry value data, from which the event data was
           extracted.
+      path (str): full path to the executable.
       registry_last_written_time (dfdatetime.DateTimeValues): key last written date and
           time.
-      path (str): full path to the executable.
-      insertion_flags (int): Execution flag.
-      control_set (int): Control set number of AppCompatCache registry key.
     """
 
     DATA_TYPE = "windows:registry:appcompatcache"
@@ -98,7 +98,6 @@ class AppCompatCacheWindowsRegistryPlugin(
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "appcompatcache.yaml")
 
-    _FORMAT_TYPE_2000 = 1
     _FORMAT_TYPE_XP = 2
     _FORMAT_TYPE_2003 = 3
     _FORMAT_TYPE_VISTA = 4
@@ -176,12 +175,14 @@ class AppCompatCacheWindowsRegistryPlugin(
                 self._CACHED_ENTRY_SIGNATURE_8_1,
             ):
                 return self._FORMAT_TYPE_8
+            return None
 
-        elif format_type == self._FORMAT_TYPE_10:
+        if format_type == self._FORMAT_TYPE_10:
             # Windows 10 uses the same cache entry signature as Windows 8.1
             cached_entry_signature = value_data[signature : signature + 4]
             if cached_entry_signature == self._CACHED_ENTRY_SIGNATURE_8_1:
                 return self._FORMAT_TYPE_10
+            return None
 
         return format_type
 
@@ -544,7 +545,7 @@ class AppCompatCacheWindowsRegistryPlugin(
                 f"Unable to parse cached entry body with error: {exception!s}"
             )
 
-        data_offset = context.byte_size
+        data_offset = 12 + context.byte_size
         data_size = cached_entry_body.data_size
 
         cached_entry_object = AppCompatCacheCachedEntry()
@@ -611,7 +612,7 @@ class AppCompatCacheWindowsRegistryPlugin(
                 f"Unable to parse cached entry body with error: {exception!s}"
             )
 
-        data_offset = cached_entry_offset + context.byte_size
+        data_offset = 12 + context.byte_size
         data_size = cached_entry_body.data_size
 
         cached_entry_object = AppCompatCacheCachedEntry()
@@ -645,6 +646,12 @@ class AppCompatCacheWindowsRegistryPlugin(
         if not data_type_map_name:
             raise errors.ParseError(f"Unsupported format type: {format_type:d}")
 
+        if (
+            format_type == self._FORMAT_TYPE_10
+            and value_data[:4] == b"\x34\x00\x00\x00"
+        ):
+            data_type_map_name = "appcompatcache_header_10_creators"
+
         data_type_map = self._GetDataTypeMap(data_type_map_name)
         context = dtfabric_data_maps.DataTypeMapContext()
 
@@ -675,25 +682,40 @@ class AppCompatCacheWindowsRegistryPlugin(
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
-
-        Raises:
-          ParseError: if the value data could not be parsed.
         """
         value = registry_key.GetValueByName("AppCompatCache")
         if not value:
             return
 
-        value_data = value.data
-        value_data_size = len(value.data)
+        value_data = self._GetValueData(parser_mediator, registry_key, value)
+        if not value_data:
+            return
 
-        format_type = self._CheckSignature(value_data)
+        value_data_size = len(value_data)
+
+        try:
+            format_type = self._CheckSignature(value_data)
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to parse AppCompatCache signature in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return
+
         if not format_type:
             parser_mediator.ProduceWarning(
                 f"Unsupported signature in AppCompatCache key: {registry_key.path:s}"
             )
             return
 
-        header_object = self._ParseHeader(format_type, value_data)
+        try:
+            header_object = self._ParseHeader(format_type, value_data)
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to parse AppCompatCache header in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return
 
         # On Windows Vista and 2008 when the cache is empty it will
         # only consist of the header.
@@ -702,11 +724,23 @@ class AppCompatCacheWindowsRegistryPlugin(
 
         cached_entry_offset = header_object.header_size
 
-        self._cached_entry_data_type_map = self._GetCachedEntryDataTypeMap(
-            format_type, value_data, cached_entry_offset
-        )
+        try:
+            self._cached_entry_data_type_map = self._GetCachedEntryDataTypeMap(
+                format_type, value_data, cached_entry_offset
+            )
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to determine cached entry data type in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return
+
         if not self._cached_entry_data_type_map:
-            raise errors.ParseError("Unable to determine cached entry data type.")
+            parser_mediator.ProduceWarning(
+                f"Unable to determine cached entry data type in key: "
+                f"{registry_key.path:s}"
+            )
+            return
 
         control_set = self._ExtractControlSet(registry_key.path)
 
@@ -726,9 +760,17 @@ class AppCompatCacheWindowsRegistryPlugin(
 
         cached_entry_index = 0
         while cached_entry_offset < value_data_size:
-            cached_entry_object = parse_cached_entry_function(
-                value_data, cached_entry_offset
-            )
+            try:
+                cached_entry_object = parse_cached_entry_function(
+                    value_data, cached_entry_offset
+                )
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"Unable to parse AppCompatCache entry: {cached_entry_index + 1:d} "
+                    f"at offset: 0x{cached_entry_offset:08x} in key: "
+                    f"{registry_key.path:s} with error: {exception!s}"
+                )
+                break
             event_data = AppCompatCacheEventData()
             event_data.entry_index = cached_entry_index + 1
             event_data.key_path = registry_key.path

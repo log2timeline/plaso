@@ -16,8 +16,8 @@ class WindowsEventTranscriptEventData(events.EventData):
       application_version (str): Application version.
       compressed_payload_size (int): Size of the compressed payload.
       event_keywords (int): Event keywords
-      event_name_hash (int): Hash of full event name.
       event_name (str): Diagnosis full event name.
+      event_name_hash (int): Hash of full event name.
       friendly_logging_binary_name (str): Friendly name for logging binary.
       ikey (str): iKey
       is_core (int): Boolean value represented as an integer.
@@ -175,14 +175,30 @@ class EventTranscriptPlugin(interface.SQLitePlugin):
         # If the user identifier is an empty string set it to None.
         event_data.user_identifier = self._GetRowValue(query_hash, row, "sid") or None
 
-        # Parse the payload.
-        payload = json.loads(self._GetRowValue(query_hash, row, "payload"))
-        payload_data = payload["data"]
-        payload_name = payload["name"]
+        corrupted = False
+        payload = {}
+        payload_string = self._GetRowValue(query_hash, row, "payload")
+        if payload_string:
+            try:
+                parsed_payload = json.loads(payload_string)
+                if isinstance(parsed_payload, dict):
+                    payload = parsed_payload
+                else:
+                    corrupted = True
+            except (TypeError, ValueError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse payload JSON with error: {exception!s}"
+                )
+                corrupted = True
 
-        event_data.ikey = payload["iKey"]
+        payload_data = payload.get("data")
+        if not isinstance(payload_data, dict):
+            payload_data = {}
+        payload_name = payload.get("name")
+
+        event_data.ikey = payload.get("iKey")
         event_data.name = payload_name
-        event_data.version = payload["ver"]
+        event_data.version = payload.get("ver")
 
         # TODO: add support for
         # data = json.dumps(payload_data, separators=(',',':'))
@@ -190,19 +206,19 @@ class EventTranscriptPlugin(interface.SQLitePlugin):
 
         # Microsoft.Windows.Inventory.Core.InventoryApplicationAdd
         if payload_name == ("Microsoft.Windows.Inventory.Core.InventoryApplicationAdd"):
-            event_data.application_name = payload_data["Name"]
-            event_data.application_version = payload_data["Version"]
-            event_data.application_root_directory = payload_data["RootDirPath"]
+            event_data.application_name = payload_data.get("Name")
+            event_data.application_version = payload_data.get("Version")
+            event_data.application_root_directory = payload_data.get("RootDirPath")
 
             # TODO: generate event for: payload_data['InstallDate']
 
         # Win32kTraceLogging.AppInteractivitySummary
         elif payload_name == "Win32kTraceLogging.AppInteractivitySummary":
-            event_data.application_version = payload_data["AppVersion"]
+            event_data.application_version = payload_data.get("AppVersion")
 
         # TODO: generate event for: payload['time']
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 sqlite.SQLiteParser.RegisterPlugin(EventTranscriptPlugin)

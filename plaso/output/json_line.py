@@ -24,7 +24,7 @@ class JSONLineOutputModule(shared_json.SharedJSONOutputModule):
               modules and other components, such as storage and dfVFS.
           field_values (dict[str, str]): output field values per name.
         """
-        json_string = json.dumps(field_values, sort_keys=True)
+        json_string = json.dumps(field_values, allow_nan=False, sort_keys=True)
         self.WriteLine(json_string)
 
 

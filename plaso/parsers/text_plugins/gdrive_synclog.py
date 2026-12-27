@@ -153,14 +153,17 @@ class GoogleDriveSyncLogTextPlugin(interface.TextPluginWithLineContinuation):
           ParseError: if the structure cannot be parsed.
         """
         if key == "_line_continuation":
-            message_body = structure.replace("\n", " ").strip()
-            self._body_lines.append(message_body)
+            if self._body_lines is not None:
+                message_body = structure.replace("\n", " ").strip()
+                self._body_lines.append(message_body)
 
         else:
             if self._event_data:
                 self._event_data.message_body = " ".join(self._body_lines)
 
                 parser_mediator.ProduceEventData(self._event_data)
+                self._event_data = None
+                self._body_lines = None
 
             self._ParseLogline(structure)
 
