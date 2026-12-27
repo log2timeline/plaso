@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the text plugins interface."""
 
+import io
 import unittest
 
 import pyparsing
@@ -85,6 +86,153 @@ class _FailingHeaderDpkgPlugin(dpkg.DpkgTextPlugin):
     def _ParseHeader(self, parser_mediator, text_reader):
         """Raises UnicodeDecodeError."""
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid header byte")
+
+
+class _ResyncTestTextPlugin(interface.TextPlugin):
+    """Text plugin for testing resync behavior."""
+
+    NAME = "resync_test"
+    DATA_FORMAT = "Test text log file"
+
+    ENCODING = "utf-8"
+
+    _LINE_STRUCTURES = [
+        (
+            "record",
+            pyparsing.Keyword("record")
+            + pyparsing.Word(pyparsing.nums).set_results_name("number")
+            + pyparsing.Suppress(pyparsing.LineEnd()),
+        )
+    ]
+
+    def __init__(self):
+        """Initializes a text plugin for testing."""
+        super().__init__()
+        self.numbers = []
+
+    def _ParseRecord(self, parser_mediator, key, structure):
+        """Parses a pyparsing structure.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          key (str): name of the parsed structure.
+          structure (pyparsing.ParseResults): tokens from a parsed log line.
+        """
+        self.numbers.append(self._GetValueFromStructure(structure, "number"))
+
+    def CheckRequiredFormat(self, parser_mediator, text_reader):
+        """Check if the log record has the minimal structure required by the plugin.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          text_reader (EncodedTextReader): text reader.
+
+        Returns:
+          bool: True if this is the correct plugin, False otherwise.
+        """
+        return True
+
+
+class _UnparsableRecordTestTextPlugin(_ResyncTestTextPlugin):
+    """Text plugin whose _ParseString fails on "record 0" lines."""
+
+    def _ParseString(self, string):
+        """Parses a string for known grammar.
+
+        Args:
+          string (str): string.
+
+        Returns:
+          tuple[str, pyparsing.ParseResults, int, int]: key, parsed tokens, start
+              and end offset.
+
+        Raises:
+          ParseError: when the string cannot be parsed by the grammar.
+        """
+        if string.startswith("record 0"):
+            raise errors.ParseError("Unsupported record.")
+
+        return super()._ParseString(string)
+
+
+class _MultiLineTestTextPlugin(_ResyncTestTextPlugin):
+    """Text plugin with a two-line grammar for testing multi-line resync."""
+
+    _LINE_STRUCTURES = [
+        (
+            "record",
+            pyparsing.Keyword("BEGIN")
+            + pyparsing.Word(pyparsing.nums).set_results_name("number")
+            + pyparsing.Suppress(pyparsing.LineEnd())
+            + pyparsing.Keyword("END")
+            + pyparsing.Suppress(pyparsing.LineEnd()),
+        )
+    ]
+
+
+class _FailingParseRecordTestTextPlugin(_ResyncTestTextPlugin):
+    """Text plugin whose _ParseRecord raises ParseError on "record 0"."""
+
+    def _ParseRecord(self, parser_mediator, key, structure):
+        """Parses a pyparsing structure.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          key (str): name of the parsed structure.
+          structure (pyparsing.ParseResults): tokens from a parsed log line.
+
+        Raises:
+          ParseError: when number is "0".
+        """
+        number = self._GetValueFromStructure(structure, "number")
+        if number == "0":
+            raise errors.ParseError("Invalid record number.")
+
+        self.numbers.append(number)
+
+
+class _SmallCapResyncTestTextPlugin(_ResyncTestTextPlugin):
+    """Text plugin with a small per-resync line cap for testing."""
+
+    _MAXIMUM_RESYNC_LINES = 10
+
+
+class _FailOnSecondReadTextReaderWithResync(text_parser.EncodedTextReader):
+    """Encoded text reader that raises UnicodeDecodeError on a configured read."""
+
+    def __init__(self, file_object, fail_on_read=2, encoding="utf-8"):
+        """Initializes a test text reader."""
+        super().__init__(file_object, encoding=encoding)
+        self._fail_on_read = fail_on_read
+        self._read_count = 0
+
+    def ReadLines(self):
+        """Raises UnicodeDecodeError on the configured read call."""
+        self._read_count += 1
+        if self._read_count == self._fail_on_read:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return super().ReadLines()
+
+
+class _AbortOnSkipTextReader(text_parser.EncodedTextReader):
+    """Encoded text reader that signals abort on a configured read."""
+
+    def __init__(self, file_object, parser_mediator, abort_on_read=3, encoding="utf-8"):
+        """Initializes a test text reader."""
+        super().__init__(file_object, encoding=encoding)
+        self._abort_on_read = abort_on_read
+        self._parser_mediator = parser_mediator
+        self._read_count = 0
+
+    def ReadLines(self):
+        """Signals abort on the configured read call."""
+        self._read_count += 1
+        if self._read_count == self._abort_on_read:
+            self._parser_mediator.SignalAbort()
+        return super().ReadLines()
 
 
 class TextPluginTest(test_lib.ParserTestCase):
@@ -709,6 +857,345 @@ class TextPluginTest(test_lib.ParserTestCase):
         self.assertEqual(plugin._continuation_size, 42)
         self.assertTrue(plugin._continuation_truncated)
         self.assertEqual(plugin._last_string_match, ("sentinel", None, 0, 1))
+
+    def _ProcessResyncLines(self, lines, plugin_class=_ResyncTestTextPlugin):
+        """Processes lines with a test text plugin.
+
+        Args:
+          lines (list[str]): lines of text.
+          plugin_class (Optional[type]): text plugin class.
+
+        Returns:
+          tuple[_ResyncTestTextPlugin, list[str]]: test text plugin and
+              extraction warning messages.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        data = "".join([f"{line:s}\n" for line in lines]).encode("utf-8")
+        file_object = io.BytesIO(data)
+
+        plugin = plugin_class()
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        return plugin, warning_messages
+
+    def testParseLinesWithResync(self):
+        """Tests the _ParseLines function resuming after failures."""
+        lines = ["record 1", "record 2"]
+        lines.extend(["unsupported"] * 25)
+        lines.extend(["record 3", "record 4"])
+
+        plugin, warning_messages = self._ProcessResyncLines(lines)
+
+        self.assertEqual(plugin.numbers, ["1", "2", "3", "4"])
+
+        # The first 21 lines that cannot be parsed produce a warning per line,
+        # followed by a warning with the line range that could not be parsed.
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[0], 'unable to parse log line: 3 "unsupported"'
+        )
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 3 to 27."
+            ),
+        )
+
+        # Test lines that cannot be parsed up to the end of the file.
+        lines = ["record 1"]
+        lines.extend(["unsupported"] * 25)
+
+        plugin, warning_messages = self._ProcessResyncLines(lines)
+
+        self.assertEqual(plugin.numbers, ["1"])
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 26."
+            ),
+        )
+
+        # Test that parsing is aborted if no line was parsed before.
+        lines = ["unsupported"] * 25
+        lines.extend(["record 1", "record 2"])
+
+        plugin, warning_messages = self._ProcessResyncLines(lines)
+
+        self.assertEqual(plugin.numbers, [])
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21], "more than 20 consecutive failures to parse lines."
+        )
+
+    def testParseLinesWithMultipleResyncs(self):
+        """Tests the _ParseLines function with multiple resyncs."""
+        lines = ["record 1"]
+        lines.extend(["unsupported"] * 25)
+        lines.append("record 2")
+        lines.extend(["unsupported"] * 25)
+        lines.append("record 3")
+
+        plugin, warning_messages = self._ProcessResyncLines(lines)
+
+        self.assertEqual(plugin.numbers, ["1", "2", "3"])
+        self.assertEqual(len(warning_messages), 44)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 26."
+            ),
+        )
+        self.assertEqual(
+            warning_messages[43],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 28 to 52."
+            ),
+        )
+
+    def testParseLinesWithMaximumNumberOfResyncs(self):
+        """Tests the _ParseLines function exceeding the maximum number of resyncs."""
+        lines = ["record 1"]
+        for number in range(2, 6):
+            lines.extend(["unsupported"] * 25)
+            lines.append(f"record {number:d}")
+
+        plugin, warning_messages = self._ProcessResyncLines(lines)
+
+        # Parsing is aborted at the fourth failure run, hence "record 5" is not
+        # parsed.
+        self.assertEqual(plugin.numbers, ["1", "2", "3", "4"])
+        self.assertEqual(len(warning_messages), 88)
+        self.assertEqual(
+            warning_messages[65],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 54 to 78."
+            ),
+        )
+        self.assertEqual(
+            warning_messages[87],
+            (
+                "more than 20 consecutive failures to parse lines, maximum "
+                "number of resyncs: 3 reached."
+            ),
+        )
+
+    def testParseLinesWithFailuresAfterResync(self):
+        """Tests the _ParseLines function with failures directly after a resync."""
+        lines = ["record 1"]
+        lines.extend(["unsupported"] * 25)
+        lines.append("record 0")
+        lines.extend(["unsupported"] * 25)
+        lines.append("record 2")
+
+        plugin, warning_messages = self._ProcessResyncLines(
+            lines, plugin_class=_UnparsableRecordTestTextPlugin
+        )
+
+        # The resync stops at "record 0", which cannot be parsed, hence parsing
+        # is aborted at the next failure run, since no line was parsed after
+        # the resync.
+        self.assertEqual(plugin.numbers, ["1"])
+        self.assertEqual(len(warning_messages), 44)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 26."
+            ),
+        )
+        self.assertEqual(
+            warning_messages[22], 'unable to parse log line: 27 "record 0"'
+        )
+        self.assertEqual(
+            warning_messages[43],
+            (
+                "more than 20 consecutive failures to parse lines, no lines "
+                "parsed since the previous resync."
+            ),
+        )
+
+    def testParseLinesWithMaximumResyncLines(self):
+        """Tests _ParseLines aborting when a single resync exceeds the line cap."""
+        # 21 consecutive failures + 9 skipped lines (< 10 cap) recovers.
+        lines = ["record 1"]
+        lines.extend(["unsupported"] * 30)
+        lines.append("record 2")
+
+        plugin, warning_messages = self._ProcessResyncLines(
+            lines, plugin_class=_SmallCapResyncTestTextPlugin
+        )
+
+        self.assertEqual(plugin.numbers, ["1", "2"])
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 31."
+            ),
+        )
+
+        # 21 consecutive failures + 10 skipped lines (hits 10 cap) aborts.
+        lines = ["record 1"]
+        lines.extend(["unsupported"] * 31)
+        lines.append("record 2")
+
+        plugin, warning_messages = self._ProcessResyncLines(
+            lines, plugin_class=_SmallCapResyncTestTextPlugin
+        )
+
+        self.assertEqual(plugin.numbers, ["1"])
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 32, maximum number of skipped lines: "
+                "10 reached."
+            ),
+        )
+
+    def testParseLinesWithMultiLineResync(self):
+        """Tests _ParseLines resyncing onto a multi-line grammar record."""
+        lines = ["BEGIN 1", "END"]
+        lines.extend(["unsupported"] * 25)
+        lines.extend(["BEGIN 2", "END"])
+
+        plugin, warning_messages = self._ProcessResyncLines(
+            lines, plugin_class=_MultiLineTestTextPlugin
+        )
+
+        self.assertEqual(plugin.numbers, ["1", "2"])
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 3 to 27."
+            ),
+        )
+
+    def testParseLinesWithFailedParseRecordNoResync(self):
+        """Tests that a failed _ParseRecord does not enable resyncing."""
+        lines = ["record 0"]
+        lines.extend(["unsupported"] * 25)
+        lines.append("record 1")
+
+        plugin, warning_messages = self._ProcessResyncLines(
+            lines, plugin_class=_FailingParseRecordTestTextPlugin
+        )
+
+        self.assertEqual(plugin.numbers, [])
+        self.assertEqual(len(warning_messages), 23)
+        self.assertEqual(
+            warning_messages[0],
+            "unable to parse record: record with error: Invalid record number.",
+        )
+        self.assertEqual(
+            warning_messages[22],
+            "more than 20 consecutive failures to parse lines.",
+        )
+
+    def testParseLinesWithDecodeErrorAndAbortDuringResync(self):
+        """Tests UnicodeDecodeError and abort handling during _SkipLinesUntilMatch."""
+        # UnicodeDecodeError raised during _SkipLinesUntilMatch.
+        lines = ["record 1"]
+        lines.extend(["unsupported"] * 25)
+        lines.append("record 2")
+        data = "".join([f"{line:s}\n" for line in lines]).encode("utf-8")
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        text_reader = _FailOnSecondReadTextReaderWithResync(
+            io.BytesIO(data), fail_on_read=3, encoding="utf-8"
+        )
+        plugin = _ResyncTestTextPlugin()
+        plugin._ParseLines(parser_mediator, text_reader)
+
+        self.assertEqual(plugin.numbers, ["1"])
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 23)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 22."
+            ),
+        )
+        self.assertIn("unable to read and decode log line", warning_messages[22])
+
+        # parser_mediator.abort set during _SkipLinesUntilMatch.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        text_reader = _AbortOnSkipTextReader(
+            io.BytesIO(data), parser_mediator, abort_on_read=3, encoding="utf-8"
+        )
+        plugin = _ResyncTestTextPlugin()
+        plugin._ParseLines(parser_mediator, text_reader)
+
+        self.assertEqual(plugin.numbers, ["1"])
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 22."
+            ),
+        )
+
+    def testParseLinesWithResyncAcrossBufferBoundary(self):
+        """Tests _SkipLinesUntilMatch refilling across buffer boundaries and EOF."""
+        # Create >1 MiB of bad lines (using ~2 KiB lines so count stays below
+        # _MAXIMUM_RESYNC_LINES) followed by a multi-line record across the
+        # buffer refill boundary.
+        long_bad_line = "unsupported " + ("x" * 2036)
+        lines = ["BEGIN 1", "END"]
+        lines.extend([long_bad_line] * 600)
+        lines.extend(["BEGIN 2", "END"])
+
+        plugin, warning_messages = self._ProcessResyncLines(
+            lines, plugin_class=_MultiLineTestTextPlugin
+        )
+
+        self.assertEqual(plugin.numbers, ["1", "2"])
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 3 to 602."
+            ),
+        )
+
+        # Final unparsable line without a trailing newline at EOF.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        data = ("record 1\n" + ("unsupported\n" * 24) + "unsupported_eof").encode(
+            "utf-8"
+        )
+        plugin = _ResyncTestTextPlugin()
+        plugin.Process(parser_mediator, file_object=io.BytesIO(data))
+
+        self.assertEqual(plugin.numbers, ["1"])
+        warning_messages = self._GetExtractionWarningMessages(storage_writer)
+        self.assertEqual(len(warning_messages), 22)
+        self.assertEqual(
+            warning_messages[21],
+            (
+                "more than 20 consecutive failures to parse lines, unable to "
+                "parse lines: 2 to 26."
+            ),
+        )
 
 
 if __name__ == "__main__":
