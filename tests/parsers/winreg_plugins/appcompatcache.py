@@ -1761,6 +1761,13 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
                 sw.GetNumberOfAttributeContainers("extraction_warning"), 1
             )
 
+        # Windows 10 Creators Update (0x34) header reads number_of_cached_entries
+        # from offset 0x28 rather than 0x24.
+        # pylint: disable=protected-access
+        header = plugin._ParseHeader(plugin._FORMAT_TYPE_10, self._TEST_DATA_10_CREATOR)
+        self.assertEqual(header.header_size, 0x34)
+        self.assertEqual(header.number_of_cached_entries, 506)
+
 
 if __name__ == "__main__":
     unittest.main()

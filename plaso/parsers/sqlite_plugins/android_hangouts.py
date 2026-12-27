@@ -60,7 +60,7 @@ class AndroidHangoutsMessagePlugin(interface.SQLitePlugin):
     QUERIES = [
         (
             "SELECT messages._id, participants.full_name, text, messages.timestamp,"
-            "status, type FROM messages INNER JOIN participants ON "
+            "status, type FROM messages LEFT JOIN participants ON "
             "messages.author_chat_id=participants.chat_id;",
             "ParseMessagesRow",
         )

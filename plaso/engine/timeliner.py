@@ -213,10 +213,10 @@ class EventDataTimeliner:
                 )
                 base_date = current_date
 
-            elif last_date is not None and last_date < current_date:
+            elif last_date is not None and last_date <= current_date:
                 base_date = earliest_date
 
-            elif latest_date is not None and latest_date < current_date:
+            elif latest_date is not None and latest_date <= current_date:
                 relative_date = last_relative_date or (0, 0, 0)
                 earliest_str = (
                     f"{earliest_date[0]:d}-{earliest_date[1]:d}-{earliest_date[2]:d}"

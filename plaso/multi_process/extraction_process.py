@@ -55,7 +55,6 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         """
         super().__init__(processing_configuration, **kwargs)
         self._abort = False
-        self._buffer_size = 0
         self._current_display_name = ""
         self._excluded_find_specs = excluded_find_specs
         self._extraction_worker = None
@@ -258,7 +257,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     )
                     break
 
-                if isinstance(task, plaso_queue.QueueAbort):
+                if task is None or isinstance(task, plaso_queue.QueueAbort):
                     logger.debug("ConsumeItems exiting, dequeued QueueAbort object.")
                     break
 
@@ -391,74 +390,80 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             task_identifier=task.identifier,
         )
         try:
-            task_storage_writer.AddAttributeContainer(task)
+            try:
+                task_storage_writer.AddAttributeContainer(task)
 
-            # TODO: add support for more task types.
-            for path_spec in task.path_specs:
-                self._ProcessPathSpec(
-                    self._extraction_worker, self._parser_mediator, path_spec
-                )
-                self._number_of_consumed_sources += 1
-
-                if self._abort:
-                    break
-
-            # Sub directories are processed as part of the task, instead of each
-            # requiring a separate task. This is not done when a task is retried, so
-            # that a sub directory that causes the worker to fail does not cause the
-            # other sub directories to fail as well.
-            number_of_local_directories = 0
-            while (
-                not self._abort
-                and not task.number_of_retries
-                and number_of_local_directories
-                < self._MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES
-            ):
-                path_spec = self._extraction_worker.PopLocalDirectoryPathSpec()
-                if not path_spec:
-                    break
-
-                if not self._ProcessPathSpec(
-                    self._extraction_worker, self._parser_mediator, path_spec
-                ):
-                    # A sub directory without a file entry is produced as an
-                    # event source, so that the foreman produces the same
-                    # extraction warning as for other event sources.
-                    event_source = event_sources.EventSource(
-                        file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
-                        path_spec=path_spec,
+                # TODO: add support for more task types.
+                for path_spec in task.path_specs:
+                    self._ProcessPathSpec(
+                        self._extraction_worker, self._parser_mediator, path_spec
                     )
-                    self._parser_mediator.ProduceEventSource(event_source)
-                    continue
+                    self._number_of_consumed_sources += 1
 
-                self._number_of_consumed_sources += 1
-                number_of_local_directories += 1
+                    if self._abort:
+                        break
 
-            # Sub directories that were not processed are produced as event
-            # sources, so that they are processed by other tasks.
-            self._extraction_worker.ProduceLocalDirectoryEventSources(
-                self._parser_mediator
-            )
+                # Sub directories are processed as part of the task, instead of each
+                # requiring a separate task. This is not done when a task is retried, so
+                # that a sub directory that causes the worker to fail does not cause the
+                # other sub directories to fail as well.
+                number_of_local_directories = 0
+                while (
+                    not self._abort
+                    and not task.number_of_retries
+                    and number_of_local_directories
+                    < self._MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES
+                ):
+                    path_spec = self._extraction_worker.PopLocalDirectoryPathSpec()
+                    if not path_spec:
+                        break
 
+                    if not self._ProcessPathSpec(
+                        self._extraction_worker, self._parser_mediator, path_spec
+                    ):
+                        # A sub directory without a file entry is produced as an
+                        # event source, so that the foreman produces the same
+                        # extraction warning as for other event sources.
+                        event_source = event_sources.EventSource(
+                            file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                            path_spec=path_spec,
+                        )
+                        self._parser_mediator.ProduceEventSource(event_source)
+                        continue
+
+                    self._number_of_consumed_sources += 1
+                    number_of_local_directories += 1
+
+                # Sub directories that were not processed are produced as event
+                # sources, so that they are processed by other tasks.
+                self._extraction_worker.ProduceLocalDirectoryEventSources(
+                    self._parser_mediator
+                )
+
+            finally:
+                task.aborted = self._abort
+                try:
+                    task_identifier = task.GetIdentifier()
+                    if (
+                        task_identifier is not None
+                        and task_identifier.sequence_number is not None
+                    ):
+                        task_storage_writer.UpdateAttributeContainer(task)
+                finally:
+                    task_storage_writer.Close()
+                    self._parser_mediator.SetStorageWriter(None)
+
+            try:
+                self._FinalizeTaskStorageWriter(
+                    self._processing_configuration.task_storage_format, task
+                )
+            except OSError as exception:
+                logger.warning(
+                    f"Unable to finalize task storage for task: {task.identifier:s} "
+                    f"with error: {exception!s}"
+                )
         finally:
-            task.aborted = self._abort
-            task_storage_writer.UpdateAttributeContainer(task)
-
-            task_storage_writer.Close()
-
-        self._parser_mediator.SetStorageWriter(None)
-
-        try:
-            self._FinalizeTaskStorageWriter(
-                self._processing_configuration.task_storage_format, task
-            )
-        except OSError as exception:
-            logger.warning(
-                f"Unable to finalize task storage for task: {task.identifier:s} "
-                f"with error: {exception!s}"
-            )
-
-        self._task = None
+            self._task = None
 
         if self._tasks_profiler:
             self._tasks_profiler.Sample(task, "processing_completed")
@@ -472,3 +477,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._extraction_worker.SignalAbort()
         if self._parser_mediator:
             self._parser_mediator.SignalAbort()
+        if self._task_queue:
+            try:
+                self._task_queue.Close(abort=True)
+            except (errors.QueueAlreadyClosed, RuntimeError):
+                pass

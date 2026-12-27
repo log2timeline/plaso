@@ -222,18 +222,15 @@ class SQLitePlugin(plugins.BasePlugin):
         """
         values = []
         for value in row:
+            value_type = type(value)
             try:
-                value = f"{value!s}"
-            except UnicodeDecodeError:
-                # In Python 2, blobs are "read-write buffer" and will cause a
-                # UnicodeDecodeError exception if we try format it as a string.
-                # Since Python 3 does not support the buffer type we cannot check
-                # the type of value.
+                hash(value)
+            except TypeError:
                 value = repr(value)
 
-            values.append(value)
+            values.append((value_type, value))
 
-        return hash(" ".join(values))
+        return hash(tuple(values))
 
     def _ParseSQLiteDatabase(self, parser_mediator, database, query, callback, cache):
         """Extracts events from a SQLite database.

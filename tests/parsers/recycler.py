@@ -196,6 +196,7 @@ class WinRecyclerInfo2ParserTest(test_lib.ParserTestCase):
 
     def testParseEdgeCasesAndErrors(self):
         """Tests INFO2 edge cases, short filename, and error handling."""
+        # pylint: disable=protected-access
         parser = recycler.WinRecyclerInfo2Parser()
 
         # Filename not starting with INFO2 raises WrongParser.
@@ -236,6 +237,45 @@ class WinRecyclerInfo2ParserTest(test_lib.ParserTestCase):
             storage_writer, file_entry=file_entry
         )
         parser.Parse(parser_mediator, file_object)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # ParseError on one INFO2 record continues to the next record.
+        storage_writer = self._CreateStorageWriter()
+        header = struct.pack("<IIIII", 5, 2, 0, 280, 0)
+        rec1 = (
+            b"C:\\first.txt\x00"
+            + b"\x00" * (260 - 13)
+            + struct.pack("<IIQI", 1, 2, 0, 10)
+        )
+        rec2 = (
+            b"C:\\second.txt\x00"
+            + b"\x00" * (260 - 14)
+            + struct.pack("<IIQI", 2, 2, 0, 20)
+        )
+        file_entry, file_object = self._CreateFileEntryAndObject(
+            "INFO2", header + rec1 + rec2
+        )
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        call_count = [0]
+        original_parse_record = parser._ParseInfo2Record
+
+        def _FailFirstRecord(mediator, fobj, offset, size):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                raise errors.ParseError("corrupt first record")
+            return original_parse_record(mediator, fobj, offset, size)
+
+        setattr(parser, "_ParseInfo2Record", _FailFirstRecord)
+        try:
+            parser.Parse(parser_mediator, file_object)
+        finally:
+            setattr(parser, "_ParseInfo2Record", original_parse_record)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
