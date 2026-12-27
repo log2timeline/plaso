@@ -77,7 +77,6 @@ class EventFilterExpressionParser:
     _STATE_BINARY_OPERATOR = "BINARY"
     _STATE_DATETIME = "DATETIME"
     _STATE_NEGATION_OPERATOR = "CHECKNOT"
-    _STATE_CONTINUE = "CONTINUE"
     _STATE_INITIAL = "INITIAL"
     _STATE_OPERATOR = "OPERATOR"
     _STATE_PATH = "PATH"
@@ -101,7 +100,9 @@ class EventFilterExpressionParser:
         Token(_STATE_STRING_SINGLE_QUOTE, r"[^\\\']+", "_StringExpand", None),
         # Date and time definition
         Token(_STATE_DATETIME, r"\)", "_PopState,_AddArgumentDateTime", None),
-        Token(_STATE_DATETIME, r"(\d+)", "_SetDateTimeDecimalInteger", _STATE_DATETIME),
+        Token(
+            _STATE_DATETIME, r"(-?\d+)", "_SetDateTimeDecimalInteger", _STATE_DATETIME
+        ),
         Token(
             _STATE_DATETIME, '"', "_PushState,_StringStart", _STATE_STRING_DOUBLE_QUOTE
         ),
@@ -122,7 +123,10 @@ class EventFilterExpressionParser:
         Token(_STATE_NEGATION_OPERATOR, r"\s+", None, None),
         Token(_STATE_NEGATION_OPERATOR, r"([^not])", "_PushBack", _STATE_ARGUMENT),
         Token(
-            _STATE_ARGUMENT, r"(\d+\.\d+)", "_AddArgumentFloatingPoint", _STATE_ARGUMENT
+            _STATE_ARGUMENT,
+            r"(-?\d+\.\d+)",
+            "_AddArgumentFloatingPoint",
+            _STATE_ARGUMENT,
         ),
         Token(
             _STATE_ARGUMENT,
@@ -130,7 +134,9 @@ class EventFilterExpressionParser:
             "_AddArgumentHexadecimalInteger",
             _STATE_ARGUMENT,
         ),
-        Token(_STATE_ARGUMENT, r"(\d+)", "_AddArgumentDecimalInteger", _STATE_ARGUMENT),
+        Token(
+            _STATE_ARGUMENT, r"(-?\d+)", "_AddArgumentDecimalInteger", _STATE_ARGUMENT
+        ),
         Token(
             _STATE_ARGUMENT, '"', "_PushState,_StringStart", _STATE_STRING_DOUBLE_QUOTE
         ),
@@ -161,8 +167,6 @@ class EventFilterExpressionParser:
         self._buffer = ""
         self._datetime_value = None
         self._current_expression = None
-        self._error = 0
-        self._flags = 0
         self._have_negate_keyword = False
         self._processed_buffer = ""
         self._stack = []
@@ -446,10 +450,7 @@ class EventFilterExpressionParser:
             for action in token.actions:
                 callback = getattr(self, action, self._NoOperation)
 
-                # Allow a callback to skip other callbacks.
                 possible_next_state = callback(string=match.group(0), match=match)
-                if possible_next_state == self._STATE_CONTINUE:
-                    continue
 
                 # Override the state from the Token
                 if possible_next_state:
@@ -620,8 +621,6 @@ class EventFilterExpressionParser:
         self._buffer = ""
         self._current_expression = expressions.EventExpression()
         self._datetime_value = None
-        self._error = 0
-        self._flags = 0
         self._have_negate_keyword = False
         self._processed_buffer = ""
         self._stack = []
