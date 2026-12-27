@@ -233,6 +233,24 @@ class JSONLParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 0)
 
+    def testParseDeeplyNestedJSONRaisesWrongParser(self):
+        """Tests deeply nested JSON raises WrongParser instead of RecursionError."""
+        parser = jsonl_parser.JSONLParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        def _RaiseRecursionError(unused_line):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        file_object = self._CreateFileObject("nested.jsonl", b'{"a": 1}\n')
+        original_loads = jsonl_parser.json.loads
+        jsonl_parser.json.loads = _RaiseRecursionError
+        try:
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(parser_mediator, file_object)
+        finally:
+            jsonl_parser.json.loads = original_loads
+
 
 if __name__ == "__main__":
     unittest.main()

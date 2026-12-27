@@ -191,8 +191,8 @@ class WinLnkParser(interface.FileObjectParser):
             if link_target_data:  # pylint: disable=using-constant-test
                 # TODO: change file_entry.name to display name once it is generated
                 # correctly.
-                display_name = parser_mediator.GetFilename()
-                shell_items_parser = shell_items.ShellItemsParser(display_name)
+                filename = parser_mediator.GetFilename()
+                shell_items_parser = shell_items.ShellItemsParser(filename)
                 try:
                     shell_items_parser.ParseByteStream(
                         parser_mediator,

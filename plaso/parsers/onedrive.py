@@ -83,7 +83,9 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
         format_specification.AddNewSignature(b"EBFGONED", offset=0)
         return format_specification
 
-    def _ParseObfuscatedStringMap(self, obfuscated_string_map_entry):
+    def _ParseObfuscatedStringMap(
+        self, obfuscated_string_map_entry, parser_mediator=None
+    ):
         """Parses the ObfuscatedStringMap.txt file.
 
         ObfuscatedStringMap.txt is a UTF-16 little-endian encoded text file where
@@ -93,11 +95,21 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
         Args:
           obfuscated_string_map_entry (dfvfs.FileEntry): the file entry of the
               ObfuscatedStringMap.txt file.
+          parser_mediator (Optional[ParserMediator]): mediates interactions between
+              parsers and other components, such as storage and dfVFS.
 
         Returns:
           dict[str, str]: a mapping of an obfuscated string value to its
               original string value.
         """
+        file_size = getattr(obfuscated_string_map_entry, "size", 0) or 0
+        if file_size > self._MAXIMUM_FILE_SIZE:
+            if parser_mediator:
+                parser_mediator.ProduceWarning(
+                    f"OneDrive obfuscation map file size: {file_size:d} exceeds maximum"
+                )
+            return {}
+
         file_object = obfuscated_string_map_entry.GetFileObject()
         if not file_object:
             return {}
@@ -113,6 +125,12 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
                         obfuscated_string, original_string = line_tokens
                         if obfuscated_string not in obfuscated_string_map:
                             obfuscated_string_map[obfuscated_string] = original_string
+        except UnicodeDecodeError as exception:
+            if parser_mediator:
+                parser_mediator.ProduceWarning(
+                    f"Unable to decode OneDrive obfuscation map with error: "
+                    f"{exception!s}"
+                )
         finally:
             file_object.close()
 
@@ -142,7 +160,7 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
 
         try:
             json_data = json.loads(general_keystore_data)
-        except (TypeError, ValueError):
+        except (RecursionError, TypeError, ValueError):
             json_data = None
         if (
             not json_data
@@ -510,7 +528,7 @@ class OneDriveLogFileParser(interface.FileEntryParser, dtfabric_helper.DtFabricH
             )
             if obfuscated_string_map_file_entry:
                 obfuscated_string_map = self._ParseObfuscatedStringMap(
-                    obfuscated_string_map_file_entry
+                    obfuscated_string_map_file_entry, parser_mediator=parser_mediator
                 )
 
             aes_key_file_entry = parent_file_entry.GetSubFileEntryByName(

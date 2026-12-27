@@ -716,6 +716,34 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
             storage_writer.GetNumberOfAttributeContainers("timelining_warning"), 2
         )
 
+    def testGetBaseDateCurrentYearNoSpuriousWarning(self):
+        """Tests _GetBaseDate accepts current-year logs without warning."""
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        event_data = TestEventData1()
+        storage_writer = self._CreateStorageWriter(event_data)
+
+        event_data_stream = events.EventDataStream()
+        storage_writer.AddAttributeContainer(event_data_stream)
+        stream_identifier = event_data_stream.GetIdentifier()
+        event_data.SetEventDataStreamIdentifier(stream_identifier)
+
+        current_year = event_data_timeliner._current_date[0]
+        date_less_log_helper = events.DateLessLogHelper()
+        date_less_log_helper.SetEventDataStreamIdentifier(stream_identifier)
+        date_less_log_helper.earliest_date = [current_year, 0, 0]
+        date_less_log_helper.last_relative_date = [0, 0, 0]
+        date_less_log_helper.latest_date = [current_year, 0, 0]
+        date_less_log_helper.granularity = events.DateLessLogHelper.GRANULARITY_NO_YEAR
+        storage_writer.AddAttributeContainer(date_less_log_helper)
+
+        base_date = event_data_timeliner._GetBaseDate(storage_writer, event_data)
+        self.assertEqual(base_date, (current_year, 0, 0))
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("timelining_warning"), 0
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
