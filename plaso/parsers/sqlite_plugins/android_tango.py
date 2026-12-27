@@ -1,7 +1,6 @@
-# -*- coding:utf-8 -*-
 """SQLite parser plugin for Tango on Android database files."""
 
-from base64 import b64decode as base64_decode
+import base64
 
 from plaso.containers import events
 from plaso.parsers import sqlite
@@ -191,10 +190,12 @@ class AndroidTangoProfilePlugin(interface.SQLitePlugin):
               bool: value to indicate the base64 encoded value was corrupted.
         """
         encoded_value = self._GetRowValue(query_hash, row, value_name)
+        if encoded_value is None:
+            return None, False
 
         try:
-            value = base64_decode(encoded_value)
-        except ValueError as exception:
+            value = base64.b64decode(encoded_value)
+        except (TypeError, ValueError) as exception:
             parser_mediator.ProduceWarning(
                 f"unable to base64 decode: {value_name:s} with error: {exception!s}"
             )

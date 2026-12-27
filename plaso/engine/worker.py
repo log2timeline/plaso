@@ -223,75 +223,75 @@ class EventExtractionWorker:
           event_data_stream (EventDataStream): event data stream attribute
                container.
         """
-        maximum_read_size = max(
-            analyzer_object.SIZE_LIMIT for analyzer_object in self._analyzers
-        )
-        hashers_only = True
-        for analyzer_object in self._analyzers:
-            if not isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer):
-                hashers_only = False
-                break
-
         file_size = file_object.get_size()
 
-        if (
-            hashers_only
-            and self._hasher_file_size_limit
-            and file_size > self._hasher_file_size_limit
-        ):
+        active_analyzers = []
+        for analyzer_object in self._analyzers:
+            if (
+                not analyzer_object.INCREMENTAL_ANALYZER
+                and file_size > analyzer_object.SIZE_LIMIT
+            ):
+                continue
+
+            if (
+                isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
+                and self._hasher_file_size_limit
+                and file_size > self._hasher_file_size_limit
+            ):
+                continue
+
+            active_analyzers.append(analyzer_object)
+
+        if not active_analyzers:
             return
+
+        maximum_read_size = max(
+            analyzer_object.SIZE_LIMIT for analyzer_object in active_analyzers
+        )
 
         file_object.seek(0, os.SEEK_SET)
 
-        data = file_object.read(maximum_read_size)
-        while data:
-            if self._abort:
-                break
-
-            for analyzer_object in self._analyzers:
+        try:
+            data = file_object.read(maximum_read_size)
+            while data:
                 if self._abort:
                     break
 
-                if (
-                    not analyzer_object.INCREMENTAL_ANALYZER
-                    and file_size > analyzer_object.SIZE_LIMIT
-                ):
-                    continue
+                for analyzer_object in active_analyzers:
+                    if self._abort:
+                        break
 
-                if (
-                    isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
-                    and self._hasher_file_size_limit
-                    and file_size > self._hasher_file_size_limit
-                ):
-                    continue
+                    self.processing_status = analyzer_object.PROCESSING_STATUS_HINT
 
-                self.processing_status = analyzer_object.PROCESSING_STATUS_HINT
-
-                if self._analyzers_profiler:
-                    self._analyzers_profiler.StartTiming(analyzer_object.NAME)
-
-                try:
-                    analyzer_object.Analyze(data)
-                finally:
                     if self._analyzers_profiler:
-                        self._analyzers_profiler.StopTiming(analyzer_object.NAME)
+                        self._analyzers_profiler.StartTiming(analyzer_object.NAME)
 
-                self.last_activity_timestamp = time.time()
+                    try:
+                        analyzer_object.Analyze(data)
+                    finally:
+                        if self._analyzers_profiler:
+                            self._analyzers_profiler.StopTiming(analyzer_object.NAME)
 
-            data = file_object.read(maximum_read_size)
+                    self.last_activity_timestamp = time.time()
 
-        for analyzer_object in self._analyzers:
-            for result in analyzer_object.GetResults():
-                logger.debug(
-                    f"[AnalyzeFileObject] attribute {result.attribute_name:s}:"
-                    f"{result.attribute_value!s} calculated for file: "
-                    f"{display_name:s}"
-                )
-                setattr(
-                    event_data_stream, result.attribute_name, result.attribute_value
-                )
+                data = file_object.read(maximum_read_size)
 
-            analyzer_object.Reset()
+            if not self._abort:
+                for analyzer_object in active_analyzers:
+                    for result in analyzer_object.GetResults():
+                        logger.debug(
+                            f"[AnalyzeFileObject] attribute {result.attribute_name:s}:"
+                            f"{result.attribute_value!s} calculated for file: "
+                            f"{display_name:s}"
+                        )
+                        setattr(
+                            event_data_stream,
+                            result.attribute_name,
+                            result.attribute_value,
+                        )
+        finally:
+            for analyzer_object in self._analyzers:
+                analyzer_object.Reset()
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -316,12 +316,13 @@ class EventExtractionWorker:
 
         return False
 
-    def _CanSkipContentExtraction(self, file_entry):
+    def _CanSkipContentExtraction(self, file_entry, data_stream=None):
         """Determines if content extraction of a file entry can be skipped.
 
         Args:
           file_entry (dfvfs.FileEntry): file entry of which to determine content
               extraction can be skipped.
+          data_stream (Optional[dfvfs.DataStream]): data stream being processed.
 
         Returns:
           bool: True if content extraction can be skipped.
@@ -333,6 +334,9 @@ class EventExtractionWorker:
         # https://github.com/log2timeline/plaso/issues/467
         location = getattr(file_entry.path_spec, "location", None)
         if not location:
+            return False
+
+        if data_stream and not data_stream.IsDefault():
             return False
 
         data_stream_name = getattr(file_entry.path_spec, "data_stream", None)
@@ -480,11 +484,13 @@ class EventExtractionWorker:
         if self._processing_profiler:
             self._processing_profiler.StartTiming("extracting")
 
-        self._event_data_extractor.ParseDataStream(
-            parser_mediator, file_entry, data_stream_name
-        )
-        if self._processing_profiler:
-            self._processing_profiler.StopTiming("extracting")
+        try:
+            self._event_data_extractor.ParseDataStream(
+                parser_mediator, file_entry, data_stream_name
+            )
+        finally:
+            if self._processing_profiler:
+                self._processing_profiler.StopTiming("extracting")
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -522,10 +528,13 @@ class EventExtractionWorker:
         if self._processing_profiler:
             self._processing_profiler.StartTiming("extracting")
 
-        self._event_data_extractor.ParseFileEntryMetadata(parser_mediator, file_entry)
-
-        if self._processing_profiler:
-            self._processing_profiler.StopTiming("extracting")
+        try:
+            self._event_data_extractor.ParseFileEntryMetadata(
+                parser_mediator, file_entry
+            )
+        finally:
+            if self._processing_profiler:
+                self._processing_profiler.StopTiming("extracting")
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -550,34 +559,6 @@ class EventExtractionWorker:
 
             warning_message = (
                 f"analyzer failed to determine compressed stream type indicators "
-                f"with error: {exception!s}"
-            )
-            parser_mediator.ProduceWarning(warning_message, path_spec=path_spec)
-
-        return type_indicators
-
-    def _GetStorageMediaImageTypes(self, parser_mediator, path_spec):
-        """Determines if a data stream contains a storage media image such as: DMG.
-
-        Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers
-              and other components, such as storage and dfVFS.
-          path_spec (dfvfs.PathSpec): path specification of the data stream.
-
-        Returns:
-          list[str]: dfVFS archive type indicators found in the data stream.
-        """
-        try:
-            type_indicators = (
-                dfvfs_analyzer.Analyzer.GetStorageMediaImageTypeIndicators(
-                    path_spec, resolver_context=parser_mediator.resolver_context
-                )
-            )
-        except OSError as exception:
-            type_indicators = []
-
-            warning_message = (
-                f"analyzer failed to determine storage media image type indicators "
                 f"with error: {exception!s}"
             )
             parser_mediator.ProduceWarning(warning_message, path_spec=path_spec)
@@ -641,9 +622,7 @@ class EventExtractionWorker:
             warning_message = (
                 f"unable to process archive file with error: {exception!s}"
             )
-            parser_mediator.ProduceWarning(
-                warning_message, path_spec=generated_path_spec
-            )
+            parser_mediator.ProduceWarning(warning_message, path_spec=archive_path_spec)
 
     def _ProcessStorageMediaImageType(self, parser_mediator, path_spec, type_indicator):
         """Processes a data stream containing a storage media image type.
@@ -767,40 +746,44 @@ class EventExtractionWorker:
         if self._processing_profiler:
             self._processing_profiler.StartTiming("collecting")
 
-        for sub_file_entry in file_entry.sub_file_entries:
-            if self._abort:
-                break
+        try:
+            for sub_file_entry in file_entry.sub_file_entries:
+                if self._abort:
+                    break
 
-            try:
-                if not sub_file_entry.IsAllocated():
+                try:
+                    if not sub_file_entry.IsAllocated():
+                        continue
+
+                except dfvfs_errors.BackEndError as exception:
+                    warning_message = (
+                        f"unable to process directory entry: {sub_file_entry.name:s} "
+                        f"with error: {exception!s}"
+                    )
+                    parser_mediator.ProduceWarning(
+                        warning_message, path_spec=file_entry.path_spec
+                    )
                     continue
 
-            except dfvfs_errors.BackEndError as exception:
-                warning_message = (
-                    f"unable to process directory entry: {sub_file_entry.name:s} with "
-                    f"error: {exception!s}"
+                # For TSK-based file entries only, ignore the virtual /$OrphanFiles
+                # directory.
+                if (
+                    sub_file_entry.type_indicator
+                    == dfvfs_definitions.TYPE_INDICATOR_TSK
+                ):
+                    if file_entry.IsRoot() and sub_file_entry.name == "$OrphanFiles":
+                        continue
+
+                event_source = event_sources.EventSource(
+                    file_entry_type=sub_file_entry.entry_type,
+                    path_spec=sub_file_entry.path_spec,
                 )
-                parser_mediator.ProduceWarning(
-                    warning_message, path_spec=file_entry.path_spec
-                )
-                continue
+                parser_mediator.ProduceEventSource(event_source)
 
-            # For TSK-based file entries only, ignore the virtual /$OrphanFiles
-            # directory.
-            if sub_file_entry.type_indicator == dfvfs_definitions.TYPE_INDICATOR_TSK:
-                if file_entry.IsRoot() and sub_file_entry.name == "$OrphanFiles":
-                    continue
-
-            event_source = event_sources.EventSource(
-                file_entry_type=sub_file_entry.entry_type,
-                path_spec=sub_file_entry.path_spec,
-            )
-            parser_mediator.ProduceEventSource(event_source)
-
-            self.last_activity_timestamp = time.time()
-
-        if self._processing_profiler:
-            self._processing_profiler.StopTiming("collecting")
+                self.last_activity_timestamp = time.time()
+        finally:
+            if self._processing_profiler:
+                self._processing_profiler.StopTiming("collecting")
 
         self.processing_status = definitions.STATUS_INDICATOR_RUNNING
 
@@ -819,7 +802,7 @@ class EventExtractionWorker:
             self._ProcessMetadataFile(parser_mediator, file_entry)
 
         else:
-            file_entry_processed = False
+            default_stream_processed = False
             for data_stream in file_entry.data_streams:
                 if self._abort:
                     break
@@ -834,10 +817,12 @@ class EventExtractionWorker:
                 self._ProcessFileEntryDataStream(
                     parser_mediator, file_entry, data_stream
                 )
-                file_entry_processed = True
+                if data_stream.IsDefault():
+                    default_stream_processed = True
 
-            if not file_entry_processed:
-                # For when the file entry does not contain a data stream.
+            if not default_stream_processed and not self._abort:
+                # For when the file entry does not contain a processed default
+                # data stream (for example directories with alternate data streams).
                 self._ProcessFileEntryDataStream(parser_mediator, file_entry, None)
 
         logger.debug(f"[ProcessFileEntry] done processing file entry: {display_name:s}")
@@ -886,17 +871,14 @@ class EventExtractionWorker:
             return
 
         # Determine if the content of the file entry should not be extracted.
-        skip_content_extraction = self._CanSkipContentExtraction(file_entry)
+        skip_content_extraction = self._CanSkipContentExtraction(
+            file_entry, data_stream=data_stream
+        )
         if skip_content_extraction:
             display_name = parser_mediator.GetDisplayName()
             logger.debug(f"Skipping content extraction of: {display_name:s}")
             self.processing_status = definitions.STATUS_INDICATOR_IDLE
             return
-
-        # TODO: merge with previous deepcopy
-        path_spec = copy.deepcopy(file_entry.path_spec)
-        if data_stream and not data_stream.IsDefault():
-            path_spec.data_stream = data_stream.name
 
         compressed_stream_types = []
         if self._process_compressed_streams:
@@ -910,20 +892,23 @@ class EventExtractionWorker:
             )
         else:
             results = []
-            try:
-                file_object = file_entry.GetFileObject(
-                    data_stream_name=data_stream_name
-                )
-                if file_object:
-                    scan_state = pysigscan.scan_state()
-                    self._archive_type_scanner.scan_file_object(scan_state, file_object)
-                    results = [
-                        scan_result.identifier
-                        for scan_result in iter(scan_state.scan_results)
-                    ]
+            if self._archive_types:
+                try:
+                    file_object = file_entry.GetFileObject(
+                        data_stream_name=data_stream_name
+                    )
+                    if file_object:
+                        scan_state = pysigscan.scan_state()
+                        self._archive_type_scanner.scan_file_object(
+                            scan_state, file_object
+                        )
+                        results = [
+                            scan_result.identifier
+                            for scan_result in iter(scan_state.scan_results)
+                        ]
 
-            except OSError:
-                pass
+                except OSError:
+                    pass
 
             if results == ["iso9660"]:
                 self._ProcessStorageMediaImageType(

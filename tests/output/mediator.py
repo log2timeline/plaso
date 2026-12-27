@@ -6,7 +6,6 @@ import os
 import unittest
 
 import pytz
-
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
@@ -14,8 +13,8 @@ from plaso.containers import artifacts
 from plaso.engine import configurations
 from plaso.engine import profilers
 from plaso.lib import definitions
-from plaso.storage.fake import writer as fake_writer
 from plaso.output import mediator
+from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
@@ -77,6 +76,7 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
 
         try:
             output_mediator = mediator.OutputMediator(storage_writer)
+            self.assertEqual(output_mediator.encoding, "utf-8")
 
             output_mediator._ReadMessageFormattersFile(test_file_path)
             self.assertEqual(len(output_mediator._message_formatters), 2)
@@ -173,6 +173,56 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
                 event, event_data
             )
             self.assertEqual(macb_representation, "..C.")
+
+            event.timestamp_desc = definitions.TIME_DESCRIPTION_LAST_ACCESS
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), ".A.."
+            )
+
+            event.timestamp_desc = definitions.TIME_DESCRIPTION_MODIFICATION
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "M..."
+            )
+
+            event.timestamp_desc = definitions.TIME_DESCRIPTION_CREATION
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "...B"
+            )
+
+            event.timestamp_desc = definitions.TIME_DESCRIPTION_UNKNOWN
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "...."
+            )
+
+            # Test fs:stat data type with multiple timestamp descriptions.
+            event_data.data_type = "fs:stat"
+            event.timestamp_desc = "mtime;atime;ctime;crtime"
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "MACB"
+            )
+
+            event.timestamp_desc = ";".join(
+                [
+                    definitions.TIME_DESCRIPTION_MODIFICATION,
+                    definitions.TIME_DESCRIPTION_LAST_ACCESS,
+                    definitions.TIME_DESCRIPTION_METADATA_MODIFICATION,
+                    definitions.TIME_DESCRIPTION_CREATION,
+                ]
+            )
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "MACB"
+            )
+
+            event.timestamp_desc = "unknown"
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "...."
+            )
+
+            # Test missing data_type.
+            event_data.data_type = None
+            self.assertEqual(
+                output_mediator.GetMACBRepresentation(event, event_data), "...."
+            )
 
         finally:
             storage_writer.Close()

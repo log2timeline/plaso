@@ -5,8 +5,8 @@ import codecs
 import datetime
 import locale
 import sys
-import time
 import textwrap
+import time
 
 import pytz
 

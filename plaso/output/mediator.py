@@ -2,6 +2,7 @@
 
 import glob
 import os
+
 import pytz
 
 from plaso.engine import path_helper
@@ -27,8 +28,6 @@ class OutputMediator:
     _DEFAULT_LCID = 0x0409
 
     _DEFAULT_TIME_ZONE = pytz.UTC
-
-    _WINEVT_RC_DATABASE = "winevt-rc.db"
 
     def __init__(
         self,
@@ -66,6 +65,8 @@ class OutputMediator:
         self._time_zone = None
         self._use_fallback_hostname = use_fallback_hostname
         self._username_by_identifier = {}
+        self._winevt_resources_helper = None
+        self._winevt_resources_helper_lcid = None
 
         self.data_location = data_location
         self.use_fallback_path_spec = use_fallback_path_spec
@@ -132,7 +133,7 @@ class OutputMediator:
           UserAccountArtifact: user account or None if not available.
         """
         # TODO: get username related to the source.
-        filter_expression = f'identifier == "{user_identifier:s}"'
+        filter_expression = f"identifier == {user_identifier!r}"
 
         user_accounts = list(
             self._storage_reader.GetAttributeContainers(
@@ -388,12 +389,19 @@ class OutputMediator:
         if not lcid:
             lcid = self._DEFAULT_LCID
 
-        return winevt_rc.WinevtResourcesHelper(
-            self._storage_reader,
-            self.data_location,
-            lcid,
-            caches_profiler=self._caches_profiler,
-        )
+        if (
+            self._winevt_resources_helper is None
+            or self._winevt_resources_helper_lcid != lcid
+        ):
+            self._winevt_resources_helper = winevt_rc.WinevtResourcesHelper(
+                self._storage_reader,
+                self.data_location,
+                lcid,
+                caches_profiler=self._caches_profiler,
+            )
+            self._winevt_resources_helper_lcid = lcid
+
+        return self._winevt_resources_helper
 
     def ReadMessageFormattersFromDirectory(self, path):
         """Reads message formatters from a directory.
