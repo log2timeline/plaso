@@ -157,8 +157,8 @@ class DateTimeFileEntryFilterTest(shared_test_lib.BaseTestCase):
                 b"\tctime between 2012-05-25 15:59:20.000000 and "
                 b"2012-05-25 15:59:25.000000"
             ),
-            b"\tatime after 2012-05-25 15:59:25.000000",
-            b"\tmtime before 2012-05-25 15:59:20.000000",
+            b"\tatime before 2012-05-25 15:59:25.000000",
+            b"\tmtime after 2012-05-25 15:59:20.000000",
             b"",
         ]
 
@@ -276,6 +276,14 @@ class NamesFileEntryFilterTest(shared_test_lib.BaseTestCase):
         file_entry = path_spec_resolver.Resolver.OpenFileEntry(tsk_path_spec)
         self.assertTrue(test_filter.Matches(file_entry))
 
+        # Test a filter on a file entry without a name.
+        tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK, inode=15, parent=os_path_spec
+        )
+
+        file_entry = path_spec_resolver.Resolver.OpenFileEntry(tsk_path_spec)
+        self.assertIsNone(test_filter.Matches(file_entry))
+
         # Test a filter without names.
         test_filter = file_entry_filters.NamesFileEntryFilter([])
         self.assertFalse(test_filter.Matches(file_entry))
@@ -321,9 +329,8 @@ class SignaturesFileEntryFilterTest(shared_test_lib.BaseTestCase):
         format_specification.AddNewSignature(b"test3", offset=4)
         specification_store.AddSpecification(format_specification)
 
-        with self.assertRaises(TypeError):
-            # Currently pysigscan does not support patterns without an offset.
-            test_filter._GetScanner(specification_store, ["no_offset"])
+        file_scanner = test_filter._GetScanner(specification_store, ["no_offset"])
+        self.assertIsNotNone(file_scanner)
 
         file_scanner = test_filter._GetScanner(specification_store, ["negative_offset"])
         self.assertIsNotNone(file_scanner)
@@ -422,27 +429,31 @@ class FileEntryFilterCollectionTest(shared_test_lib.BaseTestCase):
         """Tests the GetMatchingArtifacts function."""
         test_filter_collection = file_entry_filters.FileEntryFilterCollection()
         trie = artifacts_trie.ArtifactsTrie()
-        trie.AddPath("artifact1", f"{os.sep}path{os.sep}to{os.sep}file.txt", os.sep)
-        trie.AddPath("artifact2", f"{os.sep}path{os.sep}to{os.sep}dir{os.sep}", os.sep)
+        trie.AddPath(
+            "artifact1", f"{os.sep:s}path{os.sep:s}to{os.sep:s}file.txt", os.sep
+        )
+        trie.AddPath(
+            "artifact2", f"{os.sep:s}path{os.sep:s}to{os.sep:s}dir{os.sep:s}", os.sep
+        )
         test_filter_collection.SetArtifactsTrie(trie)
 
         # Test matching a file.
         matches = test_filter_collection.GetMatchingArtifacts(
-            f"{os.sep}path{os.sep}to{os.sep}file.txt", os.sep
+            f"{os.sep:s}path{os.sep:s}to{os.sep:s}file.txt", os.sep
         )
         self.assertIn("artifact1", matches)
         self.assertNotIn("artifact2", matches)
 
         # Test matching a directory.
         matches = test_filter_collection.GetMatchingArtifacts(
-            f"{os.sep}path{os.sep}to{os.sep}dir", os.sep
+            f"{os.sep:s}path{os.sep:s}to{os.sep:s}dir", os.sep
         )
         self.assertIn("artifact2", matches)
         self.assertNotIn("artifact1", matches)
 
         # Test non-matching path.
         matches = test_filter_collection.GetMatchingArtifacts(
-            f"{os.sep}nonexistent{os.sep}path", os.sep
+            f"{os.sep:s}nonexistent{os.sep:s}path", os.sep
         )
         self.assertEqual(matches, [])
 

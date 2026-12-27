@@ -137,7 +137,7 @@ class OperatingSystemArtifact(ArtifactAttributeContainer):
 
     @property
     def version_tuple(self):
-        """Tuple[int]: version tuple or None if version is not set or invalid."""
+        """tuple[int]: version tuple or None if version is not set or invalid."""
         try:
             # pylint: disable=consider-using-generator
             return tuple([int(digit, 10) for digit in self.version.split(".")])
@@ -160,8 +160,13 @@ class OperatingSystemArtifact(ArtifactAttributeContainer):
 
         if "windows" in product_lower_case:
             segment_index = product_lower_case.index("windows") + 1
-            if product_lower_case[segment_index] in ("(r)", "server", "web"):
+            while segment_index < number_of_segments and product_lower_case[
+                segment_index
+            ] in ("(r)", "server", "web"):
                 segment_index += 1
+
+            if segment_index >= number_of_segments:
+                return None
 
             product_version = product[segment_index]
 
@@ -361,7 +366,7 @@ class PathArtifact(ArtifactAttributeContainer):
           bool: True if the path are not equal to other.
         """
         if not isinstance(other, str):
-            return False
+            return True
 
         other_path_segments = self._SplitPath(other, self.path_segment_separator)
         return self.path_segments != other_path_segments
@@ -610,7 +615,14 @@ class UserAccountArtifact(ArtifactAttributeContainer):
         """
         if not self.user_directory:
             return []
-        return self.user_directory.split(self._path_separator)
+        path_separator = self._path_separator
+        if (
+            path_separator == "/"
+            and "\\" in self.user_directory
+            and "/" not in self.user_directory
+        ):
+            path_separator = "\\"
+        return self.user_directory.split(path_separator)
 
 
 class WindowsEventLogMessageFileArtifact(ArtifactAttributeContainer):
@@ -956,6 +968,7 @@ manager.AttributeContainersManager.RegisterAttributeContainers(
         UserAccountArtifact,
         WindowsEventLogMessageFileArtifact,
         WindowsEventLogMessageStringArtifact,
+        WindowsEventLogMessageTableArtifact,
         WindowsEventLogProviderArtifact,
         WindowsMountedDeviceArtifact,
         WindowsServiceConfigurationArtifact,

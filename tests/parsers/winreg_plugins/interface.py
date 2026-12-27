@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Tests for the Windows Registry plugin interface."""
 
+import struct
 import unittest
 
+from dfdatetime import filetime as dfdatetime_filetime
+from dfdatetime import semantic_time as dfdatetime_semantic_time
 from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 
 from plaso.containers import sessions
+from plaso.lib import errors
 from plaso.parsers.winreg_plugins import interface
 from plaso.storage.fake import writer as fake_writer
 
@@ -218,6 +223,10 @@ class WindowsRegistryKeyWithValuesFilterTest(test_lib.RegistryPluginTestCase):
         result = path_filter.Match(registry_key)
         self.assertTrue(result)
 
+        # Matching is case-insensitive.
+        lower_filter = interface.WindowsRegistryKeyWithValuesFilter(("A", "mrulist"))
+        self.assertTrue(lower_filter.Match(registry_key))
+
 
 class WindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the Windows Registry plugin interface."""
@@ -259,6 +268,38 @@ class WindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
 
         value_tuples = plugin._GetValuesFromKey(parser_mediator, registry_key)
         self.assertEqual(sorted(value_tuples), expected_value_tuples)
+
+        # _GetValueData catches WinRegistryValueError and emits a warning.
+        class _BrokenValue:
+            """Fake Registry value whose .data property raises."""
+
+            name = "Broken"
+
+            @property
+            def data(self):
+                """Raises WinRegistryValueError."""
+                raise dfwinreg_errors.WinRegistryValueError("corrupt")
+
+        test_storage_writer = self._CreateStorageWriter()
+        test_parser_mediator = self._CreateParserMediator(test_storage_writer)
+        self.assertIsNone(
+            plugin._GetValueData(test_parser_mediator, registry_key, _BrokenValue())
+        )
+        self.assertEqual(
+            test_storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # _ParseFiletime handles valid, zero, and truncated byte streams.
+        self.assertIsInstance(
+            plugin._ParseFiletime(struct.pack("<Q", 0)),
+            dfdatetime_semantic_time.NotSet,
+        )
+        self.assertIsInstance(
+            plugin._ParseFiletime(struct.pack("<Q", 130000000000000000)),
+            dfdatetime_filetime.Filetime,
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseFiletime(b"\x01\x02")
 
 
 if __name__ == "__main__":
