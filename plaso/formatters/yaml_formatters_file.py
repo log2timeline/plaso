@@ -272,24 +272,6 @@ class YAMLFormattersFile:
                 f"Invalid event formatter definition: {data_type:s} missing source."
             )
 
-        # A string is iterable, hence without this check a conditional formatter
-        # would consider every character a separate string piece.
-        message_type = list if formatter_type == "conditional" else str
-
-        if not isinstance(message, message_type):
-            raise errors.ParseError(
-                f"Invalid event formatter definition: {data_type:s} unsupported "
-                f"message, {formatter_type:s} formatter requires a "
-                f"{message_type.__name__:s}."
-            )
-
-        if not isinstance(short_message, message_type):
-            raise errors.ParseError(
-                f"Invalid event formatter definition: {data_type:s} unsupported short "
-                f"message, {formatter_type:s} formatter requires a "
-                f"{message_type.__name__:s}."
-            )
-
         formatter = None
 
         if formatter_type == "basic":
