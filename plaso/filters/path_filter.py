@@ -137,12 +137,21 @@ class _PathSegmentWeights:
         if path_segment_index not in self._weight_per_index:
             raise ValueError("Path segment index not set.")
 
-        self._weight_per_index[path_segment_index] += weight
+        previous_weight = self._weight_per_index[path_segment_index]
+        if previous_weight in self._indexes_per_weight:
+            previous_indexes = self._indexes_per_weight[previous_weight]
+            if path_segment_index in previous_indexes:
+                previous_indexes.remove(path_segment_index)
+                if not previous_indexes:
+                    del self._indexes_per_weight[previous_weight]
 
-        if weight not in self._indexes_per_weight:
-            self._indexes_per_weight[weight] = []
+        total_weight = previous_weight + weight
+        self._weight_per_index[path_segment_index] = total_weight
 
-        self._indexes_per_weight[weight].append(path_segment_index)
+        if total_weight not in self._indexes_per_weight:
+            self._indexes_per_weight[total_weight] = []
+
+        self._indexes_per_weight[total_weight].append(path_segment_index)
 
     def GetFirstAvailableIndex(self):
         """Retrieves the first available path segment index.
@@ -250,6 +259,8 @@ class PathFilterScanTree:
 
         if not self._case_sensitive:
             paths = [path.lower() for path in paths]
+
+        paths = list(dict.fromkeys(paths))
 
         path_filter_table = _PathFilterTable(
             paths, [], path_segment_separator=self._path_segment_separator

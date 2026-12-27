@@ -193,6 +193,24 @@ class NetworkDrivesPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+        # Hash characters in SMB share names must not be rewritten to backslashes.
+        hash_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Network", key_path_prefix="HKEY_CURRENT_USER", relative_key_path="Network"
+        )
+        m_key = dfwinreg_fake.FakeWinRegistryKey("M")
+        m_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "RemotePath",
+                data="\\\\fileserver\\Project#1\\Docs".encode("utf_16_le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        hash_key.AddSubkey("M", m_key)
+        storage_writer = self._ParseKeyWithPlugin(hash_key, plugin)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.server_name, "fileserver")
+        self.assertEqual(event_data.share_name, "\\Project#1\\Docs")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,9 @@ class AndroidWebViewCache(test_lib.SQLitePluginTestCase):
             "2011-05-23 10:00:00",
         )
         self.assertIsNone(plugin._ParseLastModifiedTime("not a valid date"))
+        self.assertIsNone(
+            plugin._ParseLastModifiedTime("Mon, 23 May 99999 10:00:00 GMT")
+        )
 
 
 if __name__ == "__main__":

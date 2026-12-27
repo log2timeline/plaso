@@ -62,7 +62,12 @@ class YAMLFormattersFile:
         Raises:
           ParseError: if the format of the boolean helper definitions are incorrect.
         """
+        if not isinstance(boolean_helpers_definition_values, list):
+            raise errors.ParseError("Invalid boolean helpers definition.")
+
         for boolean_helper in boolean_helpers_definition_values:
+            if not isinstance(boolean_helper, dict):
+                raise errors.ParseError("Invalid boolean helper definition.")
             input_attribute = boolean_helper.get("input_attribute")
             if not input_attribute:
                 raise errors.ParseError(
@@ -97,7 +102,12 @@ class YAMLFormattersFile:
         Raises:
           ParseError: if the format of the custom helper definitions are incorrect.
         """
+        if not isinstance(custom_helpers_definition_values, list):
+            raise errors.ParseError("Invalid custom helpers definition.")
+
         for custom_helper in custom_helpers_definition_values:
+            if not isinstance(custom_helper, dict):
+                raise errors.ParseError("Invalid custom helper definition.")
             identifier = custom_helper.get("identifier")
             if not identifier:
                 raise errors.ParseError("Invalid custom helper missing identifier.")
@@ -123,7 +133,12 @@ class YAMLFormattersFile:
           ParseError: if the format of the enumeration helper definitions are
               incorrect.
         """
+        if not isinstance(enumeration_helpers_definition_values, list):
+            raise errors.ParseError("Invalid enumeration helpers definition.")
+
         for enumeration_helper in enumeration_helpers_definition_values:
+            if not isinstance(enumeration_helper, dict):
+                raise errors.ParseError("Invalid enumeration helper definition.")
             input_attribute = enumeration_helper.get("input_attribute")
             if not input_attribute:
                 raise errors.ParseError(
@@ -161,7 +176,12 @@ class YAMLFormattersFile:
         Raises:
           ParseError: if the format of the flags helper definitions are incorrect.
         """
+        if not isinstance(flags_helpers_definition_values, list):
+            raise errors.ParseError("Invalid flags helpers definition.")
+
         for flags_helper in flags_helpers_definition_values:
+            if not isinstance(flags_helper, dict):
+                raise errors.ParseError("Invalid flags helper definition.")
             input_attribute = flags_helper.get("input_attribute")
             if not input_attribute:
                 raise errors.ParseError("Invalid flags helper missing input attribute.")
@@ -200,9 +220,12 @@ class YAMLFormattersFile:
         if not formatter_definition_values:
             raise errors.ParseError("Missing formatter definition values.")
 
+        if not isinstance(formatter_definition_values, dict):
+            raise errors.ParseError("Formatter definition values must be a mapping.")
+
         different_keys = set(formatter_definition_values) - self._SUPPORTED_KEYS
         if different_keys:
-            different_keys = ", ".join(different_keys)
+            different_keys = ", ".join(str(key) for key in different_keys)
             raise errors.ParseError(f"Undefined keys: {different_keys:s}")
 
         formatter_type = formatter_definition_values.get("type")
@@ -216,7 +239,7 @@ class YAMLFormattersFile:
             )
 
         data_type = formatter_definition_values.get("data_type")
-        if not data_type:
+        if not isinstance(data_type, str) or not data_type:
             raise errors.ParseError(
                 "Invalid event formatter definition missing data type."
             )
@@ -235,14 +258,14 @@ class YAMLFormattersFile:
             )
 
         short_source = formatter_definition_values.get("short_source")
-        if not short_source:
+        if not isinstance(short_source, str) or not short_source:
             raise errors.ParseError(
                 f"Invalid event formatter definition: {data_type:s} missing short "
                 f"source."
             )
 
         source = formatter_definition_values.get("source")
-        if not source:
+        if not isinstance(source, str) or not source:
             raise errors.ParseError(
                 f"Invalid event formatter definition: {data_type:s} missing source."
             )
@@ -250,6 +273,11 @@ class YAMLFormattersFile:
         formatter = None
 
         if formatter_type == "basic":
+            if not isinstance(message, str) or not isinstance(short_message, str):
+                raise errors.ParseError(
+                    f"Invalid basic event formatter definition: {data_type:s} "
+                    f"message and short_message must be strings."
+                )
             formatter = interface.BasicEventFormatter(
                 data_type=data_type,
                 format_string=message,
@@ -257,6 +285,16 @@ class YAMLFormattersFile:
             )
 
         elif formatter_type == "conditional":
+            if (
+                not isinstance(message, list)
+                or not all(isinstance(piece, str) for piece in message)
+                or not isinstance(short_message, list)
+                or not all(isinstance(piece, str) for piece in short_message)
+            ):
+                raise errors.ParseError(
+                    f"Invalid conditional event formatter definition: {data_type:s} "
+                    f"message and short_message must be lists of strings."
+                )
             separator = formatter_definition_values.get("separator")
             formatter = interface.ConditionalEventFormatter(
                 data_type=data_type,
@@ -265,16 +303,18 @@ class YAMLFormattersFile:
                 format_string_short_pieces=short_message,
             )
 
-        boolean_helpers = formatter_definition_values.get("boolean_helpers", [])
+        boolean_helpers = formatter_definition_values.get("boolean_helpers") or []
         self._ReadBooleanHelpers(formatter, boolean_helpers)
 
-        custom_helpers = formatter_definition_values.get("custom_helpers", [])
+        custom_helpers = formatter_definition_values.get("custom_helpers") or []
         self._ReadCustomHelpers(formatter, custom_helpers)
 
-        enumeration_helpers = formatter_definition_values.get("enumeration_helpers", [])
+        enumeration_helpers = (
+            formatter_definition_values.get("enumeration_helpers") or []
+        )
         self._ReadEnumerationHelpers(formatter, enumeration_helpers)
 
-        flags_helpers = formatter_definition_values.get("flags_helpers", [])
+        flags_helpers = formatter_definition_values.get("flags_helpers") or []
         self._ReadFlagsHelpers(formatter, flags_helpers)
 
         if short_source and source:
