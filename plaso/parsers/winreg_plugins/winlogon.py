@@ -87,6 +87,19 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
           notify_subkey (dfwinreg.WinRegistryKey): Notify Windows Registry subkey.
         """
         for subkey in notify_subkey.GetSubkeys():
+            command = None
+            dll_name_value = subkey.GetValueByName("DllName")
+            if dll_name_value:
+                if not dll_name_value.DataIsString():
+                    parser_mediator.ProduceWarning(
+                        f"unsupported DllName value data type: "
+                        f"{dll_name_value.data_type_string:s} in key: {subkey.path:s}"
+                    )
+                else:
+                    command = self._GetValueAsObject(
+                        parser_mediator, subkey, dll_name_value
+                    )
+
             for value_name in self._TRIGGER_VALUE_NAMES:
                 handler_value = subkey.GetValueByName(value_name)
                 if not handler_value:
@@ -102,7 +115,7 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
 
                 event_data = WinlogonEventData()
                 event_data.application = subkey.name
-                event_data.command = self._GetValueFromKey(subkey, "DllName")
+                event_data.command = command
                 event_data.handler = self._GetValueAsObject(
                     parser_mediator, subkey, handler_value
                 )
