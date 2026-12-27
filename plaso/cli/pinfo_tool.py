@@ -1980,8 +1980,6 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         """
         self._ParseInformationalOptions(options)
 
-        self._ParseLogFileOptions(options)
-
         self._verbose = getattr(options, "verbose", False)
 
         self._report_type = getattr(options, "report", self._DEFAULT_REPORT_TYPE)
@@ -1993,6 +1991,8 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         self.show_troubleshooting = getattr(options, "show_troubleshooting", False)
         if self.list_reports or self.list_sections or self.show_troubleshooting:
             return
+
+        self._ParseLogFileOptions(options)
 
         if self._report_type != "none":
             if self._report_type not in self._REPORTS:
