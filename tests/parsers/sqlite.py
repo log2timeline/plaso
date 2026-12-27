@@ -9,10 +9,6 @@ import sys
 import tempfile
 import unittest
 
-from dfvfs.lib import definitions as dfvfs_definitions
-from dfvfs.path import factory as path_spec_factory
-from dfvfs.resolver import resolver as path_spec_resolver
-
 from plaso.containers import events
 from plaso.parsers import sqlite
 
@@ -643,13 +639,7 @@ class SQLiteParserTest(test_lib.ParserTestCase):
 
     def testParseFileEntryRemovesTemporaryFiles(self):
         """Tests that ParseFileEntry removes its temporary files."""
-        test_file_path = self._GetTestFilePath(["wal_database.db"])
-        self._SkipIfPathNotExists(test_file_path)
-
-        path_spec = path_spec_factory.Factory.NewPathSpec(
-            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
-        )
-        file_entry = path_spec_resolver.Resolver.OpenFileEntry(path_spec)
+        file_entry = self._GetTestFileEntry(["wal_database.db"])
 
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(
