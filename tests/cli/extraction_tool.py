@@ -956,7 +956,10 @@ Test argument parser.
                 staticmethod(lambda unused_format: failing_writer),
             ),
         ):
-            with self.assertRaisesRegex(OSError, "Unable to open storage"):
+            with self.assertRaisesRegex(
+                errors.BadConfigOption,
+                "Unable to open storage file: storage.plaso with error: open failed",
+            ):
                 test_tool.ExtractEventsFromSources()
 
         # _ProcessSource raises OSError.
