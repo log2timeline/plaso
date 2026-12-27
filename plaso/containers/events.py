@@ -474,11 +474,9 @@ class EventTag(interface.AttributeContainer):
         "labels": "List[str]",
     }
 
-    _INVALID_LABEL_CHARACTERS_REGEX = re.compile(r"[^A-Za-z0-9_]")
-
     _SERIALIZABLE_PROTECTED_ATTRIBUTES = ["_event_identifier"]
 
-    _VALID_LABEL_REGEX = re.compile(r"^[A-Za-z0-9_]+$")
+    _VALID_LABEL_REGEX = re.compile(r"\A[A-Za-z0-9_]+\Z")
 
     def __init__(self):
         """Initializes an event tag attribute container."""
@@ -516,9 +514,14 @@ class EventTag(interface.AttributeContainer):
           labels (list[str]): labels.
 
         Raises:
+          TypeError: if a label provided is not a string.
           ValueError: if a label is malformed.
         """
         for label in labels:
+            if not isinstance(label, str):
+                label_type = type(label)
+                raise TypeError(f"label is not a string type. Is {label_type!s}")
+
             if not label or not self._VALID_LABEL_REGEX.match(label):
                 raise ValueError(
                     f'Unsupported label: "{label:s}". A label must only consist of '
@@ -528,22 +531,6 @@ class EventTag(interface.AttributeContainer):
         for label in labels:
             if label not in self.labels:
                 self.labels.append(label)
-
-    @classmethod
-    def CopyTextToLabel(cls, text, prefix=""):
-        """Copies a string to a label.
-
-        A label only supports a limited set of characters therefore
-        unsupported characters are replaced with an underscore.
-
-        Args:
-          text (str): label text.
-          prefix (Optional[str]): label prefix.
-
-        Returns:
-          str: label.
-        """
-        return cls._INVALID_LABEL_CHARACTERS_REGEX.sub("_", f"{prefix:s}{text:s}")
 
     def GetEventIdentifier(self):
         """Retrieves the identifier of the associated event.

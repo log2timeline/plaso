@@ -132,6 +132,12 @@ Description : The description in the table
         self.assertNotIn("\x1b", string)
         self.assertIn("value\\x1b[2Kwith control", string)
 
+        # Table with a wide first column (>= 80 chars) does not crash.
+        table_view = views.CLITableView(title="Title")
+        table_view.AddRow(["a" * 90, "value"])
+        table_view.Write(output_writer)
+        self.assertIn("a" * 90, output_writer.ReadOutput())
+
         # Table with a too large title.
         # TODO: determine if this is the desired behavior.
         title = (

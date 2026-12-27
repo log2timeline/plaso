@@ -161,6 +161,24 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
             self.CheckEventData(event_data, expected_event_values)
             self.assertFalse(event_data.written_time.is_local_time)
 
+    def testProcessListOfDatesAndNestedLists(self):
+        """Tests Process extracts dates from lists and nested list-of-dicts."""
+        plugin = default.DefaultPlugin()
+        top_level_object = {
+            "HistoryDates": [
+                datetime.datetime(2020, 1, 1, 0, 0, 0),
+                datetime.datetime(2020, 1, 2, 0, 0, 0),
+            ],
+            "NestedMatrix": [[{"InnerDate": datetime.datetime(2020, 1, 3, 0, 0, 0)}]],
+        }
+        storage_writer = self._ParsePlistWithPlugin(plugin, "lists", top_level_object)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
+        keys = [
+            storage_writer.GetAttributeContainerByIndex("event_data", index).key
+            for index in range(3)
+        ]
+        self.assertEqual(keys, ["HistoryDates", "HistoryDates", "InnerDate"])
+
 
 if __name__ == "__main__":
     unittest.main()
