@@ -25,10 +25,10 @@ class JSONOutputModule(shared_json.SharedJSONOutputModule):
               modules and other components, such as storage and dfVFS.
           field_values (dict[str, str]): output field values per name.
         """
+        json_string = json.dumps(field_values, allow_nan=False, sort_keys=True)
         if self._event_counter != 0:
             self.WriteText(", ")
 
-        json_string = json.dumps(field_values, sort_keys=True)
         output_text = f'"event_{self._event_counter:d}": {json_string:s}\n'
         self.WriteText(output_text)
 

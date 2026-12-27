@@ -116,7 +116,7 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
             "data_type": "windows:distributed_link_tracking:creation",
             "mac_address": "00:1d:09:fa:5a:1c",
             # typos:ignore
-            "origin": "5afe4de1b92fc382.customDestinations-ms",
+            "origin": "5afe4de1b92fc382.customDestinations-ms # 0x00000024",
             "uuid": "4f6fe1af-7034-11de-b675-001d09fa5a1c",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
@@ -217,7 +217,7 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
             "creation_time": "2023-07-12T18:06:36.6282931+00:00",
             "data_type": "windows:distributed_link_tracking:creation",
             "mac_address": "52:54:00:ee:b6:05",
-            "origin": "368d807282ccde9d.customDestinations-ms",
+            "origin": "368d807282ccde9d.customDestinations-ms # 0x00000040",
             "uuid": "d78dbcb3-20de-11ee-a2f8-525400eeb605",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)

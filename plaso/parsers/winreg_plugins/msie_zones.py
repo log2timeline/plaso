@@ -98,11 +98,13 @@ class MSIEZoneSettingsPlugin(interface.WindowsRegistryPlugin):
                 ):
                     continue
 
-                if value.DataIsString():
-                    value_object = value.GetDataAsObject()
-
-                elif value.DataIsInteger():
-                    value_object = value.GetDataAsObject()
+                if value.DataIsString() or value.DataIsInteger():
+                    value_object = self._GetValueAsObject(
+                        parser_mediator, zone_key, value
+                    )
+                    if value_object is None:
+                        corrupted = True
+                        continue
 
                 else:
                     parser_mediator.ProduceWarning(

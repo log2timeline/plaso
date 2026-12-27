@@ -171,16 +171,23 @@ class CustomDestinationsParser(
         entry_header_data_type_map = self._GetDataTypeMap("custom_entry_header")
         category_footer_data_type_map = self._GetDataTypeMap("custom_category_footer")
 
-        for _ in range(file_header.number_of_categories):
+        has_parsed_entries = False
+        for category_index in range(file_header.number_of_categories):
             try:
                 category_header, bytes_read = self._ParseCategoryHeader(
                     file_object, file_offset
                 )
             except (ValueError, errors.ParseError) as exception:
-                raise errors.WrongParser(
-                    f"Invalid Custom Destination: {display_name:s} - unable to parse "
-                    f"category header with error: {exception!s}"
+                if category_index == 0 and not has_parsed_entries:
+                    raise errors.WrongParser(
+                        f"Invalid Custom Destination: {display_name:s} - unable to "
+                        f"parse category header with error: {exception!s}"
+                    )
+                parser_mediator.ProduceWarning(
+                    f"unable to parse category header at offset: 0x{file_offset:08x} "
+                    f"with error: {exception!s}"
                 )
+                break
 
             file_offset += bytes_read
 
@@ -209,6 +216,7 @@ class CustomDestinationsParser(
                         parser_mediator, file_entry, file_offset, remaining_file_size
                     )
                     file_offset += lnk_file_size
+                    has_parsed_entries = True
 
                 elif entry_header.guid[:4] != self._CATEGORY_FOOTER_SIGNATURE:
                     parser_mediator.ProduceWarning(
@@ -227,10 +235,16 @@ class CustomDestinationsParser(
                     file_object, file_offset, category_footer_data_type_map
                 )
             except (ValueError, errors.ParseError) as exception:
-                raise errors.WrongParser(
-                    f"Invalid Custom Destination: {display_name:s} - unable to parse "
-                    f"category footer with error: {exception!s}"
+                if not has_parsed_entries:
+                    raise errors.WrongParser(
+                        f"Invalid Custom Destination: {display_name:s} - unable to "
+                        f"parse category footer with error: {exception!s}"
+                    )
+                parser_mediator.ProduceWarning(
+                    f"unable to parse category footer at offset: 0x{file_offset:08x} "
+                    f"with error: {exception!s}"
                 )
+                break
 
             file_offset += 4
 

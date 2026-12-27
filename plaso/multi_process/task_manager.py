@@ -490,7 +490,7 @@ class TaskManager:
             if not next_task:
                 return None
 
-            if current_task and next_task.merge_priority > current_task.merge_priority:
+            if current_task and next_task.merge_priority >= current_task.merge_priority:
                 return None
 
             next_task = self._tasks_pending_merge.PopTask()
