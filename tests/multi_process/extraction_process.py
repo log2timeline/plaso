@@ -253,6 +253,8 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
 
     # pylint: disable=protected-access
 
+    _PROCESS_JOIN_TIMEOUT = 60
+
     _QUEUE_TIMEOUT = 5
 
     def testInitialization(self):
@@ -300,26 +302,43 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             name="test output task queue",
             timeout_seconds=self._QUEUE_TIMEOUT,
         )
-        output_task_queue.Open()
-
-        input_task_queue = zeromq_queue.ZeroMQRequestConnectQueue(
-            delay_open=True,
-            linger_seconds=0,
-            name="test input task queue",
-            port=output_task_queue.port,
-            timeout_seconds=self._QUEUE_TIMEOUT,
-        )
         with shared_test_lib.TempDirectory() as temp_directory:
-            configuration = configurations.ProcessingConfiguration()
-            configuration.task_storage_path = temp_directory
+            output_task_queue.Open()
 
-            test_process = extraction_process.ExtractionWorkerProcess(
-                input_task_queue, configuration, [], [], None, name="TestWorker"
-            )
-            test_process.start()
+            # The queue has a non-daemon thread that only stops when the queue is
+            # closed.
+            test_process = None
+            try:
+                input_task_queue = zeromq_queue.ZeroMQRequestConnectQueue(
+                    delay_open=True,
+                    linger_seconds=0,
+                    name="test input task queue",
+                    port=output_task_queue.port,
+                    timeout_seconds=self._QUEUE_TIMEOUT,
+                )
+                configuration = configurations.ProcessingConfiguration()
+                configuration.task_storage_path = temp_directory
 
-            output_task_queue.PushItem(plaso_queue.QueueAbort(), block=False)
-            output_task_queue.Close(abort=True)
+                test_process = extraction_process.ExtractionWorkerProcess(
+                    input_task_queue, configuration, [], [], None, name="TestWorker"
+                )
+                test_process.start()
+
+                output_task_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+
+                # Wait for the process to dequeue the abort and exit, before the
+                # task queue is closed, otherwise the abort can be lost and the
+                # process keeps waiting for a task.
+                test_process.join(timeout=self._PROCESS_JOIN_TIMEOUT)
+                self.assertFalse(test_process.is_alive())
+                self.assertEqual(test_process.exitcode, 0)
+
+            finally:
+                if test_process and test_process.is_alive():
+                    test_process.kill()
+                    test_process.join()
+
+                output_task_queue.Close(abort=True)
 
     def testProcessPathSpec(self):
         """Tests the _ProcessPathSpec function."""
