@@ -2,8 +2,8 @@
 
 import abc
 import datetime
-import pytz
 
+import pytz
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfvfs.lib import definitions as dfvfs_definitions
 
@@ -263,24 +263,24 @@ class FieldFormattingHelper:
                         [
                             isoformat_string[:19],
                             iso8601_string[19:-6],
-                            isoformat_string[-6:],
+                            isoformat_string[19:],
                         ]
                     )
                 except (OSError, OverflowError, TypeError, ValueError):
                     return "Invalid"
 
         else:
-            if not event.date_time or event.date_time.is_local_time:
-                timestamp = event.timestamp
-            else:
-                timestamp = event.date_time.GetPlasoTimestamp()
-
-            # For now check if event.timestamp is set, to mimic existing behavior of
-            # using 0000-00-00T00:00:00.000000+00:00 for 0 timestamp values
-            if not timestamp:
-                return "0000-00-00T00:00:00.000000+00:00"
-
             try:
+                if not event.date_time or event.date_time.is_local_time:
+                    timestamp = event.timestamp
+                else:
+                    timestamp = event.date_time.GetPlasoTimestamp()
+
+                # For now check if event.timestamp is set, to mimic existing behavior of
+                # using 0000-00-00T00:00:00.000000+00:00 for 0 timestamp values
+                if not timestamp:
+                    return "0000-00-00T00:00:00.000000+00:00"
+
                 # Note that setting tzinfo to None can have unexpected results on
                 # certain platforms.
                 datetime_object = datetime.datetime(
@@ -289,11 +289,7 @@ class FieldFormattingHelper:
 
                 datetime_object = datetime_object.astimezone(output_mediator.time_zone)
 
-                iso8601_string = datetime_object.isoformat()
-                iso8601_string = (
-                    f"{iso8601_string[:19]:s}.{datetime_object.microsecond:06d}"
-                    f"{iso8601_string[-6:]:s}"
-                )
+                iso8601_string = datetime_object.isoformat(timespec="microseconds")
 
             except (OSError, OverflowError, TypeError, ValueError) as exception:
                 iso8601_string = "0000-00-00T00:00:00.000000+00:00"
@@ -621,12 +617,10 @@ class FieldFormattingHelper:
             date_time.GetDateWithTimeOfDay()
         )
         try:
-            # For tzname to work the datetime object must be naive (without
-            # a time zone).
             datetime_object = datetime.datetime(
-                year, month, day_of_month, hours, minutes, seconds
-            )
-            return output_mediator.time_zone.tzname(datetime_object)
+                year, month, day_of_month, hours, minutes, seconds, tzinfo=pytz.UTC
+            ).astimezone(output_mediator.time_zone)
+            return datetime_object.tzname()
 
         except (OverflowError, TypeError, ValueError):
             message = (
@@ -671,9 +665,17 @@ class FieldFormattingHelper:
             "windows:registry:service",
         ):
             value_strings = []
-            for name, data_type, data in sorted(values):
+            for name, data_type, data in sorted(
+                values, key=lambda item: (item[0] or "", item[1] or "")
+            ):
                 name_string = name or "(default)"
-                data_string = data or "(empty)"
+                if data is None or data in ("", b""):
+                    data_string = "(empty)"
+                elif isinstance(data, bytes):
+                    data_size = len(data)
+                    data_string = f"({data_size:d} bytes)"
+                else:
+                    data_string = f"{data!s}"
 
                 value_strings.append(
                     f"{name_string:s}: [{data_type:s}] {data_string:s}"
@@ -734,12 +736,14 @@ class FieldFormattingHelper:
         """
         event_identifier = event.GetIdentifier()
         event_identifier_string = event_identifier.CopyToString()
+        timestamp_desc = getattr(event, "timestamp_desc", None) or "N/A"
+        data_type = getattr(event_data, "data_type", None) or "N/A"
         display_name = getattr(event_data, "display_name", None) or "N/A"
         parser_chain = getattr(event_data, "_parser_chain", None) or "N/A"
 
         logger.error(
             f"Event: {event_identifier_string!s} description: "
-            f"{event.timestamp_desc:s} data type: {event_data.data_type:s} "
+            f"{timestamp_desc:s} data type: {data_type:s} "
             f"display name: {display_name:s} parser chain: {parser_chain:s} with "
             f"error: {error_message:s}"
         )

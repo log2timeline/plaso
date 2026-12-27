@@ -127,10 +127,12 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
             parser_mediator.ProduceWarning("unsupported version value data type")
             return
 
-        format_version = version_value.GetDataAsObject()
+        format_version = self._GetValueAsObject(
+            parser_mediator, registry_key, version_value
+        )
         if format_version not in (3, 5):
             parser_mediator.ProduceWarning(
-                f"unsupported format version: {format_version:d}"
+                f"unsupported format version: {format_version!s}"
             )
             return
 
@@ -141,6 +143,8 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
         userassist_entry_index = 0
 
         for registry_value in count_subkey.GetValues():
+            if not registry_value.name:
+                continue
             value_name = codecs.decode(registry_value.name, "rot-13")
 
             if format_version == 5:
@@ -162,14 +166,9 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
             if format_version == 3:
                 entry_map = self._GetDataTypeMap("user_assist_entry_v3")
                 entry_data_size = 16
-            elif format_version == 5:
+            else:
                 entry_map = self._GetDataTypeMap("user_assist_entry_v5")
                 entry_data_size = 72
-            else:
-                parser_mediator.ProduceWarning(
-                    f"unsupported format version: {format_version:d}"
-                )
-                continue
 
             if not registry_value.DataIsBinaryData():
                 parser_mediator.ProduceWarning(
@@ -177,7 +176,7 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
                 )
                 continue
 
-            value_data_size = len(registry_value.data)
+            value_data_size = len(registry_value.data) if registry_value.data else 0
             if entry_data_size != value_data_size:
                 parser_mediator.ProduceWarning(
                     f"unsupported value data size: {value_data_size:d}"

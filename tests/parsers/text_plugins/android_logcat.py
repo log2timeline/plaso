@@ -31,6 +31,22 @@ class AndroidLogcatTextPluginTest(test_lib.TextPluginTestCase):
 
         self.assertTrue(plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
+        # Check log line without the "--------- beginning of" header.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(
+            "/no_header.log",
+            b"2022-01-02 01:20:03.171+0000  1885  3066 E App     : test message\n",
+        )
+        file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            "/no_header.log"
+        )
+        parser_mediator = self._CreateParserMediator(None, file_entry=file_entry)
+        file_object = file_entry.GetFileObject()
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+
+        self.assertTrue(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
         # Check non-matching format.
         file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
         data = (

@@ -112,8 +112,10 @@ class SnortFastLogTextPlugin(
         pyparsing.Optional(pyparsing.Suppress('"'))
         + pyparsing.Combine(
             pyparsing.OneOrMore(
-                pyparsing.Word(pyparsing.printables, excludeChars='["')
-                | pyparsing.White(" ", max=2)
+                pyparsing.Word(
+                    pyparsing.printables, excludeChars='["'
+                ).set_whitespace_chars(" \t")
+                | pyparsing.White(" ", max=2).set_whitespace_chars(" \t")
             )
         ).set_results_name("message_body")
         + pyparsing.Optional(pyparsing.Suppress('"'))
@@ -133,7 +135,7 @@ class SnortFastLogTextPlugin(
 
     _CLASSIFICATION = (
         pyparsing.Suppress("[Classification:")
-        + pyparsing.Regex("[^]]*").set_results_name("classification")
+        + pyparsing.Regex(r"[^\]\n]*").set_results_name("classification")
         + pyparsing.Suppress("]")
     )
 

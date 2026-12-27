@@ -255,7 +255,6 @@ flags_helpers:
   # #define FSE_CREATE_FILE          0
   # The flag values correspond to: FLAG = 1 << CONSTANT
   values:
-    0x00000000: 'None'
     0x00000001: 'Created'
     0x00000002: 'Removed'
     0x00000004: 'InodeMetadataModified'
@@ -344,13 +343,13 @@ data_type: 'macos:launchd:entry'
 message:
 - 'Launchd service config {name}'
 - 'points to {program}'
-- 'with user:{username}'
-- 'group:{group_name}'
+- 'with user: {username}'
+- 'group: {group_name}'
 short_message:
 - 'Launchd service config {name}'
 - 'points to {program}'
-- 'with user:{username}'
-- 'group:{group_name}'
+- 'with user: {username}'
+- 'group: {group_name}'
 short_source: 'PLIST'
 source: 'MacOS launchd plist'
 ---
@@ -427,10 +426,10 @@ source: 'MacOS LS Quarantine Database'
 type: 'conditional'
 data_type: 'macos:notes:entry'
 message:
-- 'title:{title}'
-- 'note_text:{text}'
+- 'title: {title}'
+- 'note_text: {text}'
 short_message:
-- 'title:{title}'
+- 'title: {title}'
 short_source: 'Mac Notes'
 source: 'MacOS Notes'
 ---
@@ -539,7 +538,7 @@ message:
 - 'Event message: {event_message}'
 short_message:
 - 'Subsystem: {subsystem}'
-- 'Event messaeg: {event_message}'
+- 'Event message: {event_message}'
 short_source: 'LOG'
 source: 'Apple Unified Logging'
 ---

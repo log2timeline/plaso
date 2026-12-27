@@ -4,8 +4,6 @@
 import collections
 import unittest
 
-from unittest import mock
-
 from dfvfs.path import fake_path_spec
 
 from plaso.analysis import nsrlsvr
@@ -16,15 +14,13 @@ from plaso.lib import definitions
 from tests.analysis import test_lib
 
 
-class _MockNsrlsvrSocket:
-    """Mock socket object for testing."""
+class _FakeNsrlsvrSocket:
+    """Fake socket object for testing."""
 
-    _EXPECTED_DATA = (
-        b"QUERY 2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff" b"\n"
-    )
+    _EXPECTED_DATA = b"QUERY d41d8cd98f00b204e9800998ecf8427e\n"
 
     def __init__(self):
-        """Initializes a mock socket."""
+        """Initializes a fake socket."""
         super().__init__()
         self._data = None
 
@@ -34,7 +30,7 @@ class _MockNsrlsvrSocket:
 
     # pylint: disable=unused-argument
     def recv(self, buffer_size):
-        """Mocks the socket.recv method."""
+        """Simulates the socket.recv method."""
         expected_data = self._data == self._EXPECTED_DATA
         self._data = None
 
@@ -44,20 +40,34 @@ class _MockNsrlsvrSocket:
         return b"OK 0"
 
     def sendall(self, data):
-        """Mocks the socket.sendall method."""
+        """Simulates the socket.sendall method."""
         self._data = data
 
     def close(self):
-        """Mocks the socket.close method."""
+        """Simulates the socket.close method."""
         return
+
+
+class TestNsrlsvrAnalysisPlugin(nsrlsvr.NsrlsvrAnalysisPlugin):
+    """Nsrlsvr analysis plugin using a fake socket for testing."""
+
+    def _GetSocket(self):
+        """Retrieves a fake socket.
+
+        Returns:
+          _FakeNsrlsvrSocket: fake socket connected to an nsrlsvr instance.
+        """
+        return _FakeNsrlsvrSocket()
 
 
 class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
     """Tests for the nsrlsvr analysis plugin."""
 
-    _EVENT_1_HASH = "2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff"
+    # pylint: disable=protected-access
 
-    _EVENT_2_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    _EVENT_1_HASH = "d41d8cd98f00b204e9800998ecf8427e"
+
+    _EVENT_2_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
     _TEST_EVENTS = [
         {
@@ -66,7 +76,7 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
             "path_spec": fake_path_spec.FakePathSpec(
                 location="C:\\WINDOWS\\system32\\good.exe"
             ),
-            "sha256_hash": _EVENT_1_HASH,
+            "md5_hash": _EVENT_1_HASH,
             "timestamp": "2015-01-01 17:00:00",
             "timestamp_desc": definitions.TIME_DESCRIPTION_CREATION,
         },
@@ -76,40 +86,15 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
             "path_spec": fake_path_spec.FakePathSpec(
                 location="C:\\WINDOWS\\system32\\evil.exe"
             ),
-            "sha256_hash": _EVENT_2_HASH,
+            "md5_hash": _EVENT_2_HASH,
             "timestamp": "2016-01-01 17:00:00",
             "timestamp_desc": definitions.TIME_DESCRIPTION_CREATION,
         },
     ]
 
-    # pylint: disable=unused-argument
-    def _MockCreateConnection(self, connection_information, timeout):
-        """Mocks the socket create_connection call.
-
-        Args:
-          connection_information (object): unused connection information.
-          timeout (int): unused timeout
-
-        Returns:
-          _MockNsrlsvrSocket: a socket that mocks an open socket to an nsrlsvr
-              instance.
-        """
-        return _MockNsrlsvrSocket()
-
-    def setUp(self):
-        """Makes preparations before running an individual test."""
-        self._socket_patcher = mock.patch(
-            "socket.create_connection", self._MockCreateConnection
-        )
-        self._socket_patcher.start()
-
-    def tearDown(self):
-        """Cleans up after running an individual test."""
-        self._socket_patcher.stop()
-
     def testExamineEventAndCompileReport(self):
         """Tests the ExamineEvent and CompileReport functions."""
-        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+        plugin = TestNsrlsvrAnalysisPlugin()
         plugin.SetHost("localhost")
         plugin.SetPort(9120)
         plugin.SetLabel("nsrl_present")
@@ -145,6 +130,35 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
 
         expected_labels = ["nsrl_present"]
         self.assertEqual(labels, expected_labels)
+
+    def testQueryHashEdgeCasesAndTestConnection(self):
+        """Tests _QueryHash protocol errors, injection guard, and TestConnection."""
+        plugin = TestNsrlsvrAnalysisPlugin()
+        plugin.SetHost("localhost")
+        plugin.SetPort(9120)
+        self.assertTrue(plugin.TestConnection())
+
+        plugin.SetLookupHash("sha1")
+        self.assertEqual(plugin._lookup_hash, "sha1")
+
+        # Reject whitespace/newline protocol injection in digest.
+        fake_socket = _FakeNsrlsvrSocket()
+        with self.assertLogs("analysis", level="ERROR"):
+            self.assertIsNone(plugin._QueryHash(fake_socket, "abc\nQUERY def"))
+
+        # Unexpected server response returns None instead of False.
+        class _ErrorSocket(_FakeNsrlsvrSocket):
+            """Socket returning a protocol error."""
+
+            # pylint: disable=invalid-name
+            def recv(self, buffer_size):
+                """Returns NOT OK."""
+                return b"NOT OK\n"
+
+        with self.assertLogs("analysis", level="ERROR"):
+            self.assertIsNone(
+                plugin._QueryHash(_ErrorSocket(), "d41d8cd98f00b204e9800998ecf8427e")
+            )
 
 
 if __name__ == "__main__":

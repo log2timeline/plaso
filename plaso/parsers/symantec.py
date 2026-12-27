@@ -24,8 +24,8 @@ class SymantecEventData(events.EventData):
       cleaninfo (str): clean information.
       client_group (str): client group.
       compressed (str): compressed.
-      definfo (str): definfo.
       def_sequence_number (str): def sequence number.
+      definfo (str): definfo.
       deleteinfo (str): delete information.
       depth (str): depth.
       description (str): description.
@@ -46,14 +46,14 @@ class SymantecEventData(events.EventData):
       license_feature_version (str): license feature version.
       license_fulfillment_identifier (str): license fulfillment identifier.
       license_lifecycle (str): license lifecycle.
-      license_seats_delta (str): license seats delta.
       license_seats (str): license seats.
+      license_seats_delta (str): license seats delta.
       license_seats_total (str): license seats total.
       license_serial_number (str): license serial number.
       license_start_date (str): license start date.
+      log_session_identifier (str): log session identifier (GUID).
       logger (str): logger.
       login_domain (str): login domain.
-      log_session_identifier (str): log session identifier (GUID).
       mac_address (str): MAC address.
       new_ext (str): new ext.
       ntdomain (str): ntdomain.
@@ -70,8 +70,8 @@ class SymantecEventData(events.EventData):
       vbin_identifier (str): vbin identifier.
       vbin_session_identifier (str): vbin session identifier.
       version (str): version.
-      virus_identifier (str): virus identifier.
       virus (str): virus.
+      virus_identifier (str): virus identifier.
       virustype (str): virustype.
     """
 
@@ -271,6 +271,16 @@ class SymantecParser(dsv_parser.DSVParser):
         """
         timestamp = self._GetRowValue(row, "timestamp")
 
+        corrupted = False
+        try:
+            last_written_time = self._ParseTimestamp(timestamp)
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to parse timestamp: {timestamp!s} with error: {exception!s}"
+            )
+            last_written_time = None
+            corrupted = True
+
         # TODO: remove unused attributes.
         event_data = SymantecEventData()
         event_data.access = self._GetRowValue(row, "access")
@@ -294,14 +304,15 @@ class SymantecParser(dsv_parser.DSVParser):
         event_data.domain_name = self._GetRowValue(row, "domain_name")
         event_data.error_code = self._GetRowValue(row, "error_code")
         event_data.event_code = self._GetRowValue(row, "event_code")
-        event_data.event_fields = row["event_fields"].split("\t") or None
+        event_fields = self._GetRowValue(row, "event_fields")
+        event_data.event_fields = event_fields.split("\t") if event_fields else None
         event_data.extra = self._GetRowValue(row, "extra")
         event_data.file_path = self._GetRowValue(row, "file_path")
         event_data.flags = self._GetRowValue(row, "flags")
         event_data.group_identifier = self._GetRowValue(row, "group_identifier")
         event_data.hostname = self._GetRowValue(row, "hostname")
         event_data.identifier = self._GetRowValue(row, "identifier")
-        event_data.last_written_time = self._ParseTimestamp(timestamp)
+        event_data.last_written_time = last_written_time
         event_data.license_expiration_date = self._GetRowValue(
             row, "license_expiration_date"
         )
@@ -347,7 +358,7 @@ class SymantecParser(dsv_parser.DSVParser):
         event_data.virus = self._GetRowValue(row, "virus")
         event_data.virustype = self._GetRowValue(row, "virustype")
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def VerifyRow(self, parser_mediator, row):
         """Verifies if a line of the file is in the expected format.
