@@ -1079,6 +1079,23 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertTrue(test_engine._abort)
         self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_IDLE)
 
+    def testInternalTryProduceExtractionWarning(self):
+        """Tests the _TryProduceExtractionWarning function."""
+        # pylint: disable=protected-access
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/failed"
+        )
+
+        # Adding the warning fails since the storage writer is not open.
+        storage_writer = sqlite_writer.SQLiteStorageWriter()
+        test_engine._TryProduceExtractionWarning(
+            storage_writer, "test warning", path_spec
+        )
+
+        self.assertEqual(test_engine._processing_status.error_path_specs, [path_spec])
+
     def testProcessSource(self):
         """Tests the PreprocessSource and ProcessSource functions."""
         test_file_path = self._GetTestFilePath(["ímynd.dd"])

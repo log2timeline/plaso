@@ -908,11 +908,11 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         Raises:
           RuntimeError: when storage writer is not set.
         """
-        warning = warnings.ExtractionWarning(message=message, path_spec=path_spec)
-        storage_writer.AddAttributeContainer(warning)
-
         if path_spec:
             self._processing_status.error_path_specs.append(path_spec)
+
+        warning = warnings.ExtractionWarning(message=message, path_spec=path_spec)
+        storage_writer.AddAttributeContainer(warning)
 
     def _ProcessEventSources(self, storage_writer, session_identifier):
         """Processes event sources.
