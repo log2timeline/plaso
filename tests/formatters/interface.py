@@ -115,6 +115,61 @@ class FlagsEventFormatterHelperTest(test_lib.EventFormatterTestCase):
         self.assertNotIn("test", event_values)
 
 
+class RangeEventFormatterHelperTest(test_lib.EventFormatterTestCase):
+    """Tests for the range event formatter helper."""
+
+    def testFormatEventValues(self):
+        """Tests the FormatEventValues function."""
+        output_mediator = self._CreateOutputMediator()
+        event_formatter_helper = interface.RangeEventFormatterHelper(
+            input_attribute="rssi",
+            output_attribute="rssi_label",
+            ranges=[(None, -100, "low"), (-99, -80, "medium"), (-79, None, "high")],
+        )
+
+        for value, expected in (
+            (-101, "low"),
+            (-100, "low"),
+            (-99, "medium"),
+            (-97, "medium"),
+            (-80, "medium"),
+            (-79, "high"),
+            (0, "high"),
+        ):
+            with self.subTest(value=value):
+                event_values = {"rssi": value}
+                event_formatter_helper.FormatEventValues(output_mediator, event_values)
+                self.assertEqual(event_values["rssi_label"], expected)
+                self.assertEqual(event_values["rssi"], value)
+
+        for event_values in ({}, {"rssi": None}):
+            event_formatter_helper.FormatEventValues(output_mediator, event_values)
+            self.assertNotIn("rssi_label", event_values)
+
+    def testFormatUnmatchedEventValues(self):
+        """Tests formatting of values outside the configured ranges."""
+        output_mediator = self._CreateOutputMediator()
+        event_formatter_helper = interface.RangeEventFormatterHelper(
+            input_attribute="number",
+            output_attribute="label",
+            ranges=[(1, 3, "one to three"), (5, 5, "five")],
+        )
+        for value in (0, 4, 6, "2", True):
+            with self.subTest(value=value):
+                event_values = {"number": value}
+                event_formatter_helper.FormatEventValues(output_mediator, event_values)
+                self.assertEqual(event_values["label"], value)
+
+        event_formatter_helper.default = "UNKNOWN"
+        event_values = {"number": 4}
+        event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["label"], "UNKNOWN")
+
+        event_values = {"number": 5}
+        event_formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["label"], "five")
+
+
 class EventFormatterTest(test_lib.EventFormatterTestCase):
     """Tests for the event formatter."""
 
