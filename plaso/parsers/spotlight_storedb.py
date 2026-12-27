@@ -171,6 +171,7 @@ class BaseSpotlightFile(dtfabric_helper.DtFabricHelper):
 
         Raises:
           OSError: if the file is already opened.
+          ParseError: if the file object cannot be opened.
         """
         if self._file_object:
             raise OSError("File already opened")
@@ -178,6 +179,9 @@ class BaseSpotlightFile(dtfabric_helper.DtFabricHelper):
         self._file_entry = file_entry
 
         file_object = file_entry.GetFileObject()
+        if not file_object:
+            raise errors.ParseError("Unable to open file object.")
+
         opened = False
         try:
             self.ReadFileObject(file_object)
@@ -1883,6 +1887,11 @@ class SpotlightStoreDatabaseParser(
                     )
                     continue
         finally:
+            self._map_values = []
+            self._metadata_lists = {}
+            self._metadata_localized_strings = {}
+            self._metadata_types = {}
+            self._metadata_values = {}
             file_object.close()
 
 

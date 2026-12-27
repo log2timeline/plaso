@@ -363,7 +363,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
     # the name is the literal "CRON" for the daemon's own messages and cronie
     # appends the error message when an errno is passed.
     _CRON_ENTRY = pyparsing.Regex(
-        r"\((?P<username>[^)]+)\) (?P<event_type>.+?) \((?P<detail>.*)\)(?:: .+)?$"
+        r"\((?P<username>[^)]+)\) (?P<event_type>[^()]+?) \((?P<detail>.*)\)(?:: .+)?$"
     )
 
     _CRON_MESSAGE = (
@@ -1001,9 +1001,9 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
     # TODO: change pattern to allow only spaces as a field separator.
     _BODY_PATTERN = (
         r".*?(?=($|\n\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})|"
-        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}:\d{2}\s)|"
-        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}"
-        r":\d{2}\s))"
+        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}(?::\d{2})?\s)|"
+        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}"
+        r"(?::\d{2})?\s))"
     )
 
     _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(
@@ -1358,9 +1358,9 @@ class TraditionalSyslogTextPlugin(
     # TODO: change pattern to allow only spaces as a field separator.
     _BODY_PATTERN = (
         r".*?(?=($|\n\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})|"
-        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}:\d{2}\s)|"
-        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}"
-        r":\d{2}\s))"
+        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}(?::\d{2})?\s)|"
+        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}"
+        r"(?::\d{2})?\s))"
     )
 
     _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(

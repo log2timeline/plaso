@@ -17,10 +17,6 @@ class ConnectionError(Error):  # pylint: disable=redefined-builtin
     """Error connecting to a service."""
 
 
-class InvalidEvent(Error):
-    """Error indicating an event is malformed."""
-
-
 class InvalidFilter(Error):
     """Error indicating an invalid filter was specified."""
 
@@ -65,20 +61,12 @@ class QueueFull(Error):
     """Class that implements a queue full exception."""
 
 
-class SerializationError(Error):
-    """Class that defines serialization errors."""
-
-
 class SourceScannerError(Error):
     """Class that defines source scanner errors."""
 
 
 class TaggingFileError(Error):
     """Raised when the tagging file is invalid."""
-
-
-class UnableToLoadRegistryHelper(Error):
-    """Raised when unable to load a Registry helper object."""
 
 
 class UserAbort(Error):

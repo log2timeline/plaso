@@ -117,7 +117,9 @@ class TaskCacheWindowsRegistryPlugin(
                     )
                     continue
 
-                guid_string = id_value.GetDataAsObject()
+                guid_string = self._GetValueAsObject(
+                    parser_mediator, value_key, id_value
+                )
                 if isinstance(guid_string, str) and guid_string:
                     task_guids[guid_string] = value_key.name
 

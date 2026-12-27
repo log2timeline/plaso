@@ -255,6 +255,13 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
+    def testParseStringsArrayCapsEntries(self):
+        """Tests _ParseStringsArray rejects excessive segment counts."""
+        plugin = macos_background_items.MacOSBackgroundItemsPlistPlugin()
+        too_many_offsets = [0] * (plugin._MAXIMUM_STRINGS_ARRAY_ENTRIES + 1)
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseStringsArray(b"", 0, too_many_offsets)
+
 
 if __name__ == "__main__":
     unittest.main()

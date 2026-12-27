@@ -16,6 +16,7 @@ Fields within the plist key::
 # TODO: Only plists from MacOS 10.8 and 10.9 were tested. Look at other
 #       versions as well.
 
+import binascii
 import codecs
 import plistlib
 
@@ -74,8 +75,6 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
     PLIST_KEYS = frozenset(
         ["home", "name", "passwordpolicyoptions", "ShadowHashData", "uid"]
     )
-
-    _ROOT = "/"
 
     def _GetDateTimeValueFromTimeString(
         self, parser_mediator, policy_values, value_name
@@ -140,7 +139,17 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
             # ShadowHashData which is a binary plist data.
             try:
                 property_list = plistlib.loads(shadow_hash_data[0])
-            except (plistlib.InvalidFileException, TypeError, ValueError) as exception:
+            except (
+                AttributeError,
+                binascii.Error,
+                expat.ExpatError,
+                LookupError,
+                OverflowError,
+                plistlib.InvalidFileException,
+                RecursionError,
+                TypeError,
+                ValueError,
+            ) as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to parse ShadowHashData with error: {exception!s}"
                 )
@@ -189,6 +198,7 @@ class MacOSUserPlistPlugin(interface.PlistPlugin):
             except (
                 LookupError,
                 TypeError,
+                ValueError,
                 ElementTree.ParseError,
                 expat.ExpatError,
             ) as exception:

@@ -65,10 +65,15 @@ class WinRARHistoryPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             # Ignore any value that is empty or that does not contain a string.
-            if not registry_value.data or not registry_value.DataIsString():
+            if not registry_value.DataIsString():
                 continue
 
-            value_string = registry_value.GetDataAsObject()
+            value_string = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if not value_string:
+                continue
+
             entries.append(f"{registry_value.name:s}: {value_string:s}")
 
         event_data = WinRARHistoryEventData()

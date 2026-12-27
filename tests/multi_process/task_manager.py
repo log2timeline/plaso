@@ -1182,6 +1182,29 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         result = manager.CheckTaskToMerge(retry_task)
         self.assertTrue(result)
 
+    def testGetTaskPendingMergeEqualPriorityDoesNotPreempt(self):
+        """Tests that an equal-priority task does not preempt an active merge."""
+        manager = task_manager.TaskManager()
+
+        current_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        current_task.merge_priority = 50
+        current_task.storage_file_size = 50
+
+        pending_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        pending_task.storage_file_size = 50
+        manager.UpdateTaskAsPendingMerge(pending_task)
+
+        # Equal priority must not preempt current_task.
+        self.assertIsNone(manager.GetTaskPendingMerge(current_task))
+
+        # Strictly higher priority (directory weight -1 < 50) preempts current_task.
+        high_priority_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        high_priority_task.file_entry_type = dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY
+        high_priority_task.storage_file_size = 200
+        manager.UpdateTaskAsPendingMerge(high_priority_task)
+
+        self.assertIs(manager.GetTaskPendingMerge(current_task), high_priority_task)
+
 
 if __name__ == "__main__":
     unittest.main()
