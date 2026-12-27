@@ -137,10 +137,14 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
 
     VERIFICATION_LITERALS = ["Windows PowerShell"]
 
+    _MAXIMUM_COMMAND_HISTORY_SIZE = 1024 * 1024
+
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
         self._command_history = []
+        self._command_history_size = 0
+        self._command_history_truncated = False
         self._event_data = None
         self._has_footer = False
         self._in_command_history = False
@@ -260,9 +264,33 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                     structure, "message_body"
                 )
                 if message_body:
-                    self._command_history.append(message_body)
                     # Commands after a footer are from a transcript that was appended.
                     self._has_footer = False
+
+                    remaining = (
+                        self._MAXIMUM_COMMAND_HISTORY_SIZE - self._command_history_size
+                    )
+                    if remaining <= 0:
+                        if not self._command_history_truncated:
+                            parser_mediator.ProduceWarning(
+                                f"Command history exceeds maximum size of "
+                                f"{self._MAXIMUM_COMMAND_HISTORY_SIZE:d} characters; "
+                                f"truncating."
+                            )
+                            self._command_history_truncated = True
+                    elif len(message_body) > remaining:
+                        self._command_history.append(message_body[:remaining])
+                        self._command_history_size = self._MAXIMUM_COMMAND_HISTORY_SIZE
+                        if not self._command_history_truncated:
+                            parser_mediator.ProduceWarning(
+                                f"Command history exceeds maximum size of "
+                                f"{self._MAXIMUM_COMMAND_HISTORY_SIZE:d} characters; "
+                                f"truncating."
+                            )
+                            self._command_history_truncated = True
+                    else:
+                        self._command_history.append(message_body)
+                        self._command_history_size += len(message_body)
 
             elif key == "separator_line":
                 event_data = copy.deepcopy(self._event_data)
@@ -272,6 +300,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 parser_mediator.ProduceEventData(event_data)
 
                 self._command_history = []
+                self._command_history_size = 0
+                self._command_history_truncated = False
                 self._in_command_history = False
 
         else:
@@ -348,6 +378,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
     def _ResetState(self):
         """Resets stored values."""
         self._command_history = []
+        self._command_history_size = 0
+        self._command_history_truncated = False
         self._event_data = None
         self._has_footer = False
         self._in_command_history = False

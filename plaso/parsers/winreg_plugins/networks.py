@@ -108,14 +108,18 @@ class NetworksWindowsRegistryPlugin(
               bool: value to indicate the date and time value was corrupted.
         """
         registry_value = registry_key.GetValueByName(value_name)
-        if not registry_value or not registry_value.data:
+        if not registry_value:
+            return None, False
+
+        value_data = self._GetValueData(parser_mediator, registry_key, registry_value)
+        if not value_data:
             return None, False
 
         systemtime_map = self._GetDataTypeMap("systemtime")
 
         try:
             systemtime = self._ReadStructureFromByteStream(
-                registry_value.data, 0, systemtime_map
+                value_data, 0, systemtime_map
             )
         except (ValueError, errors.ParseError) as exception:
             parser_mediator.ProduceWarning(
