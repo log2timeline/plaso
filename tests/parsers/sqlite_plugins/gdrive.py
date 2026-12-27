@@ -62,6 +62,19 @@ class GoogleDrivePluginTest(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testGetPathCycleGuard(self):
+        """Tests that GetLocalPath and GetCloudPath terminate on cycles."""
+        plugin = gdrive.GoogleDrivePlugin()
+        cache = gdrive.sqlite.SQLiteCache()
+        cache.SetResults("local_path", {1: (2, "a"), 2: (1, "b")})
+        cache.SetResults("cloud_path", {"id1": ("a", "id2"), "id2": ("b", "id1")})
+
+        local_path = plugin.GetLocalPath(1, cache, None)
+        self.assertEqual(local_path, "%local_sync_root%/b/a")
+
+        cloud_path = plugin.GetCloudPath("id1", cache, None)
+        self.assertEqual(cloud_path, "/b/a/")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -158,6 +158,20 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(paths), 4)
 
+        # Test globstar with a trailing segment and multiple globstars.
+        multi_paths = path_helper.PathHelper.ExpandGlobStars("/etc/**2/conf/**2", "/")
+        self.assertEqual(
+            sorted(multi_paths),
+            sorted(
+                [
+                    "/etc/*/conf/*",
+                    "/etc/*/conf/*/*",
+                    "/etc/*/*/conf/*",
+                    "/etc/*/*/conf/*/*",
+                ]
+            ),
+        )
+
         expected_paths = sorted(
             [
                 "/etc/sysconfig/*",
@@ -518,7 +532,7 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(sanitized_path_segments, expected_sanitized_segments)
 
         # Test with a path segment containing the path separator.
-        path_segments = [f"test{os.path.sep}dir", "file.txt"]
+        path_segments = [f"test{os.path.sep:s}dir", "file.txt"]
         expected_sanitized_segments = ["test_dir", "file.txt"]
         sanitized_path_segments = path_helper.PathHelper.SanitizePathSegments(
             path_segments

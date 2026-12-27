@@ -274,6 +274,47 @@ class ASLParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 0)
 
+    def testParseRecordMisalignedAdditionalDataSize(self):
+        """Tests that a non-16-byte-aligned additional data size is rejected."""
+        parser = asl.ASLParser()
+        file_header_data = self._CreateFileHeaderData(parser)
+
+        # data_size=96 yields additional_data_size=4, which is neither 0 nor 8 mod 16.
+        record_map = parser._GetDataTypeMap("asl_record")
+        record = record_map.CreateStructureValues(
+            unknown1=0,
+            data_size=96,
+            next_record_offset=0,
+            message_identifier=0,
+            written_time=0,
+            written_time_nanoseconds=0,
+            alert_level=0,
+            flags=0,
+            process_identifier=0,
+            user_identifier=0,
+            group_identifier=0,
+            read_user_identifier=0,
+            read_group_identifier=0,
+            reference_process_identifier=0,
+            hostname_string_offset=0,
+            sender_string_offset=0,
+            facility_string_offset=0,
+            message_string_offset=0,
+        )
+        record_data = record_map.FoldByteStream(record) + b"\x00" * 4
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject(
+            "asl", b"".join([file_header_data, record_data])
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
     def testParse(self):
         """Tests the Parse function."""
         parser = asl.ASLParser()
