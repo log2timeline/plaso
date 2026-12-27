@@ -7,8 +7,6 @@ import sys
 import types
 import unittest
 
-from unittest import mock
-
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
@@ -163,23 +161,23 @@ class StatusViewTest(test_lib.CLIToolTestCase):
 
     # pylint: disable=protected-access
 
-    def _MockTime(self):
-        """Mock function to simulate time.time()
+    def _FakeTime(self):
+        """Fake function to simulate time.time().
 
         Returns:
-          int: stored time via self._mocked_time
+          int: stored time via self._fake_time.
         """
-        return self._mocked_time
+        return self._fake_time
 
     def setUp(self):
         """Makes preparations before running an individual test."""
-        self.mock_time = mock.patch("plaso.cli.status_view.time.time", self._MockTime)
-        self._mocked_time = 0
-        self.mock_time.start()
+        self._fake_time = 0
+        self._original_time = status_view.time.time
+        status_view.time.time = self._FakeTime
 
     def tearDown(self):
         """Cleans up after running an individual test."""
-        self.mock_time.stop()
+        status_view.time.time = self._original_time
 
     def _CheckOutput(self, output, expected_output):
         """Compares the output against the expected output.
@@ -790,17 +788,17 @@ class StatusViewTest(test_lib.CLIToolTestCase):
 
         self.assertEqual(processing_time, "00:00:00")
 
-        self._mocked_time = 12 * 60 * 60 + 31 * 60 + 15
+        self._fake_time = 12 * 60 * 60 + 31 * 60 + 15
         processing_time = test_view._FormatProcessingTime(process_status)
 
         self.assertEqual(processing_time, "12:31:15")
 
-        self._mocked_time = 24 * 60 * 60
+        self._fake_time = 24 * 60 * 60
         processing_time = test_view._FormatProcessingTime(process_status)
 
         self.assertEqual(processing_time, "1 day, 00:00:00")
 
-        self._mocked_time = 5 * 24 * 60 * 60 + 5 * 60 * 60 + 61
+        self._fake_time = 5 * 24 * 60 * 60 + 5 * 60 * 60 + 61
         processing_time = test_view._FormatProcessingTime(process_status)
 
         self.assertEqual(processing_time, "5 days, 05:01:01")
