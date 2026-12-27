@@ -629,6 +629,87 @@ class TextPluginTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ParseString("bad\n")
 
+    def testScoreText(self):
+        """Tests the ScoreText function."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        self.assertEqual(plugin.ScoreText(""), (0, 0, 0))
+
+        # Blank lines are ignored and matching lines are counted.
+        sample_text = f"{self._DPKG_LINE:s}\n{self._DPKG_LINE:s}"
+        matched_records, failed_lines, matched_characters = plugin.ScoreText(
+            sample_text
+        )
+        self.assertEqual(matched_records, 2)
+        self.assertEqual(failed_lines, 0)
+        self.assertGreater(matched_characters, 0)
+
+        # Mixed valid and invalid lines count both matches and failures.
+        mixed_text = f"{self._DPKG_LINE:s}not a dpkg line\n{self._DPKG_LINE:s}"
+        matched_records, failed_lines, _ = plugin.ScoreText(mixed_text)
+        self.assertEqual(matched_records, 2)
+        self.assertEqual(failed_lines, 1)
+
+        # Consecutive failures stop early at _MAXIMUM_CONSECUTIVE_LINE_FAILURES.
+        many_bad_lines = "not a dpkg line\n" * 30
+        matched_records, failed_lines, matched_characters = plugin.ScoreText(
+            many_bad_lines
+        )
+        self.assertEqual(matched_records, 0)
+        self.assertEqual(failed_lines, plugin._MAXIMUM_CONSECUTIVE_LINE_FAILURES + 1)
+        self.assertEqual(matched_characters, 0)
+
+        # A zero-length match before a newline advances instead of looping.
+        class _ZeroLengthMatchPlugin(interface.TextPlugin):
+            _LINE_STRUCTURES = [("line", pyparsing.rest_of_line())]
+
+            def _ParseRecord(self, parser_mediator, key, structure):
+                return
+
+            def CheckRequiredFormat(self, parser_mediator, text_reader):
+                return True
+
+        zero_plugin = _ZeroLengthMatchPlugin()
+        matched_records, failed_lines, _ = zero_plugin.ScoreText("first\nsecond\n")
+        self.assertEqual(matched_records, 2)
+        self.assertEqual(failed_lines, 0)
+
+        # Missing grammar returns zeros.
+        zero_plugin._pyparsing_grammar = None
+        self.assertEqual(zero_plugin.ScoreText("first\n"), (0, 0, 0))
+
+    def testTextPluginWithLineContinuationScoreText(self):
+        """Tests TextPluginWithLineContinuation.ScoreText."""
+
+        class _TestContinuationPlugin(interface.TextPluginWithLineContinuation):
+            _LINE_STRUCTURES = [
+                ("item", pyparsing.Literal("REC") + pyparsing.rest_of_line())
+            ]
+
+            def _ParseRecord(self, parser_mediator, key, structure):
+                return
+
+            def CheckRequiredFormat(self, parser_mediator, text_reader):
+                return True
+
+        plugin = _TestContinuationPlugin()
+        plugin._continuation_size = 42
+        plugin._continuation_truncated = True
+        plugin._last_string_match = ("sentinel", None, 0, 1)
+
+        sample_text = "REC one\ncontinuation line\nREC two\n"
+        matched_records, failed_lines, matched_characters = plugin.ScoreText(
+            sample_text
+        )
+        self.assertEqual(matched_records, 2)
+        self.assertEqual(failed_lines, 0)
+        self.assertEqual(matched_characters, len("REC one") + len("REC two"))
+
+        # Existing continuation state must be restored after scoring.
+        self.assertEqual(plugin._continuation_size, 42)
+        self.assertTrue(plugin._continuation_truncated)
+        self.assertEqual(plugin._last_string_match, ("sentinel", None, 0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

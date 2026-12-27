@@ -70,7 +70,7 @@ class IMessagePlugin(interface.SQLitePlugin):
             "SELECT message.date, message.ROWID, handle.id AS imessage_id, "
             "message.is_read AS read_receipt, message.is_from_me AS message_type, "
             "message.service, attachment.filename AS attachment_location, "
-            "message.text FROM message JOIN handle "
+            "message.text FROM message LEFT OUTER JOIN handle "
             "ON handle.ROWID = message.handle_id "
             "LEFT OUTER JOIN message_attachment_join AS maj "
             "ON message.ROWID = maj.message_id LEFT OUTER JOIN attachment "

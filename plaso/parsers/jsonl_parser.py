@@ -59,7 +59,7 @@ class JSONLParser(interface.FileObjectParser):
 
         try:
             json_dict = json.loads(line)
-        except json_decoder.JSONDecodeError:
+        except (RecursionError, json_decoder.JSONDecodeError):
             raise errors.WrongParser("Not a JSON-L file, unable to decode JSON.")
 
         if not json_dict:
