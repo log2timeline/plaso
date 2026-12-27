@@ -113,7 +113,7 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
             "filename": "logging_functional_test_helper.py",
             "line_number": "65",
             "message_body": "This line is log level 0",
-            "last_written_time": "0000-12-31T23:59:59.000002",
+            "last_written_time": "2019-12-31T23:59:59.000002",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
@@ -124,7 +124,7 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
             "filename": "logging_functional_test_helper.py",
             "line_number": "70",
             "message_body": "Interesting Stuff\n    that spans two lines",
-            "last_written_time": "0000-12-31T23:59:59.000003",
+            "last_written_time": "2019-12-31T23:59:59.000003",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)

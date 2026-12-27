@@ -2,6 +2,7 @@
 
 import codecs
 import json
+import math
 import os
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -175,7 +176,12 @@ class ChromePreferencesParser(interface.FileObjectParser):
                     continue
 
                 last_used = url_dict.get("last_used")
-                if not isinstance(last_used, (int, float)) or not last_used:
+                if (
+                    isinstance(last_used, bool)
+                    or not isinstance(last_used, (int, float))
+                    or not math.isfinite(last_used)
+                    or not last_used
+                ):
                     continue
 
                 timestamp = int(last_used * 1000000)
