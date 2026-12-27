@@ -48,6 +48,8 @@ class SELinuxLogEventData(events.EventData):
       audit_session_identifier (str): audit session identifier (ses), or None
           if unset.
       audit_type (str): audit type.
+      command (str): command (cmd) that a user ran with sudo, as recorded by a
+          USER_CMD record. auditd hex-encodes the value when it contains a space.
       executable (str): path of the executable (exe).
       exit_code (int): exit status of the system call (exit), where a negative
           value represents an errno value.
@@ -107,6 +109,7 @@ class SELinuxLogEventData(events.EventData):
         self.audit_serial = None
         self.audit_session_identifier = None
         self.audit_type = None
+        self.command = None
         self.executable = None
         self.exit_code = None
         self.file_mode = None
@@ -638,6 +641,7 @@ class SELinuxTextPlugin(interface.TextPlugin):
 
                 for attribute_name, field_name in (
                     ("account", "acct"),
+                    ("command", "cmd"),
                     ("executable", "exe"),
                     ("file_path", "name"),
                     ("process_name", "comm"),
