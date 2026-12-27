@@ -335,25 +335,27 @@ class ChromePreferencesParser(interface.FileObjectParser):
                     parser_mediator.ProduceEventData(event_data)
 
         install_signature_dict = extensions_setting_dict.get("install_signature")
-        if install_signature_dict:
+        if isinstance(install_signature_dict, dict) and install_signature_dict:
             install_signature_timestamp = install_signature_dict.get("timestamp")
             if install_signature_timestamp:
                 try:
-                    install_signature_timestamp = int(install_signature_timestamp, 10)
+                    install_signature_time = int(install_signature_timestamp, 10)
                 except (TypeError, ValueError):
                     parser_mediator.ProduceWarning(
                         f"unsupported install signature timestamp: "
                         f"'{install_signature_timestamp!s}'"
                     )
-                    install_signature_timestamp = None
+                    install_signature_time = None
 
-            if install_signature_timestamp:
-                event_data = ChromeExtensionsAutoupdaterEventData()
-                event_data.message_body = "Chrome extensions install signature obtained"
-                event_data.recorded_time = dfdatetime_webkit_time.WebKitTime(
-                    timestamp=install_signature_timestamp
-                )
-                parser_mediator.ProduceEventData(event_data)
+                if install_signature_time is not None:
+                    event_data = ChromeExtensionsAutoupdaterEventData()
+                    event_data.message_body = (
+                        "Chrome extensions install signature obtained"
+                    )
+                    event_data.recorded_time = dfdatetime_webkit_time.WebKitTime(
+                        timestamp=install_signature_time
+                    )
+                    parser_mediator.ProduceEventData(event_data)
 
         browser_dict = json_dict.get("browser")
         if (

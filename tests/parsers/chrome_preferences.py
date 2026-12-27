@@ -97,6 +97,54 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 28)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseFileObjectWithInstallSignature(self):
+        """Tests the ParseFileObject function on the install signature."""
+        parser = chrome_preferences.ChromePreferencesParser()
+
+        # An install signature that is not a dictionary is ignored and the remainder
+        # of the file is still parsed.
+        for install_signature, expected_recorded_times in (
+            ("invalid", []),
+            (["invalid"], []),
+            ({"timestamp": "0"}, ["1601-01-01T00:00:00.000000+00:00"]),
+        ):
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            data = json.dumps(
+                {
+                    "browser": {},
+                    "extensions": {
+                        "install_signature": install_signature,
+                        "settings": {
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                                "install_time": "13060312609843400",
+                                "manifest": {"name": "Extension"},
+                            }
+                        },
+                    },
+                }
+            ).encode("utf-8")
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("Preferences", data)
+            )
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            containers = list(storage_writer.GetAttributeContainers("event_data"))
+            self.assertEqual(
+                containers[-1].data_type, "chrome:preferences:extension_installation"
+            )
+
+            recorded_times = [
+                event_data.recorded_time.CopyToDateTimeStringISO8601()
+                for event_data in containers[:-1]
+            ]
+            self.assertEqual(recorded_times, expected_recorded_times)
+
     def testParseFileWithInvalidTimestamps(self):
         """Tests parsing a Preferences file with invalid timestamps."""
         parser = chrome_preferences.ChromePreferencesParser()
