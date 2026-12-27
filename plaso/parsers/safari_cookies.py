@@ -112,7 +112,13 @@ class BinaryCookieParser(
             if parser_mediator.abort:
                 break
 
-            self._ParseRecord(parser_mediator, page_data, record_offset)
+            try:
+                self._ParseRecord(parser_mediator, page_data, record_offset)
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse record at offset: 0x{record_offset:08x} "
+                    f"with error: {exception!s}"
+                )
 
     def _ParseRecord(self, parser_mediator, page_data, record_offset):
         """Parses a record from the page data.

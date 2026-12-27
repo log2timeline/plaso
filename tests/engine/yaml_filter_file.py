@@ -45,10 +45,20 @@ class YAMLFilterFileTest(shared_test_lib.BaseTestCase):
             test_filter_file._ReadFilterDefinition({1: "error"})
 
         with self.assertRaises(errors.ParseError):
-            test_filter_file._ReadFilterDefinition("bogus")
+            test_filter_file._ReadFilterDefinition(["not", "a", "dict"])
 
         with self.assertRaises(errors.ParseError):
-            test_filter_file._ReadFilterDefinition([{"type": "include"}])
+            test_filter_file._ReadFilterDefinition(
+                {"type": "include", "paths": "/usr/bin"}
+            )
+
+        with self.assertRaises(errors.ParseError):
+            test_filter_file._ReadFilterDefinition({"type": "include", "paths": [123]})
+
+        with self.assertRaises(errors.ParseError):
+            test_filter_file._ReadFilterDefinition(
+                {"type": "include", "paths": ["/usr/bin"], "path_separator": "//"}
+            )
 
     def testReadFromFileObject(self):
         """Tests the _ReadFromFileObject function."""

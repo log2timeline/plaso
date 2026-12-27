@@ -343,6 +343,12 @@ class PstealTool(
 
         self._output_module = self._CreateOutputModule(options)
 
+    def Close(self):
+        """Closes any output module opened by the tool."""
+        if self._output_module:
+            self._output_module.Close()
+            self._output_module = None
+
     def ProcessStorage(self):
         """Processes a Plaso storage file.
 
@@ -376,6 +382,11 @@ class PstealTool(
             storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
                 self._storage_file_path
             )
+            if not storage_reader:
+                self.Close()
+                raise errors.BadConfigOption(
+                    f"Format of storage file: {self._storage_file_path:s} not supported"
+                )
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
@@ -391,8 +402,9 @@ class PstealTool(
                 )
             finally:
                 storage_reader.Close()
-                self._output_module.Close()
-                self._output_module = None
+                self.Close()
+        else:
+            self.Close()
 
         if self._quiet_mode:
             return

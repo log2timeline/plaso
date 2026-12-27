@@ -1,5 +1,7 @@
 """JSON-L parser plugin for Microsoft (Office) 365 audit log files."""
 
+import json
+
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events
@@ -71,7 +73,7 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
               bool: value to indicate the data and time string was corrupted.
         """
         iso8601_string = self._GetJSONValue(json_dict, name)
-        if not iso8601_string:
+        if iso8601_string is None:
             return None, False
 
         if not isinstance(iso8601_string, str):
@@ -106,10 +108,14 @@ class Microsoft365AuditLogJSONLPlugin(interface.JSONLPlugin):
         )
         event_data = Microsoft365AuditLogEventData()
 
+        application_access_context = self._GetJSONValue(json_dict, "AppAccessContext")
+        if isinstance(application_access_context, dict):
+            application_access_context = json.dumps(
+                application_access_context, sort_keys=True
+            )
+
         event_data.audit_record_identifier = self._GetJSONValue(json_dict, "Id")
-        event_data.application_access_context = self._GetJSONValue(
-            json_dict, "AppAccessContext"
-        )
+        event_data.application_access_context = application_access_context
         event_data.client_ip = self._GetJSONValue(json_dict, "ClientIP")
         event_data.object_identifier = self._GetJSONValue(json_dict, "ObjectId")
         event_data.operation_name = self._GetJSONValue(json_dict, "Operation")
