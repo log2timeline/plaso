@@ -868,7 +868,7 @@ class EventExtractionWorker:
             f'"{data_stream_name:s}" of file entry: {display_name:s}'
         )
         event_data_stream = None
-        skip_content_extraction = False
+        skip_content_extraction = None
         if data_stream:
             display_name = parser_mediator.GetDisplayName()
 
@@ -879,15 +879,13 @@ class EventExtractionWorker:
             event_data_stream = events.EventDataStream()
             event_data_stream.path_spec = path_spec
 
-            # Determine if the content of the file entry should not be extracted.
-            skip_content_extraction = self._CanSkipContentExtraction(
-                file_entry, data_stream=data_stream
-            )
-
             if self._analyzers:
-                skip_hashers = (
-                    self._hasher_skip_excluded_files and skip_content_extraction
-                )
+                skip_hashers = False
+                if self._hasher_skip_excluded_files:
+                    skip_content_extraction = self._CanSkipContentExtraction(
+                        file_entry, data_stream=data_stream
+                    )
+                    skip_hashers = skip_content_extraction
 
                 # Since AnalyzeDataStream generates event data stream attributes it
                 # needs to be called before producing events.
@@ -907,6 +905,12 @@ class EventExtractionWorker:
         # extract the metadata only.
         if not data_stream:
             return
+
+        # Determine if the content of the file entry should not be extracted.
+        if skip_content_extraction is None:
+            skip_content_extraction = self._CanSkipContentExtraction(
+                file_entry, data_stream=data_stream
+            )
 
         if skip_content_extraction:
             display_name = parser_mediator.GetDisplayName()

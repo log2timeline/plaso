@@ -1636,9 +1636,7 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
         try:
             for name in ("", "test"):
-                data_stream = types.SimpleNamespace(
-                    name=name, IsDefault=lambda name=name: not name
-                )
+                data_stream = _FakeDataStream(is_default=not name, name=name)
                 extraction_worker._ProcessFileEntryDataStream(
                     parser_mediator, file_entry, data_stream
                 )
@@ -1647,6 +1645,32 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             storage_writer.Close()
 
         self.assertEqual(skip_hashers_per_data_stream, {"": True, "test": False})
+
+        # Without the option an error while determining if the file is excluded should
+        # not prevent the file from being hashed.
+        extraction_worker._hasher_skip_excluded_files = False
+        skip_hashers_per_data_stream.clear()
+
+        def _CanSkipContentExtraction(*unused_args, **unused_kwargs):
+            raise dfvfs_errors.BackEndError("test")
+
+        setattr(
+            extraction_worker, "_CanSkipContentExtraction", _CanSkipContentExtraction
+        )
+
+        storage_writer.Open()
+
+        try:
+            data_stream = _FakeDataStream(is_default=True, name="")
+            with self.assertRaises(dfvfs_errors.BackEndError):
+                extraction_worker._ProcessFileEntryDataStream(
+                    parser_mediator, file_entry, data_stream
+                )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(skip_hashers_per_data_stream, {"": False})
 
     def testSetYaraRulesWithoutYaraAnalyzer(self):
         """Tests _SetYaraRules when the Yara analyzer is not available."""
