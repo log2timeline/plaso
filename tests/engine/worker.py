@@ -1600,6 +1600,54 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         finally:
             storage_writer.Close()
 
+    def testProcessFileEntryDataStreamSkipHashers(self):
+        """Tests that only the default data stream of an excluded file is not hashed."""
+        configuration = configurations.ExtractionConfiguration()
+        configuration.hasher_names_string = "md5"
+        configuration.hasher_skip_excluded_files = True
+        configuration.process_compressed_streams = False
+
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+        extraction_worker.SetExtractionConfiguration(configuration)
+
+        skip_hashers_per_data_stream = {}
+
+        def _AnalyzeDataStream(
+            unused_file_entry, data_stream_name, *unused_args, skip_hashers=False
+        ):
+            skip_hashers_per_data_stream[data_stream_name] = skip_hashers
+
+        setattr(extraction_worker, "_AnalyzeDataStream", _AnalyzeDataStream)
+        setattr(
+            extraction_worker,
+            "_ExtractContentFromDataStream",
+            lambda *unused_args: None,
+        )
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SetFileEntry(file_entry)
+
+        storage_writer.Open()
+
+        try:
+            for name in ("", "test"):
+                data_stream = types.SimpleNamespace(
+                    name=name, IsDefault=lambda name=name: not name
+                )
+                extraction_worker._ProcessFileEntryDataStream(
+                    parser_mediator, file_entry, data_stream
+                )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(skip_hashers_per_data_stream, {"": True, "test": False})
+
     def testSetYaraRulesWithoutYaraAnalyzer(self):
         """Tests _SetYaraRules when the Yara analyzer is not available."""
         extraction_worker = worker.EventExtractionWorker()
