@@ -63,44 +63,35 @@ class SquidAccessLogTextPlugin(interface.TextPlugin):
 
     ENCODING = "utf-8"
 
-    _INTEGER = pyparsing.Word(pyparsing.nums).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
-    # The timestamp is formatted as the number of seconds since
-    # 1970-01-01 00:00:00 with millisecond precision, for example:
-    # 1759742102.104
-    _TIMESTAMP = pyparsing.Regex(r"[0-9]{1,10}\.[0-9]{3}").set_parse_action(
-        lambda tokens: int(tokens[0].replace(".", ""), 10)
-    )
-
-    _CODE = pyparsing.Word(pyparsing.string.ascii_uppercase + "_")
-
-    # The request method is "-" for requests that failed before a method was
-    # received, for example: NONE_NONE/000 0 - error:transaction-end-before-headers
-    _METHOD = pyparsing.Word(pyparsing.string.ascii_uppercase + "_-")
-
-    _PRINTABLE_WITHOUT_SLASH = pyparsing.Word(pyparsing.printables, exclude_chars="/")
-
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
     # The native log format is defined as:
     # %ts.%03tu %6tr %>a %Ss/%03>Hs %<st %rm %ru %[un %Sh/%<a %mt
+    #
+    # The timestamp is formatted as the number of seconds since
+    # 1970-01-01 00:00:00 with millisecond precision, for example:
+    # 1759742102.104
+    #
+    # The request method is logged as received and is "-" for requests that failed
+    # before a method was received, for example:
+    # NONE_NONE/000 0 - error:transaction-end-before-headers
+    #
+    # Note that a regular expression is used since the whitespace characters of
+    # a class level expression are the pyparsing defaults, which include the newline
+    # character, and pyparsing considers whitespace between expressions optional.
     _LOG_LINE = (
-        _TIMESTAMP.set_results_name("timestamp")
-        + _INTEGER.set_results_name("elapsed_time")
-        + pyparsing.Word(pyparsing.printables).set_results_name("client_address")
-        + _CODE.set_results_name("cache_result")
-        + pyparsing.Suppress("/")
-        + _INTEGER.set_results_name("http_response_code")
-        + _INTEGER.set_results_name("response_size")
-        + _METHOD.set_results_name("http_request_method")
-        + pyparsing.Word(pyparsing.printables).set_results_name("url")
-        + pyparsing.Word(pyparsing.printables).set_results_name("username")
-        + _CODE.set_results_name("hierarchy_code")
-        + pyparsing.Suppress("/")
-        + _PRINTABLE_WITHOUT_SLASH.set_results_name("peer_host")
-        + pyparsing.Word(pyparsing.printables).set_results_name("content_type")
+        pyparsing.Regex(
+            r"(?m)^(?P<timestamp>[0-9]{1,10}\.[0-9]{3})[ \t]+"
+            r"(?P<elapsed_time>-?[0-9]+)[ \t]+"
+            r"(?P<client_address>[^ \t\r\n]+)[ \t]+"
+            r"(?P<cache_result>[A-Z_]+)/(?P<http_response_code>[0-9]+)[ \t]+"
+            r"(?P<response_size>[0-9]+)[ \t]+"
+            r"(?P<http_request_method>[^ \t\r\n]+)[ \t]+"
+            r"(?P<url>[^ \t\r\n]+)[ \t]+"
+            r"(?P<username>[^ \t\r\n]+)[ \t]+"
+            r"(?P<hierarchy_code>[A-Z_]+)/(?P<peer_host>[^/ \t\r\n]+)[ \t]+"
+            r"(?P<content_type>[^ \t\r\n]+)"
+        ).leave_whitespace()
         + _END_OF_LINE
     )
 
@@ -137,6 +128,7 @@ class SquidAccessLogTextPlugin(interface.TextPlugin):
           ParseError: if the structure cannot be parsed.
         """
         timestamp = self._GetValueFromStructure(structure, "timestamp")
+        timestamp = int(timestamp.replace(".", ""), 10)
 
         event_data = SquidAccessLogEventData()
         event_data.cache_result = self._GetValueFromStructure(structure, "cache_result")
@@ -146,14 +138,16 @@ class SquidAccessLogTextPlugin(interface.TextPlugin):
         event_data.content_type = self._GetOptionalStringValueFromStructure(
             structure, "content_type"
         )
-        event_data.elapsed_time = self._GetValueFromStructure(structure, "elapsed_time")
+        event_data.elapsed_time = self._GetDecimalValueFromStructure(
+            structure, "elapsed_time"
+        )
         event_data.hierarchy_code = self._GetValueFromStructure(
             structure, "hierarchy_code"
         )
         event_data.http_request_method = self._GetOptionalStringValueFromStructure(
             structure, "http_request_method"
         )
-        event_data.http_response_code = self._GetValueFromStructure(
+        event_data.http_response_code = self._GetDecimalValueFromStructure(
             structure, "http_response_code"
         )
         event_data.peer_host = self._GetOptionalStringValueFromStructure(
@@ -162,7 +156,7 @@ class SquidAccessLogTextPlugin(interface.TextPlugin):
         event_data.recorded_time = dfdatetime_posix_time.PosixTimeInMilliseconds(
             timestamp=timestamp
         )
-        event_data.response_size = self._GetValueFromStructure(
+        event_data.response_size = self._GetDecimalValueFromStructure(
             structure, "response_size"
         )
         event_data.url = self._GetValueFromStructure(structure, "url")
