@@ -161,11 +161,10 @@ class DSVParserTest(test_lib.ParserTestCase):
             storage_writer, file_entry=test_file_entry
         )
 
-        test_file_object = self._CreateFileObject(
-            "first_row.csv", b"place,user,password\nbank,joesmith,superrich\n"
-        )
         result = parser._CheckFirstRowInSampleData(
-            parser_mediator, test_file_object, "utf-8"
+            parser_mediator,
+            b"place,user,password\nbank,joesmith,superrich\n",
+            "utf-8",
         )
         self.assertTrue(result)
 
@@ -176,11 +175,8 @@ class DSVParserTest(test_lib.ParserTestCase):
             b"place,user,password\nbank,\xff,superrich\n",
             b"place,user,password\nbank\r,joesmith,superrich\n",
         ):
-            test_file_object = self._CreateFileObject("first_row.csv", data)
             with self.assertRaises(errors.WrongParser):
-                parser._CheckFirstRowInSampleData(
-                    parser_mediator, test_file_object, "utf-8"
-                )
+                parser._CheckFirstRowInSampleData(parser_mediator, data, "utf-8")
 
         # The first row is not complete in the sample data and is left to the line
         # reader.
@@ -190,10 +186,7 @@ class DSVParserTest(test_lib.ParserTestCase):
             b"place,user,password\nbank,joesmith",
             b'place,user,password\n"bank\n',
         ):
-            test_file_object = self._CreateFileObject("first_row.csv", data)
-            result = parser._CheckFirstRowInSampleData(
-                parser_mediator, test_file_object, "utf-8"
-            )
+            result = parser._CheckFirstRowInSampleData(parser_mediator, data, "utf-8")
             self.assertFalse(result)
 
     def testParseFileObjectReads(self):
@@ -310,46 +303,60 @@ class DSVParserTest(test_lib.ParserTestCase):
         short_lines = b"place,user,password\n" * 21
 
         test_file_object = self._CreateFileObject("short_lines.csv", short_lines)
-        result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+        result = parser._HasExpectedLineLengthInSampleData(
+            parser._ReadSampleData(test_file_object), "utf-8"
+        )
         self.assertTrue(result)
 
         # Lines after the first 20 lines after the header lines are not read.
         test_file_object = self._CreateFileObject(
             "short_lines.csv", b"".join([short_lines, b"\xff\n"])
         )
-        result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+        result = parser._HasExpectedLineLengthInSampleData(
+            parser._ReadSampleData(test_file_object), "utf-8"
+        )
         self.assertTrue(result)
 
         test_file_object = self._CreateFileObject(
             "short_lines.csv", b"".join([b"\xff\n", short_lines])
         )
         with self.assertRaises(UnicodeDecodeError):
-            parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+            parser._HasExpectedLineLengthInSampleData(
+                parser._ReadSampleData(test_file_object), "utf-8"
+            )
 
         # The sample data contains the entire file, which has less than 20 lines after
         # the header lines.
         test_file_object = self._CreateFileObject("short_lines.csv", short_lines[:210])
-        result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+        result = parser._HasExpectedLineLengthInSampleData(
+            parser._ReadSampleData(test_file_object), "utf-8"
+        )
         self.assertTrue(result)
 
         test_file_object = self._CreateFileObject(
             "short_lines.csv", b"".join([short_lines[:200], b"\xff"])
         )
         with self.assertRaises(UnicodeDecodeError):
-            parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+            parser._HasExpectedLineLengthInSampleData(
+                parser._ReadSampleData(test_file_object), "utf-8"
+            )
 
         # The sample data contains less than 20 lines after the header lines.
         long_line = b"a" * parser._SAMPLE_DATA_SIZE
         test_file_object = self._CreateFileObject(
             "long_line.csv", b"".join([short_lines[:200], long_line])
         )
-        result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+        result = parser._HasExpectedLineLengthInSampleData(
+            parser._ReadSampleData(test_file_object), "utf-8"
+        )
         self.assertIsNone(result)
 
         test_file_object = self._CreateFileObject(
             "long_line.csv", b"".join([long_line, short_lines])
         )
-        result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+        result = parser._HasExpectedLineLengthInSampleData(
+            parser._ReadSampleData(test_file_object), "utf-8"
+        )
         self.assertIsNone(result)
 
 
