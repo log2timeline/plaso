@@ -24,7 +24,9 @@ class WindowsRegistryValuesFormatterHelper(interface.CustomEventFormatterHelper)
             event_values["values"] = "(empty)"
         else:
             string_parts = []
-            for name, data_type, data in sorted(values):
+            for name, data_type, data in sorted(
+                values, key=lambda item: (item[0] or "", item[1] or "")
+            ):
                 if not name:
                     name = "(default)"
                 if data is None or data == "" or data == b"":

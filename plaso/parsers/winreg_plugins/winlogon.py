@@ -96,7 +96,9 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
                 event_data = WinlogonEventData()
                 event_data.application = subkey.name
                 event_data.command = self._GetValueFromKey(subkey, "DllName")
-                event_data.handler = handler_value.GetDataAsObject()
+                event_data.handler = self._GetValueAsObject(
+                    parser_mediator, subkey, handler_value
+                )
                 event_data.key_path = subkey.path
                 event_data.last_written_time = subkey.last_written_time
                 # TODO: refactor make trigger a list of value names.
@@ -121,7 +123,9 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
             event_data = WinlogonEventData()
             event_data.application = application
             # TODO: refactor make command a list of command values.
-            event_data.command = command_value.GetDataAsObject()
+            event_data.command = self._GetValueAsObject(
+                parser_mediator, registry_key, command_value
+            )
             event_data.key_path = registry_key.path
             event_data.last_written_time = registry_key.last_written_time
             event_data.trigger = "Logon"

@@ -96,6 +96,11 @@ Test argument parser.
             self.assertEqual(test_tool._profiling_directory, temp_directory)
             self.assertEqual(test_tool._profiling_sample_rate, 1000)
 
+        options = cli_test_lib.TestOptions()
+        options.profilers = "LIST"
+        profiling.ProfilingArgumentsHelper.ParseOptions(options, test_tool)
+        self.assertEqual(test_tool._profilers, "list")
+
         with self.assertRaises(errors.BadConfigObject):
             options = cli_test_lib.TestOptions()
 
