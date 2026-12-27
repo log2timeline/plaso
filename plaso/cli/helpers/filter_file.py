@@ -84,7 +84,7 @@ class FilterFileArgumentsHelper(interface.ArgumentsHelper):
             filter_file_object = yaml_filter_file.YAMLFilterFile()
             try:
                 filter_file_object.ReadFromFile(filter_file)
-            except (OSError, UnicodeDecodeError, errors.ParseError) as exception:
+            except (OSError, ValueError, errors.ParseError) as exception:
                 raise errors.BadConfigOption(
                     f"Unable to read collection filter file: {filter_file:s} "
                     f"with error: {exception!s}"

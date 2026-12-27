@@ -80,14 +80,20 @@ Test argument parser.
         with self.assertRaises(errors.BadConfigOption):
             filter_file.FilterFileArgumentsHelper.ParseOptions(options, test_tool)
 
-        # Test with a filter file that has a key that is not a string.
+        # Test with a filter file that has a key that is not a string, a date that does
+        # not exist and data that is not UTF-8.
         with shared_test_lib.TempDirectory() as temp_directory:
             options.file_filter = os.path.join(temp_directory, "filter.yaml")
-            with open(options.file_filter, "w", encoding="utf-8") as file_object:
-                file_object.write("1: foo\n")
 
-            with self.assertRaises(errors.BadConfigOption):
-                filter_file.FilterFileArgumentsHelper.ParseOptions(options, test_tool)
+            for data in (b"1: foo\n", b"description: 2020-99-99\n", b"\xff\xfe"):
+                with open(options.file_filter, "wb") as file_object:
+                    file_object.write(data)
+
+                with self.subTest(data=data):
+                    with self.assertRaises(errors.BadConfigOption):
+                        filter_file.FilterFileArgumentsHelper.ParseOptions(
+                            options, test_tool
+                        )
 
         # A filter file that does not exist is looked up in the data location.
         options.file_filter = os.path.join("bogus", "format_test.yaml")
