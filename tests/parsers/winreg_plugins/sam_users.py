@@ -142,6 +142,46 @@ class SAMUsersWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         )
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
+        # Lowercase 'names' subkey is skipped without warning and matches username
+        # case-insensitively.
+        case_users_key = dfwinreg_fake.FakeWinRegistryKey("Users")
+        lower_names = dfwinreg_fake.FakeWinRegistryKey("names")
+        lower_names.AddSubkey(
+            "alice",
+            dfwinreg_fake.FakeWinRegistryKey(
+                "alice", last_written_time=130000000000000000
+            ),
+        )
+        case_users_key.AddSubkey("names", lower_names)
+
+        user_key = dfwinreg_fake.FakeWinRegistryKey("000003E8")
+        f_data = bytearray(80)
+        struct.pack_into("<I", f_data, 48, 1000)
+        user_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "F", data=bytes(f_data), data_type=dfwinreg_definitions.REG_BINARY
+            )
+        )
+        username_bytes = "Alice".encode("utf-16-le")
+        v_data = bytearray(0xCC + len(username_bytes))
+        struct.pack_into("<III", v_data, 12, 0, len(username_bytes), 0)
+        v_data[0xCC : 0xCC + len(username_bytes)] = username_bytes
+        user_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "V", data=bytes(v_data), data_type=dfwinreg_definitions.REG_BINARY
+            )
+        )
+        case_users_key.AddSubkey("000003E8", user_key)
+
+        storage_writer = self._ParseKeyWithPlugin(case_users_key, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.username, "Alice")
+        self.assertIsNotNone(event_data.last_written_time)
+
 
 if __name__ == "__main__":
     unittest.main()

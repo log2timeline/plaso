@@ -241,6 +241,7 @@ class FirefoxCacheParser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper)
                 logger.debug(
                     f"[{self.NAME:s}] {display_name:s}:{offset:d}: Invalid record."
                 )
+                file_object.seek(offset + self._MINIMUM_BLOCK_SIZE, os.SEEK_SET)
 
         raise errors.WrongParser(
             "Could not find a valid cache record. Not a Firefox cache file."
@@ -396,6 +397,10 @@ class FirefoxCacheParser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper)
         file_object.seek(firefox_config.first_record_offset)
 
         while file_object.get_offset() < file_object.get_size():
+            if parser_mediator.abort:
+                break
+
+            entry_offset = file_object.get_offset()
             try:
                 self._ParseCacheEntry(
                     parser_mediator,
@@ -405,11 +410,11 @@ class FirefoxCacheParser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper)
                 )
 
             except (OSError, errors.ParseError):
-                file_offset = file_object.get_offset() - firefox_config.block_size
                 logger.debug(
                     f"[{self.NAME:s}] Invalid cache record in file: {display_name:s} "
-                    f"at offset: 0x{file_offset:08x}."
+                    f"at offset: 0x{entry_offset:08x}."
                 )
+                file_object.seek(entry_offset + firefox_config.block_size, os.SEEK_SET)
 
 
 class FirefoxCache2Parser(BaseFirefoxCacheParser, dtfabric_helper.DtFabricHelper):

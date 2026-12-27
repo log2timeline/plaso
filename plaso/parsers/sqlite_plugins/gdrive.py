@@ -98,9 +98,10 @@ class GoogleDrivePlugin(interface.SQLitePlugin):
                 "cloud_entry.modified, cloud_entry.created, cloud_entry.size, "
                 "cloud_entry.doc_type, cloud_entry.shared, cloud_entry.checksum, "
                 "cloud_entry.url, cloud_relations.parent_resource_id "
-                "FROM cloud_entry, cloud_relations "
-                "WHERE cloud_relations.child_resource_id = cloud_entry.resource_id "
-                "AND cloud_entry.modified IS NOT NULL;"
+                "FROM cloud_entry LEFT JOIN cloud_relations "
+                "ON cloud_relations.child_resource_id = cloud_entry.resource_id "
+                "WHERE cloud_entry.modified IS NOT NULL "
+                "OR cloud_entry.created IS NOT NULL;"
             ),
             "ParseCloudEntryRow",
         ),
