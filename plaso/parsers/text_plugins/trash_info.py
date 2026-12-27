@@ -51,6 +51,10 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         lambda tokens: int(tokens[0], 10)
     )
 
+    # Note that the expressions of the lines do not skip whitespace, since
+    # the whitespace characters of a class level expression are the pyparsing
+    # defaults, which include the newline character.
+
     # Date and time values are formatted as: 2022-08-19T14:05:31
     _DATE_TIME = pyparsing.Group(
         _FOUR_DIGITS
@@ -68,33 +72,43 @@ class TrashInfoTextPlugin(interface.TextPlugin):
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
-    _HEADER_LINE = pyparsing.Literal("[Trash Info]") + _END_OF_LINE
+    _HEADER_LINE = (
+        pyparsing.LineStart() + pyparsing.Literal("[Trash Info]")
+    ).leave_whitespace() + _END_OF_LINE
 
     _DELETION_DATE_LINE = (
-        pyparsing.Suppress("DeletionDate")
-        + pyparsing.Suppress("=")
+        pyparsing.LineStart()
+        + pyparsing.Suppress(pyparsing.Regex(r"DeletionDate[ \t]*=[ \t]*"))
         + _DATE_TIME
-        + _END_OF_LINE
-    )
+    ).leave_whitespace() + _END_OF_LINE
 
     _PATH_LINE = (
-        pyparsing.Suppress("Path")
-        + pyparsing.Suppress("=")
+        pyparsing.LineStart()
+        + pyparsing.Suppress(pyparsing.Regex(r"Path[ \t]*="))
         + pyparsing.restOfLine().set_results_name("path")
-        + _END_OF_LINE
+    ).leave_whitespace() + _END_OF_LINE
+
+    # Header of a group other than "[Trash Info]".
+    _OTHER_GROUP_LINE = (
+        pyparsing.Regex(r"(?m)^\[[^\n]*").leave_whitespace() + _END_OF_LINE
     )
 
-    # Lines other than the header, path and deletion date must be ignored. Note
-    # that this only matches an entire line, so that "Path=" is not matched as part
-    # of another key, such as "X-Path=", and an invalid deletion date is not ignored.
+    # Lines other than a header, path and deletion date, including empty lines, must
+    # be ignored. Note that this only matches an entire line, so that "Path=" is not
+    # matched as part of another key, such as "X-Path=", and an invalid deletion date
+    # is not ignored.
     _OTHER_LINE = (
-        pyparsing.Regex(r"(?m)^(?!(DeletionDate|Path) *=)[^\n]+") + _END_OF_LINE
+        pyparsing.Regex(
+            r"(?m)^(?!\[|(DeletionDate|Path)[ \t]*=)[^\n]*"
+        ).leave_whitespace()
+        + _END_OF_LINE
     )
 
     _LINE_STRUCTURES = [
         ("deletion_date_line", _DELETION_DATE_LINE),
         ("header_line", _HEADER_LINE),
         ("path_line", _PATH_LINE),
+        ("other_group_line", _OTHER_GROUP_LINE),
         ("other_line", _OTHER_LINE),
     ]
 
@@ -111,6 +125,7 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         """Initializes a text parser plugin."""
         super().__init__()
         self._event_data = None
+        self._in_trash_info_group = False
 
     def _ParseFinalize(self, parser_mediator):
         """Finalizes parsing.
@@ -121,7 +136,7 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         """
         if self._event_data:
             parser_mediator.ProduceEventData(self._event_data)
-            self._event_data = None
+            self._ResetState()
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
@@ -136,6 +151,8 @@ class TrashInfoTextPlugin(interface.TextPlugin):
           ParseError: if the structure cannot be parsed.
         """
         if key == "header_line":
+            self._in_trash_info_group = True
+
             if self._event_data:
                 raise errors.ParseError("Unsupported additional header line.")
 
@@ -143,6 +160,13 @@ class TrashInfoTextPlugin(interface.TextPlugin):
 
         elif not self._event_data:
             raise errors.ParseError(f"Unsupported {key:s} before header line.")
+
+        elif key == "other_group_line":
+            self._in_trash_info_group = False
+
+        elif not self._in_trash_info_group:
+            # Ignore the keys of other groups.
+            return
 
         # Note that if a key occurs several times the first occurrence is used.
         elif key == "deletion_date_line" and not self._event_data.deletion_time:
@@ -196,6 +220,7 @@ class TrashInfoTextPlugin(interface.TextPlugin):
     def _ResetState(self):
         """Resets stored values."""
         self._event_data = None
+        self._in_trash_info_group = False
 
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the plugin.

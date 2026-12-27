@@ -94,6 +94,24 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertFalse(result)
 
+        # Check a file with a deletion date on the next line.
+        result = self._CheckRequiredFormat(
+            plugin, b"[Trash Info]\nDeletionDate=\n2022-08-19T14:05:31\n"
+        )
+        self.assertFalse(result)
+
+        # Check a file with a deletion date that contains white space.
+        result = self._CheckRequiredFormat(
+            plugin, b"[Trash Info]\nDeletionDate=2022 - 08 - 19 T 14 : 05 : 31\n"
+        )
+        self.assertFalse(result)
+
+        # Check a file with a path in another group.
+        result = self._CheckRequiredFormat(
+            plugin, b"[Trash Info]\n[Other Group]\nPath=/home/user/notes.txt\n"
+        )
+        self.assertFalse(result)
+
         # Check non-matching format.
         result = self._CheckRequiredFormat(
             plugin,
@@ -187,13 +205,16 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
         for deletion_date_line in (
             b"DeletionDate=2022-13-45T14:05:31\n",
             b"DeletionDate=19/08/2022 14:05:31\n",
+            b"DeletionDate=2022 - 08 - 19 T 14 : 05 : 31\n",
+            b"DeletionDate=bad Path=/home/user/other.txt\n",
+            b"DeletionDate=bad\t\nName=notes.txt\n",
         ):
             storage_writer = self._CreateStorageWriter()
             parser_mediator = self._CreateParserMediator(storage_writer)
 
             file_object = self._CreateFileObject(
                 "notes.txt.trashinfo",
-                b"[Trash Info]\nPath=/home/user/notes.txt\n" + deletion_date_line,
+                b"[Trash Info]\n" + deletion_date_line + b"Path=/home/user/notes.txt\n",
             )
             plugin.Process(parser_mediator, file_object=file_object)
 
@@ -215,6 +236,42 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
 
             event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
             self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithOtherGroup(self):
+        """Tests the Process function with keys in another group."""
+        plugin = trash_info.TrashInfoTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "notes.txt.trashinfo",
+            b"[Trash Info]\n"
+            b"Path=/home/user/notes.txt\n"
+            b"\n"
+            b"[Other Group]\n"
+            b"DeletionDate=2022-08-19T14:05:31\n",
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "linux:trash_info:entry",
+            "deletion_time": None,
+            "original_path": "/home/user/notes.txt",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testProcessWithOtherLines(self):
         """Tests the Process function with other lines, which must be ignored."""
