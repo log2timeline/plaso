@@ -32,6 +32,18 @@ class TaggingFileTestCase(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.TaggingFileError):
             tag_file.GetEventTaggingRules()
 
+    def testGetEventTaggingRulesLabelWithoutRules(self):
+        """Tests GetEventTaggingRules raises TaggingFileError on empty label."""
+        test_file_path = self._GetTestFilePath(
+            ["tagging_file", "label_without_rules.txt"]
+        )
+        self._SkipIfPathNotExists(test_file_path)
+
+        tag_file = tagging_file.TaggingFile(test_file_path)
+
+        with self.assertRaises(errors.TaggingFileError):
+            tag_file.GetEventTaggingRules()
+
     def testValidate(self):
         """Tests the Validate function."""
         test_file_path = self._GetTestFilePath(["tagging_file", "valid.txt"])

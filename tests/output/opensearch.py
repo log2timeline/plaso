@@ -81,6 +81,14 @@ class OpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         self.assertEqual(output_module._number_of_buffered_events, 1)
         self.assertEqual(output_module._event_documents[1]["tag"], ["Test"])
 
+        # SetFlushInterval(1) flushes immediately on reaching 1 buffered event.
+        output_module._FlushEvents()
+        output_module._client.bulk.return_value = {"errors": False, "items": []}
+        output_module.SetFlushInterval(1)
+        output_module.WriteFieldValues(output_mediator, field_values)
+        self.assertEqual(output_module._number_of_buffered_events, 0)
+        output_module._client.bulk.assert_called()
+
         output_module._FlushEvents()
 
         self.assertEqual(len(output_module._event_documents), 0)
@@ -124,6 +132,14 @@ class OpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         self.assertEqual(len(output_module._event_documents), 2)
         self.assertEqual(output_module._number_of_buffered_events, 1)
         self.assertEqual(output_module._event_documents[1]["tag"], ["Test"])
+
+        # SetFlushInterval(1) flushes immediately on reaching 1 buffered event.
+        output_module._FlushEvents()
+        output_module._client.bulk.return_value = {"errors": False, "items": []}
+        output_module.SetFlushInterval(1)
+        output_module.WriteFieldValues(output_mediator, field_values)
+        self.assertEqual(output_module._number_of_buffered_events, 0)
+        output_module._client.bulk.assert_called()
 
     def testWriteHeader(self):
         """Tests the WriteHeader function.

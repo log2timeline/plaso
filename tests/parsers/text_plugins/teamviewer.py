@@ -81,19 +81,21 @@ UserAccount:        SYSTEM"""
             "data_type": "teamviewer:application_log:entry",
             "message_body": self._TEST_BODY,
             "process_identifier": 2136,
-            "recorded_time": "2024-02-16T06:05:19.561+00:00",
+            "recorded_time": "2024-02-16T06:05:19.561",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 17)
         self.CheckEventData(event_data, expected_event_values_multi_line)
+        self.assertTrue(event_data.recorded_time.is_local_time)
 
         expected_event_values_single_line = {
             "data_type": "teamviewer:application_log:entry",
             "message_body": "MDV2: IsDeviceManagementEnabled: mdv2: 1 management: 1",
             "process_identifier": 5276,
-            "recorded_time": "2024-02-16T06:18:36.370+00:00",
+            "recorded_time": "2024-02-16T06:18:36.370",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1012)
         self.CheckEventData(event_data, expected_event_values_single_line)
+        self.assertTrue(event_data.recorded_time.is_local_time)
 
 
 class TeamViewerConnectionsIncomingLogTextPluginTest(test_lib.TextPluginTestCase):

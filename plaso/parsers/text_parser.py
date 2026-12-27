@@ -49,8 +49,11 @@ class EncodedTextReader:
         Returns:
           str: line read from the lines buffer.
         """
-        if not self.lines:
+        while "\n" not in self.lines:
+            previous_lines_size = self.lines_size
             self.ReadLines()
+            if self.lines_size == previous_lines_size:
+                break
 
         line, separator, self.lines = self.lines.partition("\n")
         self.lines_size -= len(line) + len(separator)
@@ -169,6 +172,39 @@ class TextLogParser(interface.FileObjectParser):
         """
         return bool(self._NON_TEXT_CHARACTERS.intersection(set(text)))
 
+    def _TrimIncompleteUTF8(self, data):
+        """Trims a trailing incomplete UTF-8 sequence split by a buffer boundary.
+
+        Args:
+          data (bytes): encoded byte buffer.
+
+        Returns:
+          bytes: buffer without a trailing incomplete UTF-8 multibyte sequence.
+        """
+        trim_offset = len(data)
+        continuation_bytes = 0
+        while (
+            trim_offset > 0
+            and continuation_bytes < 3
+            and (data[trim_offset - 1] & 0xC0) == 0x80
+        ):
+            trim_offset -= 1
+            continuation_bytes += 1
+
+        if trim_offset > 0:
+            lead_byte = data[trim_offset - 1]
+            expected_length = 1
+            if (lead_byte & 0xE0) == 0xC0:
+                expected_length = 2
+            elif (lead_byte & 0xF0) == 0xE0:
+                expected_length = 3
+            elif (lead_byte & 0xF8) == 0xF0:
+                expected_length = 4
+            if expected_length > 1 and continuation_bytes + 1 < expected_length:
+                return data[: trim_offset - 1]
+
+        return data
+
     def _CreateFormatScanner(self, parser_mediator):
         """Creates a signature scanner for required format check.
 
@@ -226,10 +262,7 @@ class TextLogParser(interface.FileObjectParser):
                 self._default_plugin = plugin_class()
                 continue
 
-            if (
-                plugin_includes != self.ALL_PLUGINS
-                and plugin_name not in plugin_includes
-            ):
+            if "*" not in plugin_includes and plugin_name not in plugin_includes:
                 continue
 
             plugin_object = plugin_class()
@@ -309,9 +342,22 @@ class TextLogParser(interface.FileObjectParser):
                         or plugin.NAME in self._non_sigscan_plugin_names
                     ):
                         if not text_reader:
-                            encoded_data_file_object.seek(0, os.SEEK_SET)
+                            decoding_buffer = encoded_data_buffer
+                            normalized_encoding = encoding.lower().replace("_", "-")
+                            is_full_buffer = (
+                                len(decoding_buffer) == EncodedTextReader.BUFFER_SIZE
+                            )
+                            if is_full_buffer and normalized_encoding in (
+                                "utf-8",
+                                "utf8",
+                            ):
+                                decoding_buffer = self._TrimIncompleteUTF8(
+                                    decoding_buffer
+                                )
+
+                            decoding_file_object = io.BytesIO(decoding_buffer)
                             encoded_text_reader = EncodedTextReader(
-                                encoded_data_file_object, encoding=encoding
+                                decoding_file_object, encoding=encoding
                             )
                             encoded_text_reader.ReadLines()
                             text_reader = encoded_text_reader
