@@ -945,7 +945,7 @@ class PlistPlugin(plugins.BasePlugin):
                     continue
 
                 for sub_plist_item in value:
-                    if isinstance(sub_plist_item, dict):
+                    if isinstance(sub_plist_item, (dict, list, tuple)):
                         subkey_path = "/".join([key_path, str(subkey_name)])
                         yield from self._RecurseKey(
                             sub_plist_item, depth=depth - 1, key_path=subkey_path

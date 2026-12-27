@@ -34,6 +34,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
     # is able to read.
     _READ_COMPATIBLE_FORMAT_VERSION = 20260516
 
+    _CONTAINER_TYPE_DATE_LESS_LOG_HELPER = events.DateLessLogHelper.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT = events.EventObject.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
@@ -151,6 +152,16 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         if container_type == self._CONTAINER_TYPE_EVENT_TAG:
             query = "CREATE INDEX event_tag_per_event ON event_tag (_event_identifier)"
+            try:
+                self._cursor.execute(query)
+            except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+                raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        elif container_type == self._CONTAINER_TYPE_DATE_LESS_LOG_HELPER:
+            query = (
+                "CREATE INDEX date_less_log_helper_per_stream ON "
+                "date_less_log_helper (_event_data_stream_identifier)"
+            )
             try:
                 self._cursor.execute(query)
             except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
@@ -604,12 +615,11 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         if container_type != self._CONTAINER_TYPE_EVENT_DATA:
             return
 
+        lookup_type = container_type.lower()
         row_numbers = sorted(
-            {
-                index + 1
-                for index in indexes
-                if not self._GetCachedAttributeContainer(container_type, index)
-            }
+            index + 1
+            for index in set(indexes)
+            if f"{lookup_type:s}.{index:d}" not in self._attribute_container_cache
         )
         if not row_numbers:
             return

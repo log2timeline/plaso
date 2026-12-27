@@ -73,7 +73,7 @@ class ExplorerProgramsCacheWindowsRegistryPlugin(
         """
         code_page = parser_mediator.GetCodePage()
 
-        value_data = registry_value.data
+        value_data = self._GetValueData(parser_mediator, registry_key, registry_value)
         if not value_data:
             return
 

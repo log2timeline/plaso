@@ -1,10 +1,14 @@
 """The Windows Registry plugin interface."""
 
 import abc
+import struct
 
+from dfdatetime import filetime as dfdatetime_filetime
+from dfdatetime import semantic_time as dfdatetime_semantic_time
 from dfwinreg import errors as dfwinreg_errors
 
 from plaso.containers import windows_events
+from plaso.lib import errors
 from plaso.parsers import plugins
 
 
@@ -182,7 +186,7 @@ class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
           value_names (list[str]): name of values that should be present in the key.
         """
         super().__init__()
-        self._value_names = frozenset(value_names)
+        self._value_names = frozenset(name.lower() for name in value_names)
 
     def Match(self, registry_key):
         """Determines if a Windows Registry key matches the filter.
@@ -194,7 +198,9 @@ class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
           bool: True if the keys match.
         """
         value_names = frozenset(
-            [registry_value.name for registry_value in registry_key.GetValues()]
+            registry_value.name.lower()
+            for registry_value in registry_key.GetValues()
+            if registry_value.name is not None
         )
         return self._value_names.issubset(value_names)
 
@@ -226,7 +232,10 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
         if not registry_value:
             return None
 
-        return registry_value.data
+        try:
+            return registry_value.data
+        except dfwinreg_errors.WinRegistryValueError:
+            return None
 
     def _GetValueFromKey(self, registry_key, value_name):
         """Retrieves a value from the Windows Registry key.
@@ -343,6 +352,52 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
                 f"{exception!s}"
             )
             return None
+
+    def _GetValueData(self, parser_mediator, registry_key, registry_value):
+        """Retrieves the raw data of a Windows Registry value.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+
+        Returns:
+          bytes: raw value data or None if not available.
+        """
+        try:
+            return registry_value.data
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            value_name = registry_value.name or ""
+            key_path = registry_key.path if registry_key else "N/A"
+            parser_mediator.ProduceWarning(
+                f"Unable to retrieve value data from value: "
+                f"{value_name:s} in key: {key_path:s} with error: "
+                f"{exception!s}"
+            )
+            return None
+
+    def _ParseFiletime(self, byte_stream):
+        """Parses a FILETIME date and time value from a byte stream.
+
+        Args:
+          byte_stream (bytes): byte stream.
+
+        Returns:
+          dfdatetime.DateTimeValues: a FILETIME date and time values or a semantic
+              date and time values if the FILETIME date and time value is not set.
+
+        Raises:
+          ParseError: if the FILETIME could not be parsed.
+        """
+        if not isinstance(byte_stream, (bytes, bytearray)) or len(byte_stream) < 8:
+            raise errors.ParseError("Unable to parse FILETIME value: insufficient data")
+
+        filetime = struct.unpack_from("<Q", byte_stream, 0)[0]
+        if filetime == 0:
+            return dfdatetime_semantic_time.NotSet()
+
+        return dfdatetime_filetime.Filetime(timestamp=filetime)
 
     def _ProduceDefaultWindowsRegistryEvent(
         self, parser_mediator, registry_key, names_to_skip=None

@@ -262,12 +262,18 @@ class SQLiteDatabase:
                 # special characters like a dot. Any embedded double quote must be
                 # doubled so the quoted identifier remains valid.
                 quoted_table_name = table_name.replace('"', '""')
-                pragma_results = cursor.execute(
-                    f'PRAGMA table_info("{quoted_table_name:s}")'
-                )
-
-                for pragma_result in pragma_results:
-                    self.columns_per_table[table_name].append(pragma_result["name"])
+                try:
+                    pragma_results = cursor.execute(
+                        f'PRAGMA table_info("{quoted_table_name:s}")'
+                    )
+                    for pragma_result in pragma_results:
+                        self.columns_per_table[table_name].append(pragma_result["name"])
+                except sqlite3.OperationalError as exception:
+                    logger.debug(
+                        f"Unable to read columns for table: {table_name:s} in "
+                        f"SQLite database: {self._filename:s} with error: "
+                        f"{exception!s}"
+                    )
 
             opened = True
 

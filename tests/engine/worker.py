@@ -2005,20 +2005,11 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
             # Named ADS on a normally-skipped filename (hiberfil.sys) must not
             # be skipped by _CanSkipContentExtraction.
-            hiberfil_location = file_entry.GetFileSystem().JoinPath(["hiberfil.sys"])
-
-            class _HiberfilEntry:
-                """Stub entry for hiberfil.sys."""
-
-                path_spec = path_spec_factory.Factory.NewPathSpec(
-                    dfvfs_definitions.TYPE_INDICATOR_OS, location=hiberfil_location
-                )
-
-                def GetFileSystem(self):
-                    """Returns underlying file system."""
-                    return file_entry.GetFileSystem()
-
-            hiberfil_entry = _HiberfilEntry()
+            fs_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            fs_builder.AddFile("/hiberfil.sys", b"hiber")
+            hiberfil_entry = fs_builder.file_system.GetFileEntryByPathSpec(
+                fake_path_spec.FakePathSpec(location="/hiberfil.sys")
+            )
             self.assertTrue(
                 extraction_worker._CanSkipContentExtraction(
                     hiberfil_entry, data_stream=_FakeDataStream("", True)

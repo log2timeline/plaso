@@ -1145,6 +1145,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         if self._output_format == "json":
             self._output_writer.Write('"sessions": {')
 
+        json_system_configurations = []
         for session_index, session in enumerate(storage_reader.GetSessions()):
             session_identifier = str(uuid.UUID(hex=session.identifier))
 
@@ -1162,13 +1163,20 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     "system_configuration", session_index
                 )
                 if system_configuration:
-                    self._PrintSystemConfigurations(
-                        storage_reader,
-                        [system_configuration],
-                        session_identifier=session_identifier,
-                    )
+                    if self._output_format == "json":
+                        json_system_configurations.append(system_configuration)
+                    else:
+                        self._PrintSystemConfigurations(
+                            storage_reader,
+                            [system_configuration],
+                            session_identifier=session_identifier,
+                        )
 
         if self._output_format == "json":
+            if json_system_configurations:
+                self._PrintSystemConfigurations(
+                    storage_reader, json_system_configurations
+                )
             self._output_writer.Write("}")
 
     def _PrintSessionsOverview(self, storage_reader):
@@ -1315,7 +1323,11 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         configuration
                     )
                 )
-                self._output_writer.Write(f'"system_configuration": {json_string:s}')
+                if configuration_index == 0:
+                    key_name = "system_configuration"
+                else:
+                    key_name = f"system_configuration_{configuration_index:d}"
+                self._output_writer.Write(f'"{key_name:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
                 self._PrintSystemConfiguration(

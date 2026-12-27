@@ -1551,6 +1551,13 @@ Storage files are different.
         test_tool._PrintSystemConfigurations(None, [sys_config, sys_config])
         output = output_writer.ReadOutput()
         self.assertTrue(output.startswith(', "system_configurations": {'))
+        parsed_sys_configs = json.loads(f"{{{output[2:]:s}}}")
+        self.assertIn(
+            "system_configuration", parsed_sys_configs["system_configurations"]
+        )
+        self.assertIn(
+            "system_configuration_1", parsed_sys_configs["system_configurations"]
+        )
 
     def testRichStoragePrintingAndReports(self):
         """Tests PrintStorageInformation, GenerateReport, ListReports, ListSections."""
