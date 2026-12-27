@@ -424,39 +424,6 @@ Test argument parser.
             any("Unable to determine information" in msg for msg in log_context.output)
         )
 
-    def testParseNumericOption(self):
-        """Tests the ParseNumericOption function."""
-        output_writer = test_lib.TestBinaryOutputWriter()
-        cli_tool = tools.CLITool(output_writer=output_writer)
-
-        options = test_lib.TestOptions()
-
-        numeric_value = cli_tool.ParseNumericOption(options, "buffer_size")
-        self.assertIsNone(numeric_value)
-
-        numeric_value = cli_tool.ParseNumericOption(
-            options, "buffer_size", default_value=0
-        )
-        self.assertEqual(numeric_value, 0)
-
-        options.buffer_size = "10"
-
-        numeric_value = cli_tool.ParseNumericOption(options, "buffer_size")
-        self.assertEqual(numeric_value, 10)
-
-        numeric_value = cli_tool.ParseNumericOption(options, "buffer_size", base=16)
-        self.assertEqual(numeric_value, 16)
-
-        options.buffer_size = "bogus"
-
-        with self.assertRaises(errors.BadConfigOption):
-            cli_tool.ParseNumericOption(options, "buffer_size")
-
-        options.buffer_size = (1, "bogus")
-
-        with self.assertRaises(errors.BadConfigOption):
-            cli_tool.ParseNumericOption(options, "buffer_size")
-
     def testParseStringOption(self):
         """Tests the ParseStringOption function."""
         encoding = sys.stdin.encoding

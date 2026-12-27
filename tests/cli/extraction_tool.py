@@ -580,6 +580,10 @@ Test argument parser.
         output = self._RunArgparseFormatHelp(argument_parser)
         self.assertEqual(output, self._EXPECTED_PERFORMANCE_OPTIONS)
 
+        options = argument_parser.parse_args([])
+        self.assertIsNone(options.buffer_size)
+        self.assertIsNone(options.queue_size)
+
         options = argument_parser.parse_args(["--bs", "300", "--queue-size", "10"])
         self.assertEqual(options.buffer_size, "300")
         self.assertEqual(options.queue_size, "10")
