@@ -61,6 +61,18 @@ class SambaLogTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertFalse(result)
 
+        # Check that a header that is split over multiple lines does not match.
+        for data in (
+            b"[2025/10/07 11:02:13.640057,  1]\n"
+            b"../../source3/smbd/service.c:1124(make_connection_snum)\n",
+            b"[2025/10/07 11:02:13.640057,\n  1] "
+            b"../../source3/smbd/service.c:1124(make_connection_snum)\n",
+            b"[2025/10/07\n11:02:13.640057,  1] "
+            b"../../source3/smbd/service.c:1124(make_connection_snum)\n",
+        ):
+            result = self._CheckRequiredFormat(data)
+            self.assertFalse(result)
+
         # Check non-matching format.
         result = self._CheckRequiredFormat(
             b"Jan 22 07:52:33 myhostname.myhost.com client[30840]: INFO No new "
@@ -132,6 +144,102 @@ class SambaLogTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithHeaderVariants(self):
+        """Tests the Process function with variants of the header line."""
+        plugin = samba.SambaLogTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # A header with a trace identifier, a header with user identifiers that
+        # are not initialized and a header that is split over two lines.
+        file_object = self._CreateFileObject(
+            "log.smbd",
+            b"[2025/10/06 09:18:10.000412,  2, pid=1190, effective(0, 0), "
+            b"real(0, 0), class=auth_audit, traceid=42] "
+            b"../../auth/auth_log.c:635(log_json)\n"
+            b"  message 1\n"
+            b"[2025/10/06 09:18:11.000412, 10, effective(-1, -1), real(-1, -1)] "
+            b"../../source3/smbd/server.c:1741(main)\n"
+            b"  message 2\n"
+            b"[2025/10/06 09:18:12.000412,  0]\n"
+            b"../../source3/smbd/server.c:1741(main)\n",
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
+
+        expected_event_values = {
+            "data_type": "samba:log:entry",
+            "debug_class": "auth_audit",
+            "debug_level": 2,
+            "message_body": "message 1",
+            "process_identifier": 1190,
+            "recorded_time": "2025-10-06T09:18:10.000412",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "samba:log:entry",
+            "debug_class": None,
+            "debug_level": 10,
+            "message_body": "message 2",
+            "process_identifier": None,
+            "recorded_time": "2025-10-06T09:18:11.000412",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithMessageLines(self):
+        """Tests the Process function with white space around message lines."""
+        plugin = samba.SambaLogTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # The first header line has trailing white space and the messages have
+        # empty lines in between and after the message lines.
+        file_object = self._CreateFileObject(
+            "log.smbd",
+            b"[2025/10/06 09:15:02.104311,  0] "
+            b"../../source3/smbd/server.c:1741(main) \t\n"
+            b"  smbd version 4.19.5 started.\n"
+            b"[2025/10/06 09:15:03.104311,  0] "
+            b"../../source3/smbd/server.c:1741(main)\n"
+            b"  line 1\n"
+            b"\n"
+            b"  line 2\n"
+            b"\n"
+            b"[2025/10/06 09:15:04.104311,  0] "
+            b"../../source3/smbd/server.c:1741(main) \n",
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        message_bodies = [
+            event_data.message_body
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(
+            message_bodies,
+            ["smbd version 4.19.5 started.", "line 1\nline 2", None],
+        )
 
 
 if __name__ == "__main__":

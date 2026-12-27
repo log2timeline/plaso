@@ -56,10 +56,6 @@ class SambaLogTextPlugin(interface.TextPlugin):
 
     ENCODING = "utf-8"
 
-    _INTEGER = pyparsing.Word(pyparsing.nums).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
     _TWO_DIGITS = pyparsing.Word(pyparsing.nums, exact=2).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
@@ -72,6 +68,10 @@ class SambaLogTextPlugin(interface.TextPlugin):
         lambda tokens: int(tokens[0], 10)
     )
 
+    # Note that the expressions of the header do not skip whitespace, since
+    # the whitespace characters of a class level expression are the pyparsing
+    # defaults, which include the newline character.
+
     # Date and time values are formatted as: 2017/07/04 21:07:41.410381
     # The fraction of second is only present if "debug hires timestamp" is set.
     _DATE_TIME = pyparsing.Group(
@@ -80,6 +80,7 @@ class SambaLogTextPlugin(interface.TextPlugin):
         + _TWO_DIGITS
         + pyparsing.Suppress("/")
         + _TWO_DIGITS
+        + pyparsing.Suppress(" ")
         + _TWO_DIGITS
         + pyparsing.Suppress(":")
         + _TWO_DIGITS
@@ -88,42 +89,24 @@ class SambaLogTextPlugin(interface.TextPlugin):
         + pyparsing.Optional(pyparsing.Suppress(".") + _SIX_DIGITS)
     ).set_results_name("date_time")
 
-    # Process identifier, only present if "debug pid" is set, for example:
-    # , pid=21757
-    _PROCESS_IDENTIFIER = (
-        pyparsing.Suppress(",")
-        + pyparsing.Suppress("pid=")
-        + _INTEGER.set_results_name("process_identifier")
-    )
-
-    # User and group identifiers, only present if "debug uid" is set, for
-    # example: , effective(0, 0), real(0, 0)
-    _USER_IDENTIFIERS = pyparsing.Suppress(
-        pyparsing.Literal(",")
-        + pyparsing.Literal("effective(")
-        + _INTEGER
-        + pyparsing.Literal(",")
-        + _INTEGER
-        + pyparsing.Literal(")")
-        + pyparsing.Literal(",")
-        + pyparsing.Literal("real(")
-        + _INTEGER
-        + pyparsing.Literal(",")
-        + _INTEGER
-        + pyparsing.Literal(")")
-    )
-
-    # Debug class, only present if "debug class" is set, for example:
-    # , class=auth_audit
-    _DEBUG_CLASS = (
-        pyparsing.Suppress(",")
-        + pyparsing.Suppress("class=")
-        + pyparsing.Word(pyparsing.alphanums + "_").set_results_name("debug_class")
+    # The debug level is followed by optional values that are only present if
+    # the corresponding option is set:
+    # * "debug pid": , pid=21757
+    # * "debug uid": , effective(0, 0), real(0, 0)
+    # * "debug class": , class=auth_audit
+    # * tracing: , traceid=42
+    _DEBUG_VALUES = pyparsing.Regex(
+        r",[ \t]*(?P<debug_level>[0-9]+)"
+        r"(,[ \t]*pid=(?P<process_identifier>[0-9]+))?"
+        r"(,[ \t]*effective\(-?[0-9]+,[ \t]*-?[0-9]+\)"
+        r",[ \t]*real\(-?[0-9]+,[ \t]*-?[0-9]+\))?"
+        r"(,[ \t]*class=(?P<debug_class>[A-Za-z0-9_]+))?"
+        r"(,[ \t]*traceid=[0-9]+)?"
     )
 
     # The source location is formatted as: ../auth/auth_log.c:848(log_json)
     _SOURCE_LOCATION = pyparsing.Regex(
-        r"(?P<source_file>[^\s:]+):(?P<source_line>[0-9]+)"
+        r"[ \t]*(?P<source_file>[^\s:]+):(?P<source_line>[0-9]+)"
         r"\((?P<function_name>[^\s()]*)\)"
     )
 
@@ -131,17 +114,14 @@ class SambaLogTextPlugin(interface.TextPlugin):
         pyparsing.LineStart()
         + pyparsing.Suppress("[")
         + _DATE_TIME
-        + pyparsing.Suppress(",")
-        + _INTEGER.set_results_name("debug_level")
-        + pyparsing.Optional(_PROCESS_IDENTIFIER)
-        + pyparsing.Optional(_USER_IDENTIFIERS)
-        + pyparsing.Optional(_DEBUG_CLASS)
+        + _DEBUG_VALUES
         + pyparsing.Suppress("]")
         + _SOURCE_LOCATION
-    )
+    ).leave_whitespace()
 
-    # The message lines that follow the header are indented.
-    _MESSAGE_LINES = pyparsing.Regex(r"(?:\n[ \t]+[^\n]*)+").leave_whitespace()
+    # The message lines that follow the header are indented and can have empty
+    # lines in between.
+    _MESSAGE_LINES = pyparsing.Regex(r"[ \t]*(?:\n+[ \t]+[^\n]*)+").leave_whitespace()
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
@@ -177,12 +157,14 @@ class SambaLogTextPlugin(interface.TextPlugin):
 
         event_data = SambaLogEventData()
         event_data.debug_class = self._GetValueFromStructure(structure, "debug_class")
-        event_data.debug_level = self._GetValueFromStructure(structure, "debug_level")
+        event_data.debug_level = self._GetDecimalValueFromStructure(
+            structure, "debug_level"
+        )
         event_data.function_name = (
             self._GetValueFromStructure(structure, "function_name") or None
         )
         event_data.message_body = message_body or None
-        event_data.process_identifier = self._GetValueFromStructure(
+        event_data.process_identifier = self._GetDecimalValueFromStructure(
             structure, "process_identifier"
         )
         event_data.recorded_time = self._ParseTimeElements(time_elements_structure)
