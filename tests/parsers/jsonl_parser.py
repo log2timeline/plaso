@@ -160,9 +160,23 @@ class JSONLParserTest(test_lib.ParserTestCase):
     def testParseWithLeadingEmptyLine(self):
         """Tests the Parse function on a file that starts with an empty line."""
         parser = jsonl_parser.JSONLParser()
-        storage_writer = self._ParseFile(
-            ["jsonl", "kunai_leading_empty_line.jsonl"], parser
-        )
+
+        test_file_path = self._GetTestFilePath(["jsonl", "kunai.jsonl"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with open(test_file_path, "rb") as file_object:
+            test_data = file_object.read()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file_path = os.path.join(temp_directory, "empty_line.jsonl")
+
+            with open(temp_file_path, "wb") as file_object:
+                file_object.write(b"\n" + test_data)
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_file_path
+            )
+            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
 
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"

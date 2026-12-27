@@ -781,7 +781,8 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         "error_code": ("data", "error_code"),
     }
 
-    _FILE_CREATE_ATTRIBUTES = {
+    # Attributes of the events that only have a path.
+    _PATH_ATTRIBUTES = {
         "path": ("data", "path"),
     }
 
@@ -860,10 +861,6 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         "syscall": ("data", "syscall"),
     }
 
-    _CONFIG_ATTRIBUTES = {
-        "path": ("data", "path"),
-    }
-
     _START_ATTRIBUTES = {
         "kunai_config_sha256_hash": ("data", "kunai", "config", "sha256"),
         "kunai_executable": ("data", "kunai", "exe", "path"),
@@ -892,10 +889,6 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
 
     # Maps the name of a Kunai event to the event data class and the attributes
     # that are specific to that event.
-    _WRITE_CLOSE_ATTRIBUTES = {
-        "path": ("data", "path"),
-    }
-
     _EVENT_DEFINITIONS = {
         "bpf_prog_load": (KunaiBPFProgramLoadEventData, _BPF_PROGRAM_LOAD_ATTRIBUTES),
         "bpf_socket_filter": (
@@ -907,7 +900,7 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         "execve": (KunaiExecveEventData, _EXECVE_ATTRIBUTES),
         "execve_script": (KunaiExecveScriptEventData, _EXECVE_SCRIPT_ATTRIBUTES),
         "exit_group": (KunaiExitGroupEventData, _EXIT_GROUP_ATTRIBUTES),
-        "file_create": (KunaiFileCreateEventData, _FILE_CREATE_ATTRIBUTES),
+        "file_create": (KunaiFileCreateEventData, _PATH_ATTRIBUTES),
         "file_rename": (KunaiFileRenameEventData, _FILE_RENAME_ATTRIBUTES),
         "file_scan": (KunaiFileScanEventData, _FILE_SCAN_ATTRIBUTES),
         "file_unlink": (KunaiFileUnlinkEventData, _FILE_UNLINK_ATTRIBUTES),
@@ -915,11 +908,11 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         "kill": (KunaiKillEventData, _KILL_ATTRIBUTES),
         "mmap_exec": (KunaiMmapExecEventData, _MMAP_EXEC_ATTRIBUTES),
         "mprotect_exec": (KunaiMprotectExecEventData, _MPROTECT_EXEC_ATTRIBUTES),
-        "read_config": (KunaiReadConfigEventData, _CONFIG_ATTRIBUTES),
+        "read_config": (KunaiReadConfigEventData, _PATH_ATTRIBUTES),
         "send_data": (KunaiSendDataEventData, _SEND_DATA_ATTRIBUTES),
         "start": (KunaiStartEventData, _START_ATTRIBUTES),
-        "write_close": (KunaiWriteCloseEventData, _WRITE_CLOSE_ATTRIBUTES),
-        "write_config": (KunaiWriteConfigEventData, _CONFIG_ATTRIBUTES),
+        "write_close": (KunaiWriteCloseEventData, _PATH_ATTRIBUTES),
+        "write_config": (KunaiWriteConfigEventData, _PATH_ATTRIBUTES),
     }
 
     def _GetValueByPath(self, json_dict, path):
@@ -952,27 +945,41 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         """
         event_name = self._GetValueByPath(json_dict, ("info", "event", "name"))
 
-        event_data_class, attributes = self._EVENT_DEFINITIONS.get(
-            event_name, (KunaiEventData, {})
-        )
+        event_data_class, attributes = KunaiEventData, {}
+        if isinstance(event_name, str):
+            event_data_class, attributes = self._EVENT_DEFINITIONS.get(
+                event_name, (event_data_class, attributes)
+            )
 
         event_data = event_data_class()
 
         # Events without a dedicated event data class keep their specific data, so
         # that they are not silently dropped.
         if event_data_class is KunaiEventData:
-            event_data.data = json.dumps(
-                json_dict.get("data"), sort_keys=True, separators=(",", ":")
-            )
+            data = json_dict.get("data")
+            if data is not None:
+                event_data.data = json.dumps(
+                    data, sort_keys=True, separators=(",", ":")
+                )
 
-        for attribute_name, path in {**self._COMMON_ATTRIBUTES, **attributes}.items():
-            setattr(event_data, attribute_name, self._GetValueByPath(json_dict, path))
+        for attribute_paths in (self._COMMON_ATTRIBUTES, attributes):
+            for attribute_name, path in attribute_paths.items():
+                value = self._GetValueByPath(json_dict, path)
+                setattr(event_data, attribute_name, value)
 
         corrupted = False
 
         for attribute_name, path in self._DATE_TIME_ATTRIBUTES.items():
             time_string = self._GetValueByPath(json_dict, path)
-            if not time_string or not hasattr(event_data, attribute_name):
+            if time_string is None or not hasattr(event_data, attribute_name):
+                continue
+
+            if not isinstance(time_string, str):
+                parser_mediator.ProduceWarning(
+                    f"Unable to parse ISO8601 string: {time_string!s} with error: "
+                    f"unsupported value type"
+                )
+                corrupted = True
                 continue
 
             try:
@@ -981,7 +988,7 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
                 setattr(event_data, attribute_name, date_time)
             except ValueError as exception:
                 parser_mediator.ProduceWarning(
-                    f"Unable to parse ISO8601 string: {time_string:s} with error: "
+                    f"Unable to parse ISO8601 string: {time_string!s} with error: "
                     f"{exception!s}"
                 )
                 corrupted = True
@@ -1003,7 +1010,8 @@ class KunaiJSONLPlugin(interface.JSONLPlugin):
         if not isinstance(json_dict.get("data"), dict):
             return False
 
-        return bool(self._GetValueByPath(json_dict, ("info", "utc_time")))
+        utc_time = self._GetValueByPath(json_dict, ("info", "utc_time"))
+        return isinstance(utc_time, str)
 
 
 jsonl_parser.JSONLParser.RegisterPlugin(KunaiJSONLPlugin)

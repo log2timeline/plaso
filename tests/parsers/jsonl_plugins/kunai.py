@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Tests for the JSON-L parser plugin for Kunai log files."""
 
+import json
+import os
 import unittest
 
+from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.path import factory as path_spec_factory
+
+from plaso.parsers import jsonl_parser
 from plaso.parsers.jsonl_plugins import kunai
 
+from tests import test_lib as shared_test_lib
 from tests.parsers.jsonl_plugins import test_lib
 
 
@@ -34,6 +41,9 @@ class KunaiJSONLPluginTest(test_lib.JSONLPluginTestCase):
         self.assertFalse(plugin.CheckRequiredFormat(json_dict))
 
         json_dict["data"] = {}
+        json_dict["info"]["utc_time"] = 1234
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
+
         del json_dict["info"]["utc_time"]
         self.assertFalse(plugin.CheckRequiredFormat(json_dict))
 
@@ -635,6 +645,97 @@ class KunaiJSONLPluginTest(test_lib.JSONLPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 29)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithMalformedRecords(self):
+        """Tests the Process function on records with unexpected values."""
+        parser = jsonl_parser.JSONLParser()
+        parser.EnablePlugins(["kunai"])
+
+        valid_time = "2026-09-29T19:05:01.654481038Z"
+        records = [
+            ("execve", valid_time),
+            ("execve", "not a date and time"),
+            ("execve", 1234),
+            (["execve"], valid_time),
+            ("execve", valid_time),
+        ]
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file_path = os.path.join(temp_directory, "malformed.jsonl")
+
+            with open(temp_file_path, "w", encoding="utf-8") as file_object:
+                for event_name, utc_time in records:
+                    json_dict = {
+                        "data": {},
+                        "info": {
+                            "event": {"source": "kunai", "name": event_name},
+                            "utc_time": utc_time,
+                        },
+                    }
+                    file_object.write(f"{json.dumps(json_dict):s}\n")
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_file_path
+            )
+            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 5)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
+
+        event_data_containers = list(
+            storage_writer.GetAttributeContainers("event_data")
+        )
+        corrupted_values = [
+            getattr(event_data, "_corrupted", False)
+            for event_data in event_data_containers
+        ]
+        self.assertEqual(corrupted_values, [False, True, True, False, False])
+
+        # An event name that is not a string results in a generic event.
+        self.assertEqual(event_data_containers[3].data_type, "kunai:event")
+        self.assertEqual(event_data_containers[4].data_type, "kunai:execve")
+
+    def testProcessWithoutData(self):
+        """Tests the Process function on a generic event without data."""
+        parser = jsonl_parser.JSONLParser()
+        parser.EnablePlugins(["kunai"])
+
+        json_dict = {
+            "data": {},
+            "info": {
+                "event": {"source": "kunai", "name": "exit"},
+                "utc_time": "2026-09-29T19:05:01.654481038Z",
+            },
+        }
+        lines = [json.dumps(json_dict)]
+        json_dict["data"] = None
+        lines.append(json.dumps(json_dict))
+        del json_dict["data"]
+        lines.append(json.dumps(json_dict))
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file_path = os.path.join(temp_directory, "without_data.jsonl")
+
+            with open(temp_file_path, "w", encoding="utf-8") as file_object:
+                file_object.write("\n".join(lines))
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_file_path
+            )
+            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+
+        data_values = [
+            event_data.data
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(data_values, ["{}", None, None])
 
 
 if __name__ == "__main__":
