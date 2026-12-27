@@ -6,6 +6,7 @@ import unittest
 from plaso.containers import artifacts
 from plaso.containers import events
 from plaso.filters import filters
+from plaso.filters import value_types
 from plaso.lib import definitions
 
 from tests import test_lib as shared_test_lib
@@ -202,6 +203,53 @@ class GenericBinaryOperatorTest(shared_test_lib.BaseTestCase):
         filter_object = filters.GenericBinaryOperator(arguments=["test_value", 1])
         self.assertIsNotNone(filter_object)
 
+    def testGetTimestampBounds(self):
+        """Tests the GetTimestampBounds function."""
+        date_time = value_types.DateTimeValueType(1608735600000000)
+
+        filter_object = filters.GreaterThanOperator(arguments=["timestamp", date_time])
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (1608735599999999, None))
+
+        filter_object = filters.LessEqualOperator(arguments=["timestamp", date_time])
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (None, 1608735600000001))
+
+        filter_object = filters.EqualsOperator(arguments=["timestamp", date_time])
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (1608735599999999, 1608735600000001))
+
+        filter_object.FlipBool()
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (None, None))
+
+        filter_object = filters.GreaterThanOperator(arguments=["test_value", date_time])
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (None, None))
+
+        filter_object = filters.NotEqualsOperator(arguments=["timestamp", date_time])
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (None, None))
+
+        lower_filter_object = filters.GreaterThanOperator(
+            arguments=["timestamp", date_time]
+        )
+        upper_filter_object = filters.LessThanOperator(
+            arguments=["timestamp", value_types.DateTimeValueType(1608822000000000)]
+        )
+
+        filter_object = filters.AndFilter(
+            arguments=[lower_filter_object, upper_filter_object]
+        )
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (1608735599999999, 1608822000000001))
+
+        filter_object = filters.OrFilter(
+            arguments=[lower_filter_object, upper_filter_object]
+        )
+        bounds = filter_object.GetTimestampBounds()
+        self.assertEqual(bounds, (None, None))
+
     def testGetValue(self):
         """Tests the _GetValue function."""
         event, event_data, _ = containers_test_lib.CreateEventFromValues(
@@ -343,6 +391,8 @@ class LessThanOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(20, 10)
         self.assertFalse(result)
 
+        self.assertFalse(filter_object._CompareValue("a", 10))
+
 
 class LessEqualOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the less equal operator."""
@@ -361,6 +411,8 @@ class LessEqualOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue(20, 10)
         self.assertFalse(result)
+
+        self.assertFalse(filter_object._CompareValue("a", 10))
 
 
 class GreaterThanOperatorTest(shared_test_lib.BaseTestCase):
@@ -381,6 +433,8 @@ class GreaterThanOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(20, 10)
         self.assertTrue(result)
 
+        self.assertFalse(filter_object._CompareValue("a", 10))
+
 
 class GreaterEqualOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the greater equal operator."""
@@ -399,6 +453,8 @@ class GreaterEqualOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue(20, 10)
         self.assertTrue(result)
+
+        self.assertFalse(filter_object._CompareValue("a", 10))
 
 
 class ContainsOperatorTest(shared_test_lib.BaseTestCase):
@@ -427,12 +483,26 @@ class ContainsOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(["first", "second"], "second")
         self.assertTrue(result)
 
+        result = filter_object._CompareValue(
+            ["Type: REG_SZ, Value: C:\\Temp\\app.exe"], "temp"
+        )
+        self.assertTrue(result)
+
+        result = filter_object._CompareValue(
+            ["Type: REG_SZ, Value: C:\\Windows\\app.exe"], "temp"
+        )
+        self.assertFalse(result)
+
         # Test values that cannot be compared.
         result = filter_object._CompareValue(10, "1")
         self.assertFalse(result)
 
         result = filter_object._CompareValue("Some Text", 1)
         self.assertFalse(result)
+
+        # InSet fallback for non-iterable filter_value.
+        in_set = filters.InSet(arguments=["first", "second"])
+        self.assertFalse(in_set._CompareValue("a", 123))
 
         # Test a path artifact.
         path_artifact = artifacts.PathArtifact(
@@ -533,6 +603,10 @@ class RegexpInsensitiveOperatorTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(ValueError):
             filters.RegexpInsensitive(arguments=["first", "["])
+
+        # Non-string regexp operand must raise ValueError instead of TypeError.
+        with self.assertRaises(ValueError):
+            filters.Regexp(arguments=["first", 1.5])
 
     def testCompareValue(self):
         """Tests the _CompareValue function."""

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the Discord message log parser."""
 
+import json
 import unittest
 
+from dfvfs.helpers import fake_file_system_builder
+
+from plaso.lib import errors
 from plaso.parsers import ios_discord
+
 from tests.parsers import test_lib
 
 
@@ -64,6 +69,102 @@ class DiscordParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseEdgeCasesAndErrors(self):
+        """Tests null/invalid timestamps and ParseFileObject error paths."""
+        parser = ios_discord.IOSDiscordParser()
+
+        def _MakeFileEntryAndObject(name, data):
+            builder = fake_file_system_builder.FakeFileSystemBuilder()
+            builder.AddFile(f"/{name:s}", data)
+            entry = builder.file_system.GetFileEntryByPath(f"/{name:s}")
+            return entry, entry.GetFileObject()
+
+        # Valid JSON with null timestamp and invalid ISO8601 timestamp.
+        messages = [
+            {
+                "attachments": [],
+                "author": {"id": "1", "username": "alice"},
+                "channel_id": "10",
+                "content": "no timestamp",
+                "timestamp": None,
+            },
+            {
+                "attachments": [],
+                "author": {"id": "2", "username": "bob"},
+                "channel_id": "10",
+                "content": "bad timestamp",
+                "timestamp": "not-a-timestamp",
+            },
+        ]
+        storage_writer = self._CreateStorageWriter()
+        file_entry, file_object = _MakeFileEntryAndObject(
+            "discord.json", json.dumps(messages).encode("utf-8")
+        )
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.sent_time)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertIsNone(event_data.sent_time)
+
+        # Missing opening "[{" raises WrongParser.
+        file_entry, file_object = _MakeFileEntryAndObject("bad.json", b"{}")
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        # Invalid UTF-8 raises WrongParser.
+        file_entry, file_object = _MakeFileEntryAndObject("bad_utf8.json", b"[{\xff}]")
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        # Invalid JSON raises WrongParser.
+        file_entry, file_object = _MakeFileEntryAndObject("bad_json.json", b"[{invalid")
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        # Non-string timestamp produces warning without crashing.
+        file_entry, file_object = _MakeFileEntryAndObject(
+            "bad_ts_type.json",
+            (
+                b'[{"attachments": [], "author": {}, "channel_id": "1", '
+                b'"content": "hi", "timestamp": 12345}]'
+            ),
+        )
+        ts_storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            ts_storage_writer, file_entry=file_entry
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+        self.assertEqual(
+            ts_storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Missing required Discord keys raises WrongParser.
+        file_entry, file_object = _MakeFileEntryAndObject(
+            "missing_keys.json", b'[{"a": 1}]'
+        )
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_object)
 
 
 if __name__ == "__main__":

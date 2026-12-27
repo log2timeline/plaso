@@ -52,14 +52,14 @@ class JSONLParser(interface.FileObjectParser):
             raise errors.WrongParser("Not a JSON-L file.")
 
         line = line.strip()
-        if not line or (line[0] != "{" and line[-1] != "}"):
+        if not line or line[0] != "{" or line[-1] != "}":
             raise errors.WrongParser(
                 "Not a JSON-L file, missing opening and closing braces."
             )
 
         try:
             json_dict = json.loads(line)
-        except json_decoder.JSONDecodeError:
+        except (RecursionError, json_decoder.JSONDecodeError):
             raise errors.WrongParser("Not a JSON-L file, unable to decode JSON.")
 
         if not json_dict:
