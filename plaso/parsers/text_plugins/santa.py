@@ -1,8 +1,8 @@
 """Text file parser plugin for Santa log files."""
 
 import pyparsing
-
 from dfdatetime import time_elements as dfdatetime_time_elements
+
 from plaso.containers import events
 from plaso.lib import errors
 from plaso.parsers import text_parser
@@ -119,8 +119,8 @@ class SantaFileSystemEventData(events.EventData):
           audit token. The version can be used to identify process identifier
           rollovers.
       ppid (str): parent process identifier for the executed process.
-      process_path (str): process file path.
       process (str): process name.
+      process_path (str): process file path.
       uid (str): user identifier associated with the executed process.
       username (str): username associated with the executed process.
     """
@@ -197,8 +197,6 @@ class SantaTextPlugin(interface.TextPlugin):
     _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
-
-    _SEPARATOR = pyparsing.Suppress("|")
 
     # Using CharsNotIn is more efficient than SkipTo('|'). Optional is needed
     # since CharsNotIn does not support a minimum of 0.

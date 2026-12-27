@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the NTFS metadata file parser."""
 
+import struct
+import types
 import unittest
+
+import pyfsntfs
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
@@ -304,6 +308,114 @@ class NTFSMFTParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testMFTErrorHandling(self):
+        """Tests error handling in NTFSMFTParser."""
+        parser = ntfs.NTFSMFTParser()
+        storage_writer = self._CreateStorageWriter()
+        fake_mediator_entry = types.SimpleNamespace(path_spec=None, name="$MFT")
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=fake_mediator_entry
+        )
+
+        def _MakeOverflowRaiser(message):
+            def _RaiseOverflow():
+                raise OverflowError(message)
+
+            return _RaiseOverflow
+
+        def _MakeOSErrorRaiser(message):
+            def _RaiseOSError(*unused_args):
+                raise OSError(message)
+
+            return _RaiseOSError
+
+        # OverflowError on all four timestamps in _ParseFileStatAttribute.
+        fake_entry = types.SimpleNamespace(
+            file_reference=1,
+            is_allocated=lambda: True,
+            get_symbolic_link_target=lambda: None,
+        )
+
+        bad_time_attr = types.SimpleNamespace(
+            attribute_type=parser._MFT_ATTRIBUTE_STANDARD_INFORMATION,
+            get_access_time_as_integer=_MakeOverflowRaiser("acc"),
+            get_creation_time_as_integer=_MakeOverflowRaiser("cre"),
+            get_entry_modification_time_as_integer=_MakeOverflowRaiser("em"),
+            get_modification_time_as_integer=_MakeOverflowRaiser("mod"),
+        )
+
+        parser._ParseFileStatAttribute(parser_mediator, fake_entry, bad_time_attr, [])
+
+        # Invalid UUIDs in _ParseObjectIDAttribute.
+        bad_obj_id = TestMFTAttribute(0x00000040, "invalid-uuid", "invalid-birth-uuid")
+        parser._ParseObjectIDAttribute(parser_mediator, TestMFTEntry(1), bad_obj_id)
+
+        # _ParseMFTEntry: OSError on get_attribute, empty path_hint -> "\\",
+        # and OSError when parsing standard_information_attribute.
+        fn_attr = types.SimpleNamespace(
+            attribute_type=parser._MFT_ATTRIBUTE_FILE_NAME,
+            file_attribute_flags=0,
+            name="test",
+            parent_file_reference=5,
+            name_space=1,
+            get_access_time_as_integer=lambda: 0,
+            get_creation_time_as_integer=lambda: 0,
+            get_entry_modification_time_as_integer=lambda: 0,
+            get_modification_time_as_integer=lambda: 0,
+        )
+
+        si_attr = types.SimpleNamespace(
+            attribute_type=parser._MFT_ATTRIBUTE_STANDARD_INFORMATION,
+            get_access_time_as_integer=_MakeOSErrorRaiser("si error"),
+        )
+
+        attributes = [OSError("attr error"), fn_attr, si_attr]
+
+        def _GetAttribute(index):
+            result = attributes[index]
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        mft_entry = types.SimpleNamespace(
+            file_reference=2,
+            is_allocated=lambda: True,
+            get_symbolic_link_target=lambda: None,
+            number_of_attributes=3,
+            get_attribute=_GetAttribute,
+            get_path_hint=lambda unused_index: "",
+        )
+
+        parser._ParseMFTEntry(parser_mediator, mft_entry)
+
+        # ParseFileObject when opening fails.
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("MFT", b"not an mft")
+        )
+
+        # ParseFileObject when get_file_entry raises OSError.
+        fake_mft_file = types.SimpleNamespace(
+            open_file_object=lambda unused_file_object: None,
+            number_of_file_entries=1,
+            get_file_entry=_MakeOSErrorRaiser("bad entry"),
+            close=lambda: None,
+        )
+
+        def _FakeMFTMetadataFile():
+            return fake_mft_file
+
+        original_mft_metadata_file = pyfsntfs.mft_metadata_file
+        pyfsntfs.mft_metadata_file = _FakeMFTMetadataFile
+        try:
+            parser.ParseFileObject(parser_mediator, self._CreateFileObject("MFT", b""))
+        finally:
+            pyfsntfs.mft_metadata_file = original_mft_metadata_file
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 10)
+
 
 class NTFSUsnJrnlParser(test_lib.ParserTestCase):
     """Tests for NTFS $UsnJrnl metadata file parser."""
@@ -359,6 +471,67 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testUsnJrnlErrorHandling(self):
+        """Tests error handling in NTFSUsnJrnlParser."""
+        parser = ntfs.NTFSUsnJrnlParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # pylint: disable=protected-access
+        self.assertIsNone(parser._GetDateTime(0))
+
+        # Empty journal handle returns immediately.
+        parser._ParseUSNChangeJournal(parser_mediator, None)
+
+        # Truncated USN record and unsupported V3 record produce warnings and
+        # continue to subsequent valid V2 records.
+        usn_v3_record = struct.pack("<IHH", 76, 3, 0) + b"\x00" * 68
+        usn_record_data = (
+            struct.pack(
+                "<IHHQQQQIIIIHH",
+                62,
+                2,
+                0,
+                1,
+                5,
+                10,
+                0,
+                0x100,
+                0,
+                0,
+                0x20,
+                2,
+                60,
+            )
+            + b"\x00\xd8"
+        )
+        usn_records = iter([b"short", usn_v3_record, usn_record_data, b""])
+        offsets = iter([5, 81, 143])
+        mixed_journal = types.SimpleNamespace(
+            read_usn_record=lambda: next(usn_records),
+            get_offset=lambda: next(offsets),
+        )
+        parser._ParseUSNChangeJournal(parser_mediator, mixed_journal)
+
+        # ParseFileObject with invalid volume produces warning.
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("UsnJrnl", b"not ntfs")
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        # Offset must point to the start of the 62-byte record (143 - 62 = 81).
+        self.assertEqual(event_data.offset, 81)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 4)
 
 
 if __name__ == "__main__":

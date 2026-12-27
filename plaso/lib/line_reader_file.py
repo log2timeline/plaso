@@ -11,9 +11,6 @@ class BinaryLineReader:
       end_of_line (bytes): byte sequence that separates lines from each other.
     """
 
-    # The size of the lines buffer.
-    _LINES_BUFFER_SIZE = 1024 * 1024
-
     # The maximum allowed size of the read buffer.
     MAXIMUM_READ_BUFFER_SIZE = 16 * 1024 * 1024
 
@@ -28,7 +25,6 @@ class BinaryLineReader:
         self._file_object = file_object
         self._file_object_size = file_object.get_size()
         self.end_of_line = end_of_line
-        self._end_of_line_length = len(self.end_of_line)
         self._lines = []
         self._lines_buffer = b""
         self._lines_buffer_offset = 0
@@ -87,29 +83,41 @@ class BinaryLineReader:
                 f"{self.MAXIMUM_READ_BUFFER_SIZE:d}"
             )
 
-        if not self._lines:
-            if self._lines_buffer_offset >= self._file_object_size:
+        if size == 0:
+            return b""
+
+        while not self._lines:
+            if (
+                not self._lines_buffer
+                and self._lines_buffer_offset >= self._file_object_size
+            ):
                 return b""
 
+            if self._lines_buffer_offset >= self._file_object_size:
+                break
+
             read_size = size
-            if not read_size:
+            if read_size is None:
                 read_size = self.MAXIMUM_READ_BUFFER_SIZE
 
             if self._lines_buffer_offset + read_size > self._file_object_size:
-                size = self._file_object_size - self._lines_buffer_offset
+                read_size = self._file_object_size - self._lines_buffer_offset
 
             self._file_object.seek(self._lines_buffer_offset, os.SEEK_SET)
             read_buffer = self._file_object.read(read_size)
+            if not read_buffer:
+                break
 
             self._lines_buffer_offset += len(read_buffer)
 
-            self._lines = read_buffer.split(self.end_of_line)
             if self._lines_buffer:
-                self._lines[0] = b"".join([self._lines_buffer, self._lines[0]])
+                read_buffer = b"".join([self._lines_buffer, read_buffer])
                 self._lines_buffer = b""
 
-            if read_buffer[self._end_of_line_length :] != self.end_of_line:
-                self._lines_buffer = self._lines.pop()
+            self._lines = read_buffer.split(self.end_of_line)
+
+            # The last element is empty or an incomplete line.
+            self._lines_buffer = self._lines.pop()
 
             for index, line in enumerate(self._lines):
                 self._lines[index] = b"".join([line, self.end_of_line])
@@ -125,11 +133,18 @@ class BinaryLineReader:
             # operation for a deque but linear in the number of lines for a list.
             self._lines = collections.deque(self._lines)
 
-        if not self._lines:
-            line = self._lines_buffer
-            self._lines_buffer = b""
+            if size is not None:
+                break
 
-        elif not size or size >= len(self._lines[0]):
+        if not self._lines:
+            if size is not None and len(self._lines_buffer) > size:
+                line = self._lines_buffer[:size]
+                self._lines_buffer = self._lines_buffer[size:]
+            else:
+                line = self._lines_buffer
+                self._lines_buffer = b""
+
+        elif size is None or size >= len(self._lines[0]):
             line = self._lines.popleft()
 
         else:
@@ -207,11 +222,11 @@ class BinaryDSVReader:
         Yields:
           list(bytes): lines of encoded bytes.
         """
-        for line in self._line_reader.readlines():
+        for line in self._line_reader:
             fields = line.split(self._delimiter)
 
-            # Strip off the end-of-line indicator, to match Python 2 CSV
-            # library behavior.
-            fields[-1] = fields[-1].strip(self._line_reader.end_of_line)
+            # Remove a single trailing end-of-line indicator, to match Python 2
+            # CSV library behavior without stripping interior characters.
+            fields[-1] = fields[-1].removesuffix(self._line_reader.end_of_line)
 
             yield fields

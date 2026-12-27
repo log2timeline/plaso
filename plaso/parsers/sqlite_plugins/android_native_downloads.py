@@ -40,11 +40,11 @@ class AndroidNativeDownloadsEventData(events.EventData):
           date and time of downloaded file.
       notification_package (str): Package name associated with notification
           of a running download.
+      saved_to (str): Path to the downloaded file on disk.
       status (int): Holds one of the STATUS_* constants.
           If an error occurred, this holds the HTTP Status Error Code (RFC 2616),
           otherwise it holds one of the ERROR_* constants.
           If the download is paused, this holds one of the PAUSED_* constants.
-      saved_to (str): Path to the downloaded file on disk.
       title (str): Title of the download.
       total_bytes (int): Total size of the download in bytes.
       ui_visibility (int): Flags that control if the download is displayed by the
