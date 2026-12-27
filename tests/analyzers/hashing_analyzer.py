@@ -3,9 +3,9 @@
 
 import unittest
 
-from plaso.containers import analyzer_result
 from plaso.analyzers import hashing_analyzer
 from plaso.analyzers.hashers import manager
+from plaso.containers import analyzer_result
 
 from tests import test_lib as shared_test_lib
 from tests.analyzers.hashers import manager as manager_test

@@ -1,8 +1,8 @@
 """Text parser plugin for PowerShell transcript log files."""
 
 import copy
-import pyparsing
 
+import pyparsing
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events
@@ -139,10 +139,14 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
 
     # TODO: handle footer with end time.
 
+    _MAXIMUM_COMMAND_HISTORY_SIZE = 1024 * 1024
+
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
         self._command_history = []
+        self._command_history_size = 0
+        self._command_history_truncated = False
         self._event_data = None
         self._in_command_history = False
 
@@ -209,6 +213,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         )
 
         date_time_structure = self._GetStringValueFromStructure(structure, "date_time")
+        if not date_time_structure:
+            raise errors.ParseError("Missing date time.")
 
         try:
             time_elements_structure = self._DATE_TIME.parse_string(date_time_structure)
@@ -221,6 +227,24 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         self._in_command_history = True
 
         text_reader.SkipAhead(end)
+
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._in_command_history and self._event_data and self._command_history:
+            event_data = copy.deepcopy(self._event_data)
+            event_data.commands = "; ".join(self._command_history)
+            parser_mediator.ProduceEventData(event_data)
+
+        self._command_history = []
+        self._command_history_size = 0
+        self._command_history_truncated = False
+        self._event_data = None
+        self._in_command_history = False
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
@@ -240,7 +264,30 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                     structure, "message_body"
                 )
                 if message_body:
-                    self._command_history.append(message_body)
+                    remaining = (
+                        self._MAXIMUM_COMMAND_HISTORY_SIZE - self._command_history_size
+                    )
+                    if remaining <= 0:
+                        if not self._command_history_truncated:
+                            parser_mediator.ProduceWarning(
+                                f"Command history exceeds maximum size of "
+                                f"{self._MAXIMUM_COMMAND_HISTORY_SIZE:d} characters; "
+                                f"truncating."
+                            )
+                            self._command_history_truncated = True
+                    elif len(message_body) > remaining:
+                        self._command_history.append(message_body[:remaining])
+                        self._command_history_size = self._MAXIMUM_COMMAND_HISTORY_SIZE
+                        if not self._command_history_truncated:
+                            parser_mediator.ProduceWarning(
+                                f"Command history exceeds maximum size of "
+                                f"{self._MAXIMUM_COMMAND_HISTORY_SIZE:d} characters; "
+                                f"truncating."
+                            )
+                            self._command_history_truncated = True
+                    else:
+                        self._command_history.append(message_body)
+                        self._command_history_size += len(message_body)
 
             elif key == "separator_line":
                 event_data = copy.deepcopy(self._event_data)
@@ -250,6 +297,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 parser_mediator.ProduceEventData(event_data)
 
                 self._command_history = []
+                self._command_history_size = 0
+                self._command_history_truncated = False
                 self._in_command_history = False
 
         else:
@@ -257,7 +306,7 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 message_body = self._GetStringValueFromStructure(
                     structure, "message_body"
                 )
-                if ":" in message_body:
+                if message_body and ":" in message_body:
                     date_time_structure = message_body.rsplit(":", maxsplit=1)[
                         -1
                     ].strip()
