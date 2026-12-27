@@ -415,8 +415,8 @@ class OutputModuleOptions:
             help=(
                 "time zone of date and time values written to the output, if supported "
                 'by the output format. Use "list" to see a list of available time '
-                "zones. Output formats that support an output time zone are: dynamic "
-                "and l2t_csv."
+                "zones. Output formats that support an output time zone are: dynamic, "
+                "l2tcsv, l2ttln, tln and xlsx."
             ),
         )
 
