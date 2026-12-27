@@ -746,6 +746,18 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.ParseError):
             parser.Parse("a is 1 | b is 2")
 
+    def testParseNegativeNumericLiterals(self):
+        """Tests Parse supports negative integers, floats, and DATETIME values."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("longitude < -122.5 and offset == -42")
+        event_filter = expression.Compile()
+        self.assertIsInstance(event_filter, filters.AndFilter)
+
+        dt_expression = parser.Parse("timestamp < DATETIME(-1000000)")
+        dt_filter = dt_expression.Compile()
+        self.assertIsInstance(dt_filter, filters.LessThanOperator)
+
 
 if __name__ == "__main__":
     unittest.main()

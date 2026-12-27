@@ -3,6 +3,8 @@
 import heapq
 import os
 
+import yaml
+
 from plaso.containers import events
 from plaso.engine import processing_status
 from plaso.lib import bufferlib
@@ -396,11 +398,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     ) in time_slice_buffer.Flush():
                         event_tag_in_buffer = None
                         if not resolve_event_tag:
-                            event_identifier = event_in_buffer.GetIdentifier()
-                            event_tag_in_buffer = (
-                                storage_reader.GetEventTagByEventIdentifier(
-                                    event_identifier
-                                )
+                            event_tag_in_buffer = self._GetEventTag(
+                                storage_reader, event_in_buffer
                             )
 
                         self._ExportEvent(
@@ -619,10 +618,15 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 output_mediator_object.ReadMessageFormattersFromFile(
                     custom_formatters_path, override_existing=True
                 )
-            except KeyError as exception:
+            except (
+                KeyError,
+                OSError,
+                errors.ParseError,
+                yaml.YAMLError,
+            ) as exception:
                 raise errors.BadConfigOption(
-                    f"Unable to read custrom message formatters from file: "
-                    f"{formatters_file:s} with error: {exception!s}"
+                    f"Unable to read custom message formatters from file: "
+                    f"{custom_formatters_path:s} with error: {exception!s}"
                 )
 
     def _UpdateForemanProcessStatus(self):
@@ -699,7 +703,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     "parser_count"
                 )
             }
-            total_number_of_events = parsers_counter["total"]
+            total_number_of_events = parsers_counter.get("total", 0)
 
         self._events_status.total_number_of_events = total_number_of_events
 

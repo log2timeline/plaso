@@ -4,6 +4,8 @@ For documentation on the TLN format see:
   https://forensics.wiki/tln
 """
 
+import collections
+
 from plaso.output import formatting_helper
 from plaso.output import manager
 from plaso.output import shared_dsv
@@ -107,7 +109,70 @@ class TLNFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
     # pylint: enable=unused-argument
 
 
-class TLNOutputModule(shared_dsv.DSVOutputModule):
+class _TLNFieldValues(collections.OrderedDict):
+    """TLN field values with an associated canonical event timestamp.
+
+    Attributes:
+      timestamp (int): canonical event timestamp in POSIX microseconds or None
+          if not available.
+    """
+
+    def __init__(self, field_values=None, timestamp=None):
+        """Initializes TLN field values.
+
+        Args:
+          field_values (Optional[dict[str, str]]): output field values per name.
+          timestamp (Optional[int]): canonical event timestamp in POSIX
+              microseconds.
+        """
+        if field_values is None:
+            super().__init__()
+        else:
+            super().__init__(field_values)
+        self.timestamp = timestamp
+
+
+class _SharedTLNOutputModule(shared_dsv.DSVOutputModule):
+    """Shared functionality for TLN output modules."""
+
+    def _GetPrimarySortKey(self, field_values):
+        """Retrieves the primary sort key for flushing the sorted strings heap.
+
+        Args:
+          field_values (dict[str, str]): output field values per name.
+
+        Returns:
+          object: canonical event timestamp or formatted time field value.
+        """
+        timestamp = getattr(field_values, "timestamp", None)
+        if timestamp is not None:
+            return timestamp
+
+        return super()._GetPrimarySortKey(field_values)
+
+    def GetFieldValues(
+        self, output_mediator, event, event_data, event_data_stream, event_tag
+    ):
+        """Retrieves the output field values.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          event (EventObject): event.
+          event_data (EventData): event data.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag.
+
+        Returns:
+          dict[str, str]: output field values per name.
+        """
+        field_values = super().GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, event_tag
+        )
+        return _TLNFieldValues(field_values, timestamp=event.timestamp)
+
+
+class TLNOutputModule(_SharedTLNOutputModule):
     """Output module for the TLN format.
 
     TLN defines 5 | separated fields, namely:
@@ -133,11 +198,12 @@ class TLNOutputModule(shared_dsv.DSVOutputModule):
             self._FIELD_NAMES,
             delimiter="|",
             header=self._HEADER,
+            neutralize_formulas=False,
             quote_fields=False,
         )
 
 
-class L2TTLNOutputModule(shared_dsv.DSVOutputModule):
+class L2TTLNOutputModule(_SharedTLNOutputModule):
     """Output module for the log2timeline extended variant of the TLN format.
 
     l2tTLN is an extended variant of TLN introduced log2timeline.pl 0.65.
@@ -167,6 +233,7 @@ class L2TTLNOutputModule(shared_dsv.DSVOutputModule):
             self._FIELD_NAMES,
             delimiter="|",
             header=self._HEADER,
+            neutralize_formulas=False,
             quote_fields=False,
         )
 
