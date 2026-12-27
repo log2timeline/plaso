@@ -280,7 +280,9 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             )
             return None, False
 
-        date_time_string = registry_value.GetDataAsObject()
+        date_time_string = self._GetValueDataAsObject(
+            parser_mediator, key_path, registry_value.name, registry_value
+        )
         if not date_time_string:
             parser_mediator.ProduceWarning(
                 f"missing {registry_value.name:s} value data in key: {key_path:s}"
@@ -353,7 +355,9 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             if "0000" in file_reference_key.name:
                 # A NTFS file reference is a combination of MFT entry and sequence
                 # number.
-                sequence_number, mft_entry = file_reference_key.name.split("0000")
+                sequence_number, mft_entry = file_reference_key.name.split(
+                    "0000", maxsplit=1
+                )
                 mft_entry = int(mft_entry, 16)
                 sequence_number = int(sequence_number, 16)
                 event_data.file_reference = f"{mft_entry:d}-{sequence_number:d}"

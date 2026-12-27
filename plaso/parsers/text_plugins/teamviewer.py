@@ -236,6 +236,7 @@ class TeamViewerApplicationLogTextPlugin(interface.TextPluginWithLineContinuatio
             date_time = dfdatetime_time_elements.TimeElementsInMilliseconds(
                 time_elements_tuple=time_elements_tuple
             )
+            date_time.is_local_time = True
             return date_time
 
         except (IndexError, TypeError, ValueError) as exception:

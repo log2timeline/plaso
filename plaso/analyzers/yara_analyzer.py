@@ -45,7 +45,12 @@ class YaraAnalyzer(interface.BaseAnalyzer):
             return
 
         try:
-            self._matches = self._rules.match(data=data, timeout=self._MATCH_TIMEOUT)
+            matches = self._rules.match(data=data, timeout=self._MATCH_TIMEOUT)
+            existing_rules = {match.rule for match in self._matches}
+            for match in matches:
+                if match.rule not in existing_rules:
+                    existing_rules.add(match.rule)
+                    self._matches.append(match)
 
         except _YaraTimeoutError:
             logger.error(

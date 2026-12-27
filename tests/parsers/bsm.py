@@ -283,7 +283,8 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         )
 
         socket_ex_v6 = types.SimpleNamespace(
-            socket_domain=10,
+            socket_domain=30,
+            net_type=16,
             local_ip_address=[0] * 15 + [1],
             remote_ip_address=[0] * 15 + [2],
             local_port=1234,
@@ -292,6 +293,28 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         formatted_socket_ex = parser._FormatSocketExToken(socket_ex_v6)
         self.assertTrue(formatted_socket_ex["from"].endswith("0001"))
         self.assertTrue(formatted_socket_ex["to"].endswith("0002"))
+
+        socket_ex_v4 = types.SimpleNamespace(
+            socket_domain=2,
+            net_type=4,
+            local_ip_address=[10, 0, 0, 1],
+            remote_ip_address=[10, 0, 0, 2],
+            local_port=1234,
+            remote_port=443,
+        )
+        formatted_socket_ex_v4 = parser._FormatSocketExToken(socket_ex_v4)
+        self.assertEqual(formatted_socket_ex_v4["from"], "10.0.0.1")
+        self.assertEqual(formatted_socket_ex_v4["to"], "10.0.0.2")
+
+        socket_ex_unknown = types.SimpleNamespace(
+            socket_domain=2,
+            net_type=99,
+            local_ip_address=[],
+            remote_ip_address=[],
+            local_port=0,
+            remote_port=0,
+        )
+        self.assertIsNone(parser._FormatSocketExToken(socket_ex_unknown))
 
         sockinet32 = types.SimpleNamespace(
             socket_family=2, local_port=80, local_ip_address=[10, 0, 0, 1]

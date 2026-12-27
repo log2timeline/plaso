@@ -2081,6 +2081,7 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
 
         Raises:
           OSError: if the file is already opened.
+          ParseError: if the file object cannot be opened.
         """
         if self._file_object:
             raise OSError("File already opened")
@@ -2088,6 +2089,9 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
         self._file_entry = file_entry
 
         file_object = file_entry.GetFileObject()
+        if not file_object:
+            raise errors.ParseError("Unable to open file object.")
+
         opened = False
         try:
             self.ReadFileObject(file_object)
