@@ -211,7 +211,7 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
 
     def testGetPluginsInDependencyOrder(self):
         """Tests the _GetPluginsInDependencyOrder function."""
-        first_plugin = TestKnowledgeBasePreprocessorPlugin(["Third", "Missing"])
+        first_plugin = TestKnowledgeBasePreprocessorPlugin(["Third"])
         second_plugin = TestKnowledgeBasePreprocessorPlugin([])
         third_plugin = TestKnowledgeBasePreprocessorPlugin(["Second"])
 
@@ -225,15 +225,49 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(ordered_plugins, [second_plugin, third_plugin, first_plugin])
 
+        # Test with a dependency that cannot be resolved.
+        first_plugin = TestKnowledgeBasePreprocessorPlugin(["Missing", "Second"])
+
+        plugins_per_name = {"first": first_plugin, "second": second_plugin}
+        with self.assertLogs("preprocessors", level="WARNING") as log_context:
+            ordered_plugins = (
+                manager.PreprocessPluginsManager._GetPluginsInDependencyOrder(
+                    plugins_per_name
+                )
+            )
+        self.assertEqual(ordered_plugins, [second_plugin, first_plugin])
+        self.assertEqual(len(log_context.output), 1)
+        self.assertIn("Unable to resolve dependency: Missing", log_context.output[0])
+
         # Test with a circular dependency.
         first_plugin = TestKnowledgeBasePreprocessorPlugin(["Second"])
         second_plugin = TestKnowledgeBasePreprocessorPlugin(["First"])
 
         plugins_per_name = {"first": first_plugin, "second": second_plugin}
-        ordered_plugins = manager.PreprocessPluginsManager._GetPluginsInDependencyOrder(
-            plugins_per_name
-        )
+        with self.assertLogs("preprocessors", level="WARNING") as log_context:
+            ordered_plugins = (
+                manager.PreprocessPluginsManager._GetPluginsInDependencyOrder(
+                    plugins_per_name
+                )
+            )
         self.assertEqual(ordered_plugins, [second_plugin, first_plugin])
+        self.assertEqual(len(log_context.output), 1)
+        self.assertIn("circular dependency", log_context.output[0])
+
+    def testGetPluginsInDependencyOrderWithRegisteredPlugins(self):
+        """Tests the dependencies of the registered plugins can be resolved."""
+        for plugins_per_name in (
+            manager.PreprocessPluginsManager._file_system_plugins,
+            manager.PreprocessPluginsManager._knowledge_base_plugins,
+            manager.PreprocessPluginsManager._windows_registry_plugins,
+        ):
+            with self.assertNoLogs("preprocessors", level="WARNING"):
+                ordered_plugins = (
+                    manager.PreprocessPluginsManager._GetPluginsInDependencyOrder(
+                        plugins_per_name
+                    )
+                )
+            self.assertEqual(len(ordered_plugins), len(plugins_per_name))
 
     def testGetPluginsInDependencyOrderWithWindowsRegistryPlugins(self):
         """Tests the _GetPluginsInDependencyOrder function with Windows plugins."""

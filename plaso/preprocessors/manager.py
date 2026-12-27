@@ -159,10 +159,15 @@ class PreprocessPluginsManager:
 
         pending_names.add(name)
         for dependency in sorted(preprocess_plugin.DEPENDENCIES):
-            dependency = dependency.lower()
-            if dependency in plugins_per_name:
+            lookup_name = dependency.lower()
+            if lookup_name in plugins_per_name:
                 cls._AddPluginInDependencyOrder(
-                    dependency, plugins_per_name, ordered_plugins, pending_names
+                    lookup_name, plugins_per_name, ordered_plugins, pending_names
+                )
+            else:
+                logger.warning(
+                    f"Unable to resolve dependency: {dependency:s} of preprocessor "
+                    f"plugin: {name:s}"
                 )
 
         pending_names.remove(name)
@@ -173,9 +178,9 @@ class PreprocessPluginsManager:
     def _GetPluginsInDependencyOrder(cls, plugins_per_name):
         """Retrieves preprocess plugins ordered to run after their dependencies.
 
-        Dependencies are only resolved within the given preprocess plugins, other
-        dependencies are ignored. Otherwise the order of the given preprocess plugins
-        is preserved.
+        Dependencies are only resolved within the given preprocess plugins, for other
+        dependencies a warning is logged. Otherwise the order of the given preprocess
+        plugins is preserved.
 
         Args:
           plugins_per_name (dict[str, object]): preprocess plugins per name.

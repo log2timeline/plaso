@@ -19,8 +19,10 @@ class ArtifactPreprocessorPlugin:
 
     Attributes:
       DEPENDENCIES (frozenset[str]): names of the preprocessor plugins that need to
-          run before this plugin, where the name of a plugin is its artifact
-          definition name or class name.
+          run before this plugin. The name of a plugin is its
+          ARTIFACT_DEFINITION_NAME if set, otherwise its class name. Dependencies
+          are only resolved within the plugins of the same collection phase, which
+          is either file system, Windows Registry or knowledge base.
     """
 
     ARTIFACT_DEFINITION_NAME = None
@@ -361,8 +363,9 @@ class KnowledgeBasePreprocessorPlugin:
 
     Attributes:
       DEPENDENCIES (frozenset[str]): names of the preprocessor plugins that need to
-          run before this plugin, where the name of a plugin is its artifact
-          definition name or class name.
+          run before this plugin. The name of a knowledge base plugin is its class
+          name. Dependencies are only resolved within the plugins of the same
+          collection phase, hence other knowledge base plugins.
     """
 
     DEPENDENCIES = frozenset()
