@@ -21,11 +21,11 @@ class WindowsTimeZonesHelperTest(shared_test_lib.BaseTestCase):
                 time_zone_info, msg=f"{windows_name:s} -> {iana_name:s}"
             )
 
-        # typos:enable
+        # typos:disable
         self.assertEqual(
             time_zones.WINDOWS_TIME_ZONES["FLE Standard Time"], "Europe/Kyiv"
         )
-        # typos:disable
+        # typos:enable
         self.assertEqual(
             time_zones.WINDOWS_TIME_ZONES["India Standard Time"], "Asia/Kolkata"
         )
