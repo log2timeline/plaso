@@ -339,7 +339,7 @@ class BodyfileParser(interface.FileObjectParser):
 
         try:
             line = line_reader.readline()
-        except UnicodeDecodeError as exception:
+        except (OSError, UnicodeDecodeError) as exception:
             raise errors.WrongParser(
                 f"unable to read line: {line_number:d} with error: {exception!s}"
             )
@@ -366,11 +366,19 @@ class BodyfileParser(interface.FileObjectParser):
 
             try:
                 line = line_reader.readline()
-            except UnicodeDecodeError as exception:
+            except (OSError, UnicodeDecodeError) as exception:
+                if first_line:
+                    raise errors.WrongParser(
+                        f"unable to read line: {line_number:d} with error: "
+                        f"{exception!s}"
+                    )
                 parser_mediator.ProduceWarning(
                     f"unable to read line: {line_number:d} with error: {exception!s}"
                 )
                 break
+
+        if first_line:
+            raise errors.WrongParser("no valid bodyfile lines found.")
 
 
 manager.ParsersManager.RegisterParser(BodyfileParser)

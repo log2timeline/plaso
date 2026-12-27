@@ -40,7 +40,6 @@ class Session(interface.AttributeContainer):
     CONTAINER_TYPE = "session"
 
     SCHEMA = {
-        "file_entropy": "str",
         "aborted": "bool",
         "artifact_filters": "List[str]",
         "command_line_arguments": "str",

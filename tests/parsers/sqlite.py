@@ -112,10 +112,10 @@ class SQLiteCacheTest(test_lib.ParserTestCase):
         cursor = connection.cursor()
         cursor.execute("CREATE TABLE test (key TEXT, val1 TEXT, val2 INTEGER)")
 
-        # Empty result set.
+        # Empty result set caches an empty mapping so callers do not re-query.
         cursor.execute("SELECT key, val1, val2 FROM test")
         cache.CacheQueryResults(cursor, "empty_results", "key", ["val1", "val2"])
-        self.assertFalse(hasattr(cache, "empty_results"))
+        self.assertEqual(cache.GetResults("empty_results"), {})
 
         # Populated result set.
         cursor.execute("INSERT INTO test VALUES ('k1', 'a', 1), ('k2', 'b', 2)")
@@ -416,6 +416,37 @@ class SQLiteDatabaseTest(test_lib.ParserTestCase):
                 os.remove(temp_db_path)
             if os.path.exists(temp_wal_path):
                 os.remove(temp_wal_path)
+
+    def testOpenWithMissingVirtualTableModule(self):
+        """Tests that a virtual table with an unknown module does not abort Open."""
+        with tempfile.TemporaryDirectory() as temp_directory:
+            db_path = os.path.join(temp_directory, "vtab.sqlite")
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute("CREATE TABLE regular (id INTEGER, name TEXT)")
+                connection.execute("INSERT INTO regular VALUES (1, 'ok')")
+                connection.execute("PRAGMA writable_schema = ON")
+                connection.execute(
+                    "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) "
+                    "VALUES ('table', 'broken_vtab', 'broken_vtab', 0, "
+                    "'CREATE VIRTUAL TABLE broken_vtab USING missing_vtab_mod(a)')"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            database = sqlite.SQLiteDatabase("vtab.sqlite")
+            try:
+                with open(db_path, "rb") as file_object:
+                    database.Open(file_object)
+
+                self.assertIn("regular", database.tables)
+                self.assertEqual(
+                    set(database.columns_per_table["regular"]), {"id", "name"}
+                )
+                self.assertEqual(database.columns_per_table["broken_vtab"], [])
+            finally:
+                database.Close()
 
 
 class SQLiteParserTest(test_lib.ParserTestCase):
