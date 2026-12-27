@@ -1,5 +1,7 @@
 """Analysis plugin to look up file hashes in bloom database."""
 
+import struct
+
 import flor  # pylint: disable=import-error
 
 from plaso.analysis import hash_tagging
@@ -77,18 +79,23 @@ class BloomAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         """
         bloom_filter = self._bloom_filter_object
         if not bloom_filter:
-            logger.debug(f"Opening bloom database file: {self._bloom_database_path:s}.")
-
-            if not flor:
-                logger.warning("Missing optional dependency: flor")
+            if not self._bloom_database_path:
                 return None
+
+            logger.debug(f"Opening bloom database file: {self._bloom_database_path:s}.")
 
             try:
                 bloom_filter = flor.BloomFilter()
                 with open(self._bloom_database_path, "rb") as file_object:
                     bloom_filter.read(file_object)
 
-            except OSError as exception:
+            except (
+                AssertionError,
+                EOFError,
+                OSError,
+                ValueError,
+                struct.error,
+            ) as exception:
                 bloom_filter = None
                 logger.warning(
                     (

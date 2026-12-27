@@ -70,7 +70,9 @@ class WinRegTimezonePlugin(interface.WindowsRegistryPlugin):
             if not registry_value:
                 continue
 
-            value = registry_value.GetDataAsObject()
+            value = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
             if value is not None:
                 configuration.append(f"{registry_value.name:s}: {value!s}")
 

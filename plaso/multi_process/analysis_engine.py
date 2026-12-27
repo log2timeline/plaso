@@ -344,6 +344,11 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         self._UpdateProcessingStatus(pid, process_status, used_memory)
 
+        for worker_status in self._processing_status.workers_status:
+            if worker_status.pid == pid:
+                status_indicator = worker_status.status
+                break
+
         if status_indicator in definitions.ERROR_STATUS_INDICATORS:
             logger.error(
                 f"Process {process.name:s} (PID: {pid:d}) is not functioning "
@@ -476,7 +481,7 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     f"{process.pid:d}) with error: {exception!s}"
                 )
             )
-            process.terminate()
+            self._TerminateProcess(process)
             output_event_queue = self._event_queues.pop(process_name, None)
             if output_event_queue:
                 output_event_queue.Close(abort=True)
@@ -497,11 +502,16 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         if abort:
             # Signal all the processes to abort.
             self._AbortTerminate()
-
-        # Wake the processes to make sure that they are not blocking
-        # waiting for the queue new items.
-        for event_queue in self._event_queues.values():
-            event_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+        else:
+            # Wake the processes to make sure that they are not blocking
+            # waiting for new queue items.
+            for event_queue in self._event_queues.values():
+                try:
+                    event_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+                except errors.QueueFull:
+                    logger.warning(
+                        f"Unable to push abort onto full queue: {event_queue.name:s}."
+                    )
 
         # Try waiting for the processes to exit normally.
         self._AbortJoin(timeout=self._PROCESS_JOIN_TIMEOUT)

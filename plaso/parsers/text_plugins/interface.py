@@ -214,14 +214,15 @@ class TextPlugin(plugins.BasePlugin):
 
             consecutive_line_failures = 0
 
-            try:
-                # TODO: use a callback per key.
-                self._ParseRecord(parser_mediator, key, structure)
+            if key != "_line_continuation" or structure:
+                try:
+                    # TODO: use a callback per key.
+                    self._ParseRecord(parser_mediator, key, structure)
 
-            except errors.ParseError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to parse record: {key:s} with error: {exception!s}"
-                )
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse record: {key:s} with error: {exception!s}"
+                    )
 
             text_reader.SkipAhead(end)
 
@@ -413,6 +414,63 @@ class TextPlugin(plugins.BasePlugin):
 
         return structure
 
+    def ScoreText(self, text):
+        """Scores how well the plugin's line grammar matches a text sample.
+
+        Args:
+          text (str): decoded text sample.
+
+        Returns:
+          tuple[int, int, int]: number of matched records, number of failed
+              lines, and number of matched characters.
+        """
+        if not text or not self._pyparsing_grammar:
+            return 0, 0, 0
+
+        lines = text
+        matched_records = 0
+        failed_lines = 0
+        matched_characters = 0
+        consecutive_line_failures = 0
+
+        while lines:
+            if consecutive_line_failures > self._MAXIMUM_CONSECUTIVE_LINE_FAILURES:
+                break
+
+            try:
+                key, _, _, end = self._ParseString(lines)
+            except errors.ParseError:
+                newline_offset = lines.find("\n")
+                if newline_offset == -1:
+                    line = lines
+                    lines = ""
+                else:
+                    line = lines[:newline_offset]
+                    lines = lines[newline_offset + 1 :]
+
+                if not line.strip():
+                    continue
+
+                failed_lines += 1
+                consecutive_line_failures += 1
+                continue
+
+            if end <= 0:
+                newline_offset = lines.find("\n")
+                if newline_offset == -1:
+                    break
+                lines = lines[newline_offset + 1 :]
+                continue
+
+            if key != "_line_continuation":
+                consecutive_line_failures = 0
+                matched_records += 1
+                matched_characters += end
+
+            lines = lines[end:]
+
+        return matched_records, failed_lines, matched_characters
+
     @abc.abstractmethod
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the plugin.
@@ -486,10 +544,47 @@ class TextPluginWithLineContinuation(TextPlugin):
 
     # pylint: disable=abstract-method
 
+    _MAXIMUM_CONTINUATION_SIZE = 1024 * 1024
+
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
+        self._continuation_size = 0
+        self._continuation_truncated = False
         self._last_string_match = None
+
+    def _TruncateContinuation(self, continuation_string):
+        """Caps accumulated continuation text per record to bound memory usage.
+
+        Args:
+          continuation_string (str): continuation text chunk.
+
+        Returns:
+          str: continuation text to pass to _ParseRecord, or empty string if the
+              maximum continuation size has been reached.
+        """
+        remaining = self._MAXIMUM_CONTINUATION_SIZE - self._continuation_size
+        if remaining <= 0:
+            if not self._continuation_truncated and self._parser_mediator:
+                self._parser_mediator.ProduceWarning(
+                    f"Line continuation exceeds maximum size of "
+                    f"{self._MAXIMUM_CONTINUATION_SIZE:d} characters; truncating."
+                )
+            self._continuation_truncated = True
+            return ""
+
+        if len(continuation_string) > remaining:
+            self._continuation_size = self._MAXIMUM_CONTINUATION_SIZE
+            if not self._continuation_truncated and self._parser_mediator:
+                self._parser_mediator.ProduceWarning(
+                    f"Line continuation exceeds maximum size of "
+                    f"{self._MAXIMUM_CONTINUATION_SIZE:d} characters; truncating."
+                )
+            self._continuation_truncated = True
+            return continuation_string[:remaining]
+
+        self._continuation_size += len(continuation_string)
+        return continuation_string
 
     def Process(self, parser_mediator, file_object=None, **kwargs):
         """Extracts events from a text log file.
@@ -499,11 +594,42 @@ class TextPluginWithLineContinuation(TextPlugin):
               other components, such as storage and dfVFS.
           file_object (Optional[dfvfs.FileIO]): a file-like object.
         """
+        self._continuation_size = 0
+        self._continuation_truncated = False
         self._last_string_match = None
         try:
             super().Process(parser_mediator, file_object=file_object, **kwargs)
         finally:
+            self._continuation_size = 0
+            self._continuation_truncated = False
             self._last_string_match = None
+
+    def ScoreText(self, text):
+        """Scores how well the plugin's line grammar matches a text sample.
+
+        Args:
+          text (str): decoded text sample.
+
+        Returns:
+          tuple[int, int, int]: number of matched records, number of failed
+              lines, and number of matched characters.
+        """
+        saved_state = (
+            self._continuation_size,
+            self._continuation_truncated,
+            self._last_string_match,
+        )
+        self._continuation_size = 0
+        self._continuation_truncated = False
+        self._last_string_match = None
+        try:
+            return super().ScoreText(text)
+        finally:
+            (
+                self._continuation_size,
+                self._continuation_truncated,
+                self._last_string_match,
+            ) = saved_state
 
     def _ParseString(self, string):
         """Parses a string for known grammar.
@@ -521,6 +647,8 @@ class TextPluginWithLineContinuation(TextPlugin):
         if self._last_string_match:
             last_string_match = self._last_string_match
             self._last_string_match = None
+            self._continuation_size = 0
+            self._continuation_truncated = False
             return last_string_match
 
         try:
@@ -536,7 +664,18 @@ class TextPluginWithLineContinuation(TextPlugin):
             raise errors.ParseError(exception)
 
         if not structure:
-            return "_line_continuation", string, 0, len(string)
+            end_offset = len(string)
+            if end_offset >= text_parser.EncodedTextReader.BUFFER_SIZE:
+                last_newline = string.rfind("\n") + 1
+                if (
+                    0 < last_newline < end_offset
+                    and end_offset - last_newline
+                    < text_parser.EncodedTextReader.BUFFER_SIZE
+                ):
+                    end_offset = last_newline
+
+            continuation = self._TruncateContinuation(string[:end_offset])
+            return "_line_continuation", continuation, 0, end_offset
 
         # Unwrap the line structure and retrieve its name (key).
         keys = list(structure.keys())
@@ -544,7 +683,10 @@ class TextPluginWithLineContinuation(TextPlugin):
             raise errors.ParseError("Missing key of line structructure.")
 
         if start == 0:
+            self._continuation_size = 0
+            self._continuation_truncated = False
             return keys[0], structure[0], start, end
 
         self._last_string_match = (keys[0], structure[0], 0, end - start)
-        return "_line_continuation", string[:start], 0, start
+        continuation = self._TruncateContinuation(string[:start])
+        return "_line_continuation", continuation, 0, start

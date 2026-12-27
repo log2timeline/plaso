@@ -242,7 +242,12 @@ class AutomaticDestinationsOLECFPlugin(
                 continue
 
             if item.name == "DestList":
-                self.ParseDestList(parser_mediator, item)
+                try:
+                    self.ParseDestList(parser_mediator, item)
+                except (OSError, errors.WrongParser) as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse DestList stream with error: {exception!s}"
+                    )
 
             elif self._RE_LNK_ITEM_NAME.match(item.name):
                 display_name = parser_mediator.GetDisplayName()
@@ -256,6 +261,11 @@ class AutomaticDestinationsOLECFPlugin(
                     item.seek(0, os.SEEK_SET)
                     self._WINLNK_PARSER.ParseFileLNKFile(
                         parser_mediator, item, display_name
+                    )
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse LNK stream: {item.name:s} with error: "
+                        f"{exception!s}"
                     )
                 finally:
                     parser_mediator.PopFromParserChain()
