@@ -99,6 +99,44 @@ class SafariCookieParserTest(test_lib.ParserTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
         )
 
+        # One malformed record in a page does not drop subsequent valid records.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Valid record (size 48+strings).
+        url = b"example.com\x00"
+        name = b"sid\x00"
+        path = b"/\x00"
+        value = b"123\x00"
+        strings = url + name + path + value
+        valid_record_size = 48 + len(strings)
+        valid_record = (
+            struct.pack(
+                "<IIIIIIIIdd",
+                valid_record_size,
+                0,
+                0,
+                0,
+                48,
+                48 + len(url),
+                48 + len(url) + len(name),
+                48 + len(url) + len(name) + len(path),
+                400000000.0,
+                390000000.0,
+            )
+            + strings
+        )
+        # Page header: signature(4) + num_records(4) + 2 offsets(8) + footer(4) = 20.
+        # Record 0 at offset 9999 (out of bounds -> ParseError), record 1 at offset 20.
+        page_data = struct.pack("<IIIII", 0x00000100, 2, 9999, 20, 0) + valid_record
+        cookie_file = b"cook" + struct.pack(">II", 1, len(page_data)) + page_data
+        parser.ParseFileObject(parser_mediator, _SizedBytesIO(cookie_file))
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

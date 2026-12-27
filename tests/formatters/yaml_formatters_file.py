@@ -210,6 +210,64 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
                 formatter, [{"input_attribute": "in", "output_attribute": "out"}]
             )
 
+        # Malformed formatter definitions raise ParseError instead of AttributeError.
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(["not", "a", "dict"])
+
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(
+                {
+                    "type": "basic",
+                    "data_type": "test:type",
+                    "message": ["not", "a", "string"],
+                    "short_message": "ok",
+                    "short_source": "TST",
+                    "source": "Test",
+                }
+            )
+
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(
+                {
+                    "type": "conditional",
+                    "data_type": "test:type",
+                    "message": "not a list",
+                    "short_message": ["ok"],
+                    "short_source": "TST",
+                    "source": "Test",
+                }
+            )
+
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(
+                {
+                    "type": "basic",
+                    "data_type": "test:type",
+                    "message": "ok",
+                    "short_message": "ok",
+                    "short_source": "TST",
+                    "source": "Test",
+                    "boolean_helpers": "not a list",
+                }
+            )
+
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadBooleanHelpers(formatter, ["not a dict"])
+
+        # Empty (None) helper sections are ignored gracefully.
+        formatter_with_none_helpers = test_formatters_file._ReadFormatterDefinition(
+            {
+                "type": "basic",
+                "data_type": "test:type",
+                "message": "ok",
+                "short_message": "ok",
+                "short_source": "TST",
+                "source": "Test",
+                "custom_helpers": None,
+            }
+        )
+        self.assertIsNotNone(formatter_with_none_helpers)
+
     def testReadFromFileObject(self):
         """Tests the _ReadFromFileObject function."""
         test_file_path = self._GetTestFilePath(["formatters", "format_test.yaml"])

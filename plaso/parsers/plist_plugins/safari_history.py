@@ -93,7 +93,11 @@ class SafariHistoryPlugin(interface.PlistPlugin):
             )
             return
 
-        for history_entry in match.get("WebHistoryDates") or []:
+        web_history_dates = match.get("WebHistoryDates")
+        if not isinstance(web_history_dates, list):
+            return
+
+        for history_entry in web_history_dates:
             if not isinstance(history_entry, dict):
                 continue
             display_title = history_entry.get("displayTitle")
