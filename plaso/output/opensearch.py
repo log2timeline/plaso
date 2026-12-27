@@ -29,7 +29,7 @@ class OpenSearchOutputModule(shared_opensearch.SharedOpenSearchOutputModule):
         self._event_documents.append(field_values)
         self._number_of_buffered_events += 1
 
-        if self._number_of_buffered_events > self._flush_interval:
+        if self._number_of_buffered_events >= self._flush_interval:
             self._FlushEvents()
 
     def WriteHeader(self, output_mediator):

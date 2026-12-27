@@ -279,6 +279,9 @@ class WinRecyclerInfo2Parser(
         file_size = file_object.get_size()
 
         while file_offset < file_size:
+            if parser_mediator.abort:
+                break
+
             try:
                 self._ParseInfo2Record(
                     parser_mediator, file_object, file_offset, file_entry_size
@@ -288,7 +291,8 @@ class WinRecyclerInfo2Parser(
                     f"unable to parse INFO2 record at offset: 0x{file_offset:08x} "
                     f"with error: {exception!s}"
                 )
-                break
+                if file_size - file_offset < file_entry_size:
+                    break
             file_offset += file_entry_size
 
 
