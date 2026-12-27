@@ -27,13 +27,15 @@ class TaggingFile:
               filter objects per label.
 
         Raises:
-          TaggingFileError: if a filter expression cannot be compiled.
+          TaggingFileError: if a rule is not attached to a label, a label is
+              invalid or has no rules, or a filter expression cannot be
+              compiled.
         """
         rules_per_label = {}
 
         label_name = None
         with io.open(self._path, "r", encoding="utf-8") as tagging_file:
-            for line in tagging_file.readlines():
+            for line_number, line in enumerate(tagging_file.readlines(), start=1):
                 line = line.rstrip()
 
                 stripped_line = line.lstrip()
@@ -50,6 +52,12 @@ class TaggingFile:
 
                 elif label_name:
                     rules_per_label[label_name].append(stripped_line)
+
+                else:
+                    raise errors.TaggingFileError(
+                        f"Rule on line: {line_number:d} not attached to a label: "
+                        f"{stripped_line:s}"
+                    )
 
         event_tag = events.EventTag()
         filter_objects_per_label = {}

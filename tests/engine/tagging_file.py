@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the tagging file."""
 
+import os
+import tempfile
 import unittest
 
 from plaso.engine import tagging_file
@@ -43,6 +45,33 @@ class TaggingFileTestCase(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.TaggingFileError):
             tag_file.GetEventTaggingRules()
+
+    def testGetEventTaggingRulesRuleWithoutLabel(self):
+        """Tests GetEventTaggingRules raises TaggingFileError on unattached rule."""
+        test_file_path = self._GetTestFilePath(
+            ["tagging_file", "rule_without_label.txt"]
+        )
+        self._SkipIfPathNotExists(test_file_path)
+
+        tag_file = tagging_file.TaggingFile(test_file_path)
+
+        with self.assertRaises(errors.TaggingFileError):
+            tag_file.GetEventTaggingRules()
+
+        with tempfile.TemporaryDirectory() as temp_directory:
+            temp_file_path = os.path.join(temp_directory, "rule_after_blank.txt")
+            with open(temp_file_path, "w", encoding="utf-8") as file_object:
+                file_object.write(
+                    "application_execution\n"
+                    "  data_type is 'windows:prefetch'\n"
+                    "\n"
+                    "  data_type is 'windows:lnk:link'\n"
+                )
+
+            tag_file = tagging_file.TaggingFile(temp_file_path)
+
+            with self.assertRaises(errors.TaggingFileError):
+                tag_file.GetEventTaggingRules()
 
     def testValidate(self):
         """Tests the Validate function."""
