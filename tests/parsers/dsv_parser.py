@@ -237,6 +237,29 @@ class DSVParserTest(test_lib.ParserTestCase):
         self.assertEqual(len(parser.rows[0]["password"]), parser._SAMPLE_DATA_SIZE)
         self.assertEqual(len(parser.verified_rows), 1)
 
+    def testParseFileObjectWithUTF16UnalignedNewlineBytes(self):
+        """Tests ParseFileObject with UTF-16-LE characters containing 0x0a00."""
+        parser = TestDSVParser()
+        parser._encoding = None
+        storage_writer = self._CreateStorageWriter()
+        test_file_entry = self._GetTestFileEntry(["password.csv"])
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=test_file_entry
+        )
+
+        # U+0A41 (0x41 0x0a) followed by U+4200 (0x00 0x42) contains the
+        # UTF-16-LE newline sequence (0x0a 0x00) at an unaligned odd offset.
+        content = "place,user,password\nbank,\u0a41\u4200,superrich\n"
+        test_file_object = self._CreateFileObject(
+            "utf16le.csv", b"".join([b"\xff\xfe", content.encode("utf-16-le")])
+        )
+        parser.ParseFileObject(parser_mediator, test_file_object)
+
+        self.assertEqual(len(parser.rows), 1)
+        self.assertEqual(parser.rows[0]["place"], "bank")
+        self.assertEqual(parser.rows[0]["user"], "\u0a41\u4200")
+        self.assertEqual(parser.rows[0]["password"], "superrich")
+
     def testReadCompleteLinesInSampleData(self):
         """Tests the _ReadCompleteLinesInSampleData function."""
         parser = TestDSVParser()
@@ -254,6 +277,12 @@ class DSVParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(next(sample_line_reader), "place,user\n")
         with self.assertRaises(UnicodeDecodeError):
+            next(sample_line_reader)
+
+        sample_line_reader = parser._ReadCompleteLinesInSampleData(
+            "place,user\nbank,joesmith\n".encode("utf-16-le"), "utf-16-le"
+        )
+        with self.assertRaises(dsv_parser._InsufficientSampleDataError):
             next(sample_line_reader)
 
     def testHasExpectedLineLength(self):
@@ -358,6 +387,13 @@ class DSVParserTest(test_lib.ParserTestCase):
             parser._ReadSampleData(test_file_object), "utf-8"
         )
         self.assertIsNone(result)
+
+        # Multi-byte and BOM-emitting encodings fall back to the line reader.
+        for encoding in ("utf-16", "utf-16-le", "utf-16-be", "utf-32-le", "utf-8-sig"):
+            result = parser._HasExpectedLineLengthInSampleData(
+                "place,user,password\n".encode(encoding), encoding
+            )
+            self.assertIsNone(result)
 
 
 if __name__ == "__main__":
