@@ -66,6 +66,20 @@ Test argument parser.
 
         self.assertEqual(test_tool._data_location, expected_data_location)
 
+        # When sys.prefix == "/usr" and no data path exists, raise BadConfigOption.
+        original_exists = os.path.exists
+        original_prefix = data_location.sys.prefix
+        os.path.exists = lambda unused_path: False
+        data_location.sys.prefix = "/usr"
+        try:
+            with self.assertRaises(errors.BadConfigOption):
+                data_location.DataLocationArgumentsHelper.ParseOptions(
+                    options, test_tool
+                )
+        finally:
+            os.path.exists = original_exists
+            data_location.sys.prefix = original_prefix
+
 
 if __name__ == "__main__":
     unittest.main()

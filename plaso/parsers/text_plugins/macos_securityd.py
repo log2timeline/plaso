@@ -107,7 +107,7 @@ class MacOSSecuritydLogTextPlugin(
         _DATE_TIME.set_results_name("date_time")
         + pyparsing.Suppress("--- last message repeated")
         + _INTEGER.set_results_name("times")
-        + pyparsing.Suppress("time ---")
+        + pyparsing.Regex(r"times? ---").suppress()
         + _END_OF_LINE
     )
 

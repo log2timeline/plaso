@@ -277,12 +277,16 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
         xml_root = ElementTree.fromstring(xml_data)
 
         property_files = []
+        seen_paths = set()
         for xml_element in xml_root.iter():
             type_attribute = xml_element.get("Type")
             if "properties" in repr(type_attribute):
                 target_attribute = xml_element.get("Target")
                 if target_attribute:
-                    property_files.append(target_attribute)
+                    normalized_target = target_attribute.lstrip("/")
+                    if normalized_target and normalized_target not in seen_paths:
+                        seen_paths.add(normalized_target)
+                        property_files.append(normalized_target)
 
         return property_files
 
@@ -343,10 +347,17 @@ class OpenXMLPlugin(interface.CompoundZIPPlugin):
 
         corrupted = False
         metadata = {}
+        total_xml_size = 0
 
         for path in property_files:
             try:
                 xml_data = self._ReadZIPFileMember(zip_file, path)
+                total_xml_size += len(xml_data)
+                if total_xml_size > self._MAXIMUM_XML_FILE_SIZE:
+                    raise ValueError(
+                        f"Total XML properties size exceeds maximum size of "
+                        f"{self._MAXIMUM_XML_FILE_SIZE:d} bytes"
+                    )
                 properties, properties_corrupted = self._ParsePropertiesXMLFile(
                     parser_mediator, xml_data
                 )
