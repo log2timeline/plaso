@@ -458,6 +458,9 @@ class OutputMediator:
         """
         self._caches_profiler = caches_profiler
 
+        if self._winevt_resources_helper:
+            self._winevt_resources_helper.SetCachesProfiler(caches_profiler)
+
     def SetPreferredLanguageIdentifier(self, language_tag):
         """Sets the preferred language identifier.
 

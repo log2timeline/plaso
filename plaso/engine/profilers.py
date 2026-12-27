@@ -95,7 +95,8 @@ class CachesProfiler(SampleFileProfiler):
 
     The number of cache hits and misses are counted per cache. A sample with the
     cumulative counts of a cache is written every sample rate number of lookups of that
-    cache and when the profiler is stopped.
+    cache and, if there were lookups since the last sample, when the profiler is
+    stopped.
     """
 
     _FILENAME_PREFIX = "caches"
@@ -178,11 +179,12 @@ class CachesProfiler(SampleFileProfiler):
 
     def Stop(self):
         """Stops the profiler."""
-        cache_names = set(self._number_of_hits.keys())
-        cache_names.update(self._number_of_misses.keys())
+        for cache_name, number_of_hits in sorted(self._number_of_hits.items()):
+            number_of_lookups = number_of_hits + self._number_of_misses[cache_name]
 
-        for cache_name in sorted(cache_names):
-            self._WriteSample(cache_name)
+            # Do not write a sample that was already written for the last lookup.
+            if not self._sample_rate or number_of_lookups % self._sample_rate != 0:
+                self._WriteSample(cache_name)
 
         super().Stop()
 

@@ -505,11 +505,16 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
             winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
             self.assertIs(winevt_resources_helper._caches_profiler, caches_profiler)
 
+            # Test that an existing Windows EventLog resources helper is updated.
             output_mediator.SetCachesProfiler(None)
             self.assertIsNone(output_mediator._caches_profiler)
-
-            winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
             self.assertIsNone(winevt_resources_helper._caches_profiler)
+
+            output_mediator.SetCachesProfiler(caches_profiler)
+            self.assertIs(winevt_resources_helper._caches_profiler, caches_profiler)
+            self.assertIs(
+                output_mediator.GetWinevtResourcesHelper(), winevt_resources_helper
+            )
 
         finally:
             storage_writer.Close()

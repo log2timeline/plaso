@@ -92,6 +92,40 @@ class CachesProfilerTest(shared_test_lib.BaseTestCase):
             ],
         )
 
+    def testStop(self):
+        """Tests the Stop function."""
+        profiling_configuration = configurations.ProfilingConfiguration()
+
+        # Test that the last sample is not written twice.
+        for sample_rate, expected_samples in (
+            (0, [["test_cache", "3", "1"]]),
+            (2, [["test_cache", "1", "1"], ["test_cache", "3", "1"]]),
+            (3, [["test_cache", "2", "1"], ["test_cache", "3", "1"]]),
+            (4, [["test_cache", "3", "1"]]),
+        ):
+            profiling_configuration.sample_rate = sample_rate
+
+            with shared_test_lib.TempDirectory() as temp_directory:
+                profiling_configuration.directory = temp_directory
+
+                test_profiler = profilers.CachesProfiler(
+                    "test", profiling_configuration
+                )
+                test_profiler.Start()
+
+                test_profiler.SampleMiss("test_cache")
+                for _ in range(3):
+                    test_profiler.SampleHit("test_cache")
+
+                test_profiler.Stop()
+
+                sample_file_path = os.path.join(temp_directory, "caches-test.csv.gz")
+                with gzip.open(sample_file_path, "rt", encoding="utf-8") as file_object:
+                    lines = file_object.read().splitlines()
+
+            samples = [line.split("\t")[1:] for line in lines[1:]]
+            self.assertEqual(samples, expected_samples)
+
 
 class CPUTimeProfilerTest(shared_test_lib.BaseTestCase):
     """Tests for the CPU time profiler."""

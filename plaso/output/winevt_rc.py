@@ -412,7 +412,7 @@ class WinevtResourcesHelper:
 
         elif message_string:
             lookup_keys = [
-                (identifier, message_identifier, event_version)
+                (lookup_type, identifier, message_identifier, event_version)
                 for identifier in (provider_identifier, log_source)
                 if identifier
             ]
@@ -449,8 +449,8 @@ class WinevtResourcesHelper:
               or None if not available.
         """
         lookup_keys = (
-            (provider_identifier, message_identifier, event_version),
-            (log_source, message_identifier, event_version),
+            (lookup_type, provider_identifier, message_identifier, event_version),
+            (lookup_type, log_source, message_identifier, event_version),
             (
                 lookup_type,
                 provider_identifier,
@@ -1152,3 +1152,12 @@ class WinevtResourcesHelper:
         )
 
         return message_string
+
+    def SetCachesProfiler(self, caches_profiler):
+        """Sets the caches profiler.
+
+        Args:
+          caches_profiler (CachesProfiler): caches profiler or None to disable
+              caches profiling.
+        """
+        self._caches_profiler = caches_profiler

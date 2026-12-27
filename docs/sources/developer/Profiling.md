@@ -34,9 +34,10 @@ Name | Name of the cache
 Hits | Cumulative number of cache hits
 Misses | Cumulative number of cache misses
 
-A sample is written every sample rate number of lookups of a cache and for
-every cache when profiling stops. The sample rate can be set with
-`--profiling-sample-rate`. The last sample of a cache contains its totals.
+A sample is written every sample rate number of lookups of a cache and, if there
+were lookups since the last sample, when profiling stops. The sample rate can be
+set with `--profiling-sample-rate`. The last sample of a cache contains its
+totals.
 
 The following caches are profiled:
 
