@@ -1,15 +1,15 @@
 """Parser for Microsoft Defender MpEngineDb (mpenginedb.db) files.
 
-The Microsoft Defender antimalware engine keeps a SQLite database, also known as
-the MetaVault, in:
+The Microsoft Defender antimalware engine keeps a SQLite database, also known as the
+MetaVault, in:
 
-  C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db
+C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db
 
-Every page of the database, and of its Write-Ahead Log (WAL) file, is encrypted
-with RC4 using a fixed 256 byte key that is stored in mpengine.dll. The key is
-restarted for every page and the first 16 bytes of the SQLite header are
-encrypted separately from the bytes following offset 24. The WAL checksums are
-calculated over the encrypted page data.
+Every page of the database, and of its Write-Ahead Log (WAL) file, is encrypted with RC4
+using a fixed 256 byte key that is stored in mpengine.dll. The key is restarted for
+every page and the first 16 bytes of the SQLite header are encrypted separately from the
+bytes following offset 24. The WAL checksums are calculated over the encrypted page
+data.
 """
 
 import io
@@ -20,10 +20,12 @@ import sqlite3
 import struct
 
 from dfdatetime import filetime as dfdatetime_filetime
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 
 from plaso.containers import events
 from plaso.lib import errors
+from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import manager
 from plaso.parsers import sqlite
@@ -172,8 +174,6 @@ class MpEngineDbParser(interface.FileEntryParser):
     NAME = "mpenginedb"
     DATA_FORMAT = "Microsoft Defender MpEngineDb (mpenginedb.db) file"
 
-    FILTERS = frozenset([interface.FileNameFileEntryFilter("mpenginedb.db")])
-
     # The 256 byte RC4 key of Microsoft Defender antimalware engine builds
     # 1.1.25080.5 and 1.1.26100.4, stored in mpengine.dll.
     _RC4_KEY = bytes.fromhex(
@@ -187,7 +187,9 @@ class MpEngineDbParser(interface.FileEntryParser):
         "a495676b8398db2f35d3c1b9ced52636f2765e1a95cb7ca4c3ddabddbff38253"
     )
 
-    _SQLITE_SIGNATURE = b"SQLite format 3\x00"
+    # The first 16 bytes of the SQLite header, "SQLite format 3\x00", encrypted
+    # with the RC4 key.
+    _ENCRYPTED_SIGNATURE = bytes.fromhex("5bfc4cf1e798fe0ead8bfca6f5dacf90")
 
     _MAXIMUM_FILE_SIZE = 512 * 1024 * 1024
 
@@ -251,19 +253,21 @@ class MpEngineDbParser(interface.FileEntryParser):
         if len(database_data) < 100:
             raise errors.WrongParser("File too small to be a SQLite database")
 
+        if not database_data.startswith(self._ENCRYPTED_SIGNATURE):
+            raise errors.WrongParser(
+                "Unsupported database, not encrypted with a known key"
+            )
+
         page_size = struct.unpack(">H", database_data[16:18])[0]
         if page_size == 1:
             page_size = 65536
         if page_size not in self._VALID_PAGE_SIZES:
             raise errors.WrongParser(f"Unsupported page size: {page_size:d}")
 
-        key_stream = self._GetKeyStream(page_size)
+        if len(database_data) < page_size:
+            raise errors.WrongParser("File too small to contain a database page")
 
-        header_data = self._XorData(database_data[:16], key_stream[:16])
-        if header_data != self._SQLITE_SIGNATURE:
-            raise errors.WrongParser(
-                "Unsupported database, not encrypted with a known key"
-            )
+        key_stream = self._GetKeyStream(page_size)
 
         number_of_pages = len(database_data) // page_size
         pages = {}
@@ -283,19 +287,15 @@ class MpEngineDbParser(interface.FileEntryParser):
             if wal_database_size:
                 database_size = wal_database_size
 
-        empty_page = bytes(page_size)
-        decrypted_data = bytearray(
-            b"".join(
-                pages.get(index, empty_page) for index in range(1, database_size + 1)
-            )
-        )
-
         # Reset the file format write and read versions, from WAL to legacy, since
         # the WAL has been applied.
-        decrypted_data[18] = 1
-        decrypted_data[19] = 1
+        first_page = pages[1]
+        pages[1] = first_page[:18] + b"\x01\x01" + first_page[20:]
 
-        return bytes(decrypted_data)
+        empty_page = bytes(page_size)
+        return b"".join(
+            pages.get(index, empty_page) for index in range(1, database_size + 1)
+        )
 
     def _ApplyWriteAheadLog(self, wal_data, page_size, key_stream, pages):
         """Applies the committed frames of a WAL to decrypted pages.
@@ -356,6 +356,10 @@ class MpEngineDbParser(interface.FileEntryParser):
             )
             sum1, sum2 = self._CalculateWalChecksum(frame_data, sum1, sum2, big_endian)
             if (sum1, sum2) != (frame_sum1, frame_sum2):
+                break
+
+            # Ignore a commit that exceeds the maximum supported database size.
+            if commit_size * page_size > self._MAXIMUM_FILE_SIZE:
                 break
 
             pending_pages[page_number] = frame_data
@@ -442,10 +446,11 @@ class MpEngineDbParser(interface.FileEntryParser):
 
         return bytes(key_stream)
 
-    def _OpenWriteAheadLog(self, file_entry):
+    def _OpenWriteAheadLog(self, parser_mediator, file_entry):
         """Opens the WAL file that belongs to a database file entry.
 
         Args:
+          parser_mediator (ParserMediator): parser mediator.
           file_entry (dfvfs.FileEntry): file entry of the database.
 
         Returns:
@@ -462,18 +467,32 @@ class MpEngineDbParser(interface.FileEntryParser):
             parent=path_spec.parent,
             location=f"{location}-wal",
         )
-        wal_file_entry = file_system.GetFileEntryByPathSpec(wal_path_spec)
-        if not wal_file_entry:
-            return None
+        try:
+            wal_file_entry = file_system.GetFileEntryByPathSpec(wal_path_spec)
+            if not wal_file_entry:
+                return None
 
-        wal_file_object = wal_file_entry.GetFileObject()
-        if not wal_file_object:
-            return None
+            wal_file_object = wal_file_entry.GetFileObject()
+            if not wal_file_object:
+                return None
 
-        if wal_file_object.get_size() > self._MAXIMUM_FILE_SIZE:
-            return None
+            try:
+                wal_file_size = wal_file_object.get_size()
+                if wal_file_size > self._MAXIMUM_FILE_SIZE:
+                    parser_mediator.ProduceWarning(
+                        f"ignored WAL file with size: {wal_file_size:d} too large"
+                    )
+                    return None
 
-        return self._CopyFileObjectToBytes(wal_file_object)
+                return self._CopyFileObjectToBytes(wal_file_object)
+            finally:
+                wal_file_object.close()
+
+        except (OSError, dfvfs_errors.BackEndError) as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to read WAL file with error: {exception!s}"
+            )
+            return None
 
     def _ParseAttributePersistContext(self, parser_mediator, database):
         """Parses the AttributePersistContext table.
@@ -682,14 +701,11 @@ class MpEngineDbParser(interface.FileEntryParser):
             return
 
         try:
-            rows = database.Query(query).fetchall()
+            yield from database.Query(query)
         except sqlite3.DatabaseError as exception:
             parser_mediator.ProduceWarning(
                 f"unable to query table: {table_name:s} with error: {exception!s}"
             )
-            return
-
-        yield from rows
 
     def _XorData(self, data, key_stream):
         """Exclusive ORs data with the start of a key stream.
@@ -705,6 +721,17 @@ class MpEngineDbParser(interface.FileEntryParser):
         value = int.from_bytes(data, "big") ^ int.from_bytes(key_stream[:size], "big")
         return value.to_bytes(size, "big")
 
+    @classmethod
+    def GetFormatSpecification(cls):
+        """Retrieves the format specification.
+
+        Returns:
+          FormatSpecification: format specification.
+        """
+        format_specification = specification.FormatSpecification(cls.NAME)
+        format_specification.AddNewSignature(cls._ENCRYPTED_SIGNATURE, offset=0)
+        return format_specification
+
     def ParseFileEntry(self, parser_mediator, file_entry):
         """Parses a Microsoft Defender MpEngineDb file entry.
 
@@ -719,16 +746,19 @@ class MpEngineDbParser(interface.FileEntryParser):
         if not file_object:
             raise errors.WrongParser("Unable to open file")
 
-        file_size = file_object.get_size()
-        if file_size == 0:
-            return
+        try:
+            file_size = file_object.get_size()
+            if file_size == 0:
+                return
 
-        if file_size > self._MAXIMUM_FILE_SIZE:
-            raise errors.WrongParser(f"File size: {file_size:d} too large")
+            if file_size > self._MAXIMUM_FILE_SIZE:
+                raise errors.WrongParser(f"File size: {file_size:d} too large")
 
-        database_data = self._CopyFileObjectToBytes(file_object)
-        wal_data = self._OpenWriteAheadLog(file_entry)
+            database_data = self._CopyFileObjectToBytes(file_object)
+        finally:
+            file_object.close()
 
+        wal_data = self._OpenWriteAheadLog(parser_mediator, file_entry)
         decrypted_data = self._DecryptDatabase(database_data, wal_data)
 
         database = sqlite.SQLiteDatabase(

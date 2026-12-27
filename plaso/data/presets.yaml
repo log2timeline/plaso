@@ -178,6 +178,7 @@ parsers:
 - custom_destinations
 - esedb/file_history
 - esedb/user_access_logging
+- mpenginedb
 - olecf/olecf_automatic_destinations
 - recycle_bin
 - text/powershell_transcript

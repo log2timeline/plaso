@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Microsoft Defender MpEngineDb (mpenginedb.db) parser."""
 
+import io
 import os
 import sqlite3
 import struct
@@ -16,17 +17,82 @@ from plaso.parsers import mpenginedb
 from tests.parsers import test_lib
 
 
+class _TestFileObject(io.BytesIO):
+    """Test file-like object."""
+
+    def __init__(self, data, error_message=None, size=None):
+        """Initializes a test file-like object.
+
+        Args:
+          data (bytes): data.
+          error_message (Optional[str]): message of the error to raise on read,
+              where None represents no error.
+          size (Optional[int]): reported size, where None represents the size of
+              the data.
+        """
+        super().__init__(data)
+        self._error_message = error_message
+        self._size = len(data) if size is None else size
+
+    # pylint: disable=invalid-name
+
+    def get_size(self):
+        """Retrieves the size."""
+        return self._size
+
+    def read(self, size=-1):
+        """Reads data."""
+        if self._error_message:
+            raise OSError(self._error_message)
+
+        return super().read(size)
+
+
+class _TestFileSystem:
+    """Test file system."""
+
+    type_indicator = dfvfs_definitions.TYPE_INDICATOR_FAKE
+
+    def __init__(self, file_entry):
+        """Initializes a test file system.
+
+        Args:
+          file_entry (_TestFileEntry): file entry.
+        """
+        super().__init__()
+        self._file_entry = file_entry
+
+    def GetFileEntryByPathSpec(self, unused_path_spec):
+        """Retrieves the file entry."""
+        return self._file_entry
+
+
 class _TestFileEntry:
     """Test file entry."""
 
-    def __init__(self, name):
+    name = "mpenginedb.db"
+
+    def __init__(self, file_object, file_system=None):
         """Initializes a test file entry.
 
         Args:
-          name (str): name of the file entry.
+          file_object (_TestFileObject): file-like object.
+          file_system (Optional[_TestFileSystem]): file system.
         """
         super().__init__()
-        self.name = name
+        self._file_object = file_object
+        self._file_system = file_system
+        self.path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/mpenginedb.db"
+        )
+
+    def GetFileObject(self):
+        """Retrieves the file-like object."""
+        return self._file_object
+
+    def GetFileSystem(self):
+        """Retrieves the file system."""
+        return self._file_system
 
 
 class MpEngineDbParserTest(test_lib.ParserTestCase):
@@ -100,18 +166,6 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
                 dfvfs_definitions.TYPE_INDICATOR_OS, location=database_path
             )
             return self._ParseFileByPathSpec(path_spec, parser)
-
-    def testFileEntryFilter(self):
-        """Tests the file entry filter."""
-        parser = mpenginedb.MpEngineDbParser()
-        file_entry_filter = list(parser.FILTERS)[0]
-
-        self.assertTrue(file_entry_filter.Match(_TestFileEntry("mpenginedb.db")))
-        self.assertTrue(file_entry_filter.Match(_TestFileEntry("MpEngineDb.db")))
-
-        self.assertFalse(file_entry_filter.Match(_TestFileEntry("mpenginedb.db-wal")))
-        self.assertFalse(file_entry_filter.Match(_TestFileEntry("History")))
-        self.assertFalse(file_entry_filter.Match(None))
 
     def testDecryptDatabase(self):
         """Tests the _DecryptDatabase function."""
@@ -191,6 +245,97 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
             parser._DecryptDatabase(
                 bytes(16) + struct.pack(">H", 4096) + bytes(4080), None
             )
+
+    def testDecryptDatabaseWithTruncatedFile(self):
+        """Tests the _DecryptDatabase function with less data than a page."""
+        parser = mpenginedb.MpEngineDbParser()
+
+        database_data = self._ReadTestFile("mpenginedb.db")
+
+        with self.assertRaises(errors.WrongParser):
+            parser._DecryptDatabase(database_data[:100], None)
+
+        with self.assertRaises(errors.WrongParser):
+            parser._DecryptDatabase(database_data[:4095], None)
+
+    def testApplyWriteAheadLogWithUnsupportedCommitSize(self):
+        """Tests the _ApplyWriteAheadLog function with a commit that is too large."""
+        parser = mpenginedb.MpEngineDbParser()
+
+        page_size = 4096
+        maximum_commit_size = parser._MAXIMUM_FILE_SIZE // page_size
+
+        # Create a WAL with 2 frames, where the commit of the second frame exceeds
+        # the maximum file size.
+        wal_data = struct.pack(">6I", 0x377F0682, 3007000, page_size, 0, 1, 2)
+        sum1, sum2 = parser._CalculateWalChecksum(wal_data, 0, 0, False)
+        wal_data += struct.pack(">2I", sum1, sum2)
+
+        page_data = bytes(page_size)
+        for page_number, commit_size in (
+            (1, maximum_commit_size),
+            (2, maximum_commit_size + 1),
+        ):
+            frame_header = struct.pack(">2I", page_number, commit_size)
+            sum1, sum2 = parser._CalculateWalChecksum(
+                frame_header + page_data, sum1, sum2, False
+            )
+            wal_data += frame_header + struct.pack(">4I", 1, 2, sum1, sum2) + page_data
+
+        pages = {}
+        database_size = parser._ApplyWriteAheadLog(
+            wal_data, page_size, parser._GetKeyStream(page_size), pages
+        )
+        self.assertEqual(database_size, maximum_commit_size)
+        self.assertEqual(list(pages), [1])
+
+    def testGetFormatSpecification(self):
+        """Tests the GetFormatSpecification function."""
+        parser = mpenginedb.MpEngineDbParser()
+
+        format_specification = parser.GetFormatSpecification()
+        self.assertIsNotNone(format_specification)
+        self.assertEqual(len(format_specification.signatures), 1)
+
+        signature = format_specification.signatures[0]
+        self.assertEqual(signature.offset, 0)
+        self.assertEqual(
+            parser._XorData(signature.pattern, parser._GetKeyStream(16)),
+            b"SQLite format 3\x00",
+        )
+
+    def testParseFileEntryWithUnsupportedWriteAheadLog(self):
+        """Tests the ParseFileEntry function with a WAL that cannot be used."""
+        parser = mpenginedb.MpEngineDbParser()
+        database_data = self._ReadTestFile("mpenginedb.db")
+
+        for wal_file_object in (
+            _TestFileObject(b"", error_message="read error"),
+            _TestFileObject(b"", size=parser._MAXIMUM_FILE_SIZE + 1),
+        ):
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            file_object = _TestFileObject(database_data)
+            file_system = _TestFileSystem(_TestFileEntry(wal_file_object))
+            file_entry = _TestFileEntry(file_object, file_system=file_system)
+            parser_mediator.SetFileEntry(file_entry)
+
+            parser.ParseFileEntry(parser_mediator, file_entry)
+
+            # The events of the database without the WAL are still extracted.
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 2915)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            self.assertTrue(file_object.closed)
+            self.assertTrue(wal_file_object.closed)
 
     def testParseEmptyFile(self):
         """Tests the Parse function on an empty file."""
@@ -289,6 +434,24 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
         )
 
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testParseWithUnsupportedRow(self):
+        """Tests the Parse function with a row that cannot be read."""
+        storage_writer = self._ParseEncryptedDatabase(
+            [
+                "CREATE TABLE AttributePersistContext (FilePath TEXT, Context TEXT, "
+                "InsertTime INTEGER, ExpireTime INTEGER)",
+                "INSERT INTO AttributePersistContext VALUES ('a', 'b', 1, NULL)",
+                "INSERT INTO AttributePersistContext VALUES (CAST(x'ff' AS TEXT), 'b', "
+                "1, NULL)",
+            ]
+        )
+
+        # The rows before the row that cannot be read are extracted.
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
