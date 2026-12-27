@@ -453,10 +453,10 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         Raises:
           BadConfigOption: when a configuration parameter fails validation.
-          OSError: if the storage file cannot be read or its format version is
-              not supported.
-          RuntimeError: if the storage reader cannot be created, such as when
-              the storage file format is not supported.
+          OSError: if the storage file cannot be opened with write access.
+          RuntimeError: if the storage reader or writer cannot be created, such as
+              when the storage file cannot be read or its storage format or format
+              version is not supported.
         """
         self._status_view.SetMode(self._status_view_mode)
         self._status_view.SetStatusFile(self._status_view_file)

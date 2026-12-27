@@ -664,9 +664,8 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
           StorageReader: storage reader.
 
         Raises:
-          BadConfigOption: if the storage file format is not supported.
-          OSError: if the storage file cannot be read or its format version is
-              not supported.
+          BadConfigOption: if the storage file does not exist, cannot be read or
+              its storage format or format version is not supported.
         """
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(path)
         if not storage_reader:

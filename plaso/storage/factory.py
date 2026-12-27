@@ -42,11 +42,12 @@ class StorageFactory:
 
         Returns:
           StorageReader: a storage reader or None if the storage file does not
-              exist or the storage format is not supported.
+              exist, cannot be read or its storage format or format version is
+              not supported.
 
         Raises:
-          OSError: if the storage file cannot be read or its format version is
-              not supported.
+          OSError: if the storage file cannot be opened after its storage format
+              was checked.
         """
         if sqlite_file.SQLiteStorageFile.CheckSupportedFormat(path):
             return sqlite_reader.SQLiteStorageReader(path)
@@ -81,7 +82,8 @@ class StorageFactory:
 
         Returns:
           StorageWriter: a storage writer or None if the storage file does not
-              exist or the storage format is not supported.
+              exist, cannot be read or its storage format or format version is
+              not supported.
         """
         if sqlite_file.SQLiteStorageFile.CheckSupportedFormat(path):
             return sqlite_writer.SQLiteStorageWriter()
