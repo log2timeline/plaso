@@ -729,6 +729,42 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             self.assertEqual(test_process._status, definitions.STATUS_INDICATOR_ABORTED)
             self.assertEqual(fake_queue.close_calls, [True])
 
+    def testMainWithVFSBackEnd(self):
+        """Tests the _Main function with a preferred dfVFS back-end."""
+        for name in (
+            "PREFERRED_EXT_BACK_END",
+            "PREFERRED_FAT_BACK_END",
+            "PREFERRED_GPT_BACK_END",
+            "PREFERRED_HFS_BACK_END",
+            "PREFERRED_NTFS_BACK_END",
+        ):
+            self.addCleanup(
+                setattr, dfvfs_definitions, name, getattr(dfvfs_definitions, name)
+            )
+
+        dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
+            dfvfs_definitions.TYPE_INDICATOR_NTFS
+        )
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.parser_filter_expression = "filestat"
+            configuration.task_storage_path = temp_directory
+            configuration.vfs_back_end = "tsk"
+
+            test_queue = TestTaskQueue(items=[plaso_queue.QueueAbort()])
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                test_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+            test_process._Main()
+
+        self.assertEqual(
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END,
+            dfvfs_definitions.TYPE_INDICATOR_TSK,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
