@@ -52,4 +52,4 @@ jobs:
         python "%PYTHON%\Scripts\pywin32_postinstall.py" -install
     - name: Run tests
       run: |
-        tox -e ${{ matrix.toxenv }}
+        tox -e ${{ matrix.toxenv }} -- --jobs 4
