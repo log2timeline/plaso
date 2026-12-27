@@ -17,7 +17,7 @@ from tests.cli.helpers import test_lib
 class OpenSearchOutputArgumentsHelperTest(test_lib.OutputModuleArgumentsHelperTest):
     """Tests the OpenSearch output module CLI arguments helper."""
 
-    # pylint: disable=no-member,protected-access
+    # pylint: disable=no-member
 
     _PYTHON3_13_OR_LATER = sys.version_info[0:2] >= (3, 13)
 
@@ -136,7 +136,6 @@ Test argument parser.
 
         # Unattended mode with username and no password must raise BadConfigOption.
         unattended_options = cli_test_lib.TestOptions()
-        unattended_options._data_location = shared_test_lib.DATA_PATH
         unattended_options.opensearch_user = "admin"
         unattended_options.unattended = True
         with self.assertRaises(errors.BadConfigOption):

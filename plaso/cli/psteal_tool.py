@@ -204,6 +204,8 @@ class PstealTool(
             default=True,
             help="Disable the dependencies check.",
         )
+        self.AddLogFileOptions(info_group)
+
         helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
             info_group, names=["status_view"]
         )

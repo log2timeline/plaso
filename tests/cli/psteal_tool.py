@@ -229,6 +229,16 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         expected_error = "ERROR: Unsupported output format: dynamic,xlsx."
         self.assertIn(expected_error, output)
 
+        # Test ParseArguments accepts --logfile.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            log_file_path = os.path.join(temp_directory, "psteal.log.gz")
+            result = test_tool.ParseArguments(["--logfile", log_file_path])
+
+        self.assertFalse(result)
+        self.assertEqual(test_tool._log_file, log_file_path)
+        output = output_writer.ReadOutput()
+        self.assertIn("ERROR: Missing source path.", output)
+
         # Test UnicodeEncodeError while parsing arguments.
         def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
             raise UnicodeEncodeError("ascii", "", 0, 1, "encoding error")
