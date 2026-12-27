@@ -21,6 +21,9 @@ class JSONLParser(interface.FileObjectParser):
 
     _MAXIMUM_LINE_LENGTH = 64 * 1024
 
+    # Maximum number of characters of leading empty lines to skip.
+    _MAXIMUM_LEADING_EMPTY_SIZE = 64 * 1024
+
     _plugin_classes = {}
 
     def ParseFileObject(self, parser_mediator, file_object):
@@ -45,6 +48,17 @@ class JSONLParser(interface.FileObjectParser):
 
         try:
             line = text_file_object.readline(size=self._MAXIMUM_LINE_LENGTH)
+
+            # Skip leading empty lines, some log writers start the file with one.
+            skipped_size = 0
+            while line and not line.strip():
+                skipped_size += len(line)
+                if skipped_size > self._MAXIMUM_LEADING_EMPTY_SIZE:
+                    raise errors.WrongParser(
+                        "Not a JSON-L file, too many leading empty lines."
+                    )
+
+                line = text_file_object.readline(size=self._MAXIMUM_LINE_LENGTH)
         except UnicodeDecodeError:
             raise errors.WrongParser("Not a JSON-L file or encoding not supported.")
 
