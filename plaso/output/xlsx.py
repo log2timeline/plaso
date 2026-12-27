@@ -78,12 +78,19 @@ class XLSXOutputModule(interface.OutputModule):
           datetime.datetime|str: date and time value or a string containing
               "ERROR" on OverflowError.
         """
+        if not event.timestamp:
+            return "0000-00-00T00:00:00"
+
         try:
             datetime_object = datetime.datetime(1970, 1, 1, 0, 0, 0, 0, tzinfo=pytz.UTC)
             datetime_object += datetime.timedelta(microseconds=event.timestamp)
             datetime_object = datetime_object.astimezone(output_mediator.time_zone)
 
-            return datetime_object.replace(tzinfo=None)
+            naive_datetime = datetime_object.replace(tzinfo=None)
+            if naive_datetime.year < 1900:
+                return naive_datetime.isoformat(sep=" ")
+
+            return naive_datetime
 
         except (OSError, OverflowError, TypeError, ValueError) as exception:
             message = (
@@ -121,8 +128,10 @@ class XLSXOutputModule(interface.OutputModule):
         for column_index, column_width in enumerate(self._column_widths):
             self._sheet.set_column(column_index, column_index, column_width)
 
-        self._workbook.close()
-        self._workbook = None
+        try:
+            self._workbook.close()
+        finally:
+            self._workbook = None
 
     def GetFieldValues(
         self, output_mediator, event, event_data, event_data_stream, event_tag
@@ -255,7 +264,12 @@ class XLSXOutputModule(interface.OutputModule):
             else:
                 field_value = field_value or ""
 
-                self._sheet.write(self._current_row, column_index, field_value)
+                status = self._sheet.write(self._current_row, column_index, field_value)
+                if status == -2:
+                    logger.warning(
+                        f"Truncated XLSX cell value at row {self._current_row:d} "
+                        f"field: {field_name:s} (exceeds 32767 characters)."
+                    )
                 column_width = len(field_value) + 2
 
             # Auto adjust the column width based on the length of the output value.

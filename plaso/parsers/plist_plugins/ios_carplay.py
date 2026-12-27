@@ -64,12 +64,15 @@ class IOSCarPlayPlistPlugin(interface.PlistPlugin):
                 isinstance(datetime_value, (int, float))
                 and not isinstance(datetime_value, bool)
                 and datetime_value
-                and math.isfinite(datetime_value)
             ):
-                timestamp = int(datetime_value * definitions.NANOSECONDS_PER_SECOND)
-                event_data.last_run_time = dfdatetime_posix_time.PosixTimeInNanoseconds(
-                    timestamp=timestamp
-                )
+                scaled_timestamp = datetime_value * definitions.NANOSECONDS_PER_SECOND
+                if math.isfinite(scaled_timestamp):
+                    timestamp = int(scaled_timestamp)
+                    event_data.last_run_time = (
+                        dfdatetime_posix_time.PosixTimeInNanoseconds(
+                            timestamp=timestamp
+                        )
+                    )
 
             parser_mediator.ProduceEventData(event_data)
 

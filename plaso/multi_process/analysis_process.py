@@ -83,9 +83,14 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         if self._memory_profiler:
             self._memory_profiler.Sample("main", used_memory)
 
+        last_activity_timestamp = 0.0
+        if self._analysis_mediator:
+            last_activity_timestamp = self._analysis_mediator.last_activity_timestamp
+
         status = {
             "display_name": "",
             "identifier": self._name,
+            "last_activity_timestamp": last_activity_timestamp,
             "number_of_consumed_event_data": None,
             "number_of_consumed_event_tags": None,
             "number_of_consumed_events": self._number_of_consumed_events,
@@ -108,7 +113,8 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
             definitions.STATUS_INDICATOR_COMPLETED,
         ):
             logger.debug("Set foreman status wait event")
-            self._foreman_status_wait_event.set()
+            if self._foreman_status_wait_event:
+                self._foreman_status_wait_event.set()
 
         return status
 
@@ -146,13 +152,13 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         task_storage_writer.Open(path=storage_file_path)
 
         self._analysis_mediator = analysis_mediator.AnalysisMediator(
-            data_location=self._data_location, user_accounts=self._user_accounts
+            data_location=self._data_location,
+            event_filter_expression=self._event_filter_expression,
+            user_accounts=self._user_accounts,
         )
 
         # TODO: move into analysis process.
         self._analysis_mediator.SetStorageWriter(task_storage_writer)
-
-        # TODO: set event_filter_expression in mediator.
 
         task_storage_writer.AddAttributeContainer(task)
 
@@ -175,7 +181,9 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
                     )
                     break
 
-                if isinstance(queued_object, plaso_queue.QueueAbort):
+                if queued_object is None or isinstance(
+                    queued_object, plaso_queue.QueueAbort
+                ):
                     logger.debug("ConsumeItems exiting, dequeued QueueAbort object.")
                     break
 
@@ -225,13 +233,14 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         except OSError as exception:
             logger.warning(f"Unable to finalize task storage with error: {exception!s}")
 
+        logger.debug("Wait for foreman status wait event")
+        self._foreman_status_wait_event.clear()
+
         if self._abort:
             self._status = definitions.STATUS_INDICATOR_ABORTED
         else:
             self._status = definitions.STATUS_INDICATOR_COMPLETED
 
-        logger.debug("Wait for foreman status wait event")
-        self._foreman_status_wait_event.clear()
         self._foreman_status_wait_event.wait(self._FOREMAN_STATUS_WAIT)
 
         logger.debug(f"Analysis plugin: {self._name:s} (PID: {self._pid:d}) stopped.")

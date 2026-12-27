@@ -348,7 +348,7 @@ class NSKeyedArchiverDecoder:
             )
 
         referenced_property = self._GetReferencedObject(value_plist_uid, objects_array)
-        if not referenced_property:
+        if not isinstance(referenced_property, dict) or not referenced_property:
             raise RuntimeError(
                 f"Missing {class_name:s}.$1 with UID: {value_plist_uid:d}."
             )
@@ -427,9 +427,10 @@ class NSKeyedArchiverDecoder:
 
         callback_method = None
         for name in classes:
-            callback_method = self._CALLBACKS.get(name)
-            if callback_method:
-                break
+            if isinstance(name, str):
+                callback_method = self._CALLBACKS.get(name)
+                if callback_method:
+                    break
 
         if not callback_method:
             raise RuntimeError(f"Missing callback for class: {class_name:s}")
@@ -601,6 +602,9 @@ class NSKeyedArchiverDecoder:
           RuntimeError: if the object cannot be decoded or the maximum number of
               decoded objects was exceeded.
         """
+        if not isinstance(plist_uid, int) or isinstance(plist_uid, bool):
+            raise RuntimeError(f"Invalid plist UID: {plist_uid!s}.")
+
         if plist_uid in self._decoded_object_cache:
             self._number_of_decoded_objects += 1
             self._CheckNumberOfDecodedObjects()
@@ -695,7 +699,10 @@ class NSKeyedArchiverDecoder:
             and "CF$UID" in plist_property
             and len(plist_property) == 1
         ):
-            return plist_property["CF$UID"]
+            plist_uid = plist_property["CF$UID"]
+            if not isinstance(plist_uid, int) or isinstance(plist_uid, bool):
+                raise RuntimeError(f"Invalid plist UID: {plist_uid!s}.")
+            return plist_uid
 
         return None
 
@@ -985,8 +992,8 @@ class PlistPlugin(plugins.BasePlugin):
                     continue
 
                 for sub_plist_item in value:
-                    if isinstance(sub_plist_item, dict):
-                        subkey_path = "/".join([key_path, subkey_name])
+                    if isinstance(sub_plist_item, (dict, list, tuple)):
+                        subkey_path = "/".join([key_path, str(subkey_name)])
                         yield from self._RecurseKey(
                             sub_plist_item, depth=depth - 1, key_path=subkey_path
                         )

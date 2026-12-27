@@ -634,20 +634,22 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         Returns:
           dict[str, str]: token values.
         """
-        if token_data.socket_domain == 10:
+        if token_data.net_type == 16:
             local_ip_address = self._FormatPackedIPv6Address(
                 token_data.local_ip_address
             )
             remote_ip_address = self._FormatPackedIPv6Address(
                 token_data.remote_ip_address
             )
-        else:
+        elif token_data.net_type == 4:
             local_ip_address = self._FormatPackedIPv4Address(
                 token_data.local_ip_address
             )
             remote_ip_address = self._FormatPackedIPv4Address(
                 token_data.remote_ip_address
             )
+        else:
+            return None
 
         return {
             "from": local_ip_address,
