@@ -9,7 +9,6 @@ import uuid
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
-from plaso.cli import logger
 from plaso.cli import tool_options
 from plaso.cli import tools
 from plaso.cli import views
@@ -230,39 +229,6 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             timelining_warnings_by_parser_chain
         )
         return storage_counters
-
-    def _CheckStorageFile(self, storage_file_path, warn_about_existing=False):
-        """Checks if the storage file path is valid.
-
-        Args:
-          storage_file_path (str): path of the storage file.
-          warn_about_existing (bool): True if the user should be warned about
-              the storage file already existing.
-
-        Raises:
-          BadConfigOption: if the storage file path is invalid.
-        """
-        if os.path.exists(storage_file_path):
-            if not os.path.isfile(storage_file_path):
-                raise errors.BadConfigOption(
-                    f"Storage file: {storage_file_path:s} already exists and is not a "
-                    f"file."
-                )
-
-            if warn_about_existing:
-                logger.warning("Appending to an already existing storage file.")
-
-        dirname = os.path.dirname(storage_file_path)
-        if not dirname:
-            dirname = "."
-
-        # TODO: add a more thorough check to see if the storage file really is
-        # a plaso storage file.
-
-        if not os.access(dirname, os.W_OK):
-            raise errors.BadConfigOption(
-                f"Unable to write to storage file: {storage_file_path:s}"
-            )
 
     def _CompareCounter(self, counter, compare_counter):
         """Compares two counters.
@@ -1194,6 +1160,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         if self._output_format == "json":
             self._output_writer.Write('"sessions": {')
 
+        json_system_configurations = []
         for session_index, session in enumerate(storage_reader.GetSessions()):
             session_identifier = str(uuid.UUID(hex=session.identifier))
 
@@ -1211,13 +1178,20 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     "system_configuration", session_index
                 )
                 if system_configuration:
-                    self._PrintSystemConfigurations(
-                        storage_reader,
-                        [system_configuration],
-                        session_identifier=session_identifier,
-                    )
+                    if self._output_format == "json":
+                        json_system_configurations.append(system_configuration)
+                    else:
+                        self._PrintSystemConfigurations(
+                            storage_reader,
+                            [system_configuration],
+                            session_identifier=session_identifier,
+                        )
 
         if self._output_format == "json":
+            if json_system_configurations:
+                self._PrintSystemConfigurations(
+                    storage_reader, json_system_configurations
+                )
             self._output_writer.Write("}")
 
     def _PrintSessionsOverview(self, storage_reader):
@@ -1364,7 +1338,11 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         configuration
                     )
                 )
-                self._output_writer.Write(f'"system_configuration": {json_string:s}')
+                if configuration_index == 0:
+                    key_name = "system_configuration"
+                else:
+                    key_name = f"system_configuration_{configuration_index:d}"
+                self._output_writer.Write(f'"{key_name:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
                 self._PrintSystemConfiguration(
@@ -2063,8 +2041,14 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     f"Output file: {self._output_filename:s} already exists."
                 )
 
-            # pylint: disable=consider-using-with
-            self._output_file_object = open(self._output_filename, "wb")
+            try:
+                # pylint: disable=consider-using-with
+                self._output_file_object = open(self._output_filename, "wb")
+            except OSError as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to open output file: {self._output_filename:s} with "
+                    f"error: {exception!s}"
+                )
             self._output_writer = tools.FileObjectOutputWriter(self._output_file_object)
 
         self._EnforceProcessMemoryLimit(self._process_memory_limit)

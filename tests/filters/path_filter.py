@@ -177,6 +177,10 @@ class PathFilterScanTreeTest(test_lib.FilterTestCase):
 
         weights.AddIndex(1)
         weights.AddWeight(0, 2)
+        weights.AddWeight(0, 2)
+        self.assertEqual(weights.GetWeightForIndex(0), 4)
+        self.assertEqual(weights.GetLargestWeight(), 4)
+        self.assertEqual(weights.GetIndexesForWeight(4), [0])
         weights.SetWeight(1, 3)
         weights_debug = weights.ToDebugString()
         self.assertIn("Path segment index\tWeight", weights_debug)
@@ -184,6 +188,13 @@ class PathFilterScanTreeTest(test_lib.FilterTestCase):
 
     def testScanTreeEdgeCases(self):
         """Tests PathFilterScanTree single path, default sub-node, and weight paths."""
+        # Duplicate and case-colliding paths do not crash tree construction.
+        dup_tree = path_filter.PathFilterScanTree(
+            ["/a/B", "/a/b", "/a/b"], case_sensitive=False
+        )
+        self.assertTrue(dup_tree.CheckPath("/A/b"))
+        self.assertFalse(dup_tree.CheckPath("/a/c"))
+
         # Single path exercises number_of_paths == 1.
         single_tree = path_filter.PathFilterScanTree(["/only/one"])
         self.assertTrue(single_tree.CheckPath("/only/one"))
