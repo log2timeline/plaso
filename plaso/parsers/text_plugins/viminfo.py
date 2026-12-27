@@ -206,10 +206,7 @@ class VimInfoTextPlugin(
     )
 
     _EXPRESSION_ITEM = pyparsing.Group(
-        pyparsing.Literal("=")
-        + pyparsing.Word(pyparsing.alphas + "/:")
-        + _END_OF_LINE
-        + _BAR_ITEM
+        pyparsing.Literal("=") + pyparsing.restOfLine() + _END_OF_LINE + _BAR_ITEM
     ).set_results_name("expression_history_items*")
 
     _EXPRESSION_HISTORY = (
@@ -219,10 +216,7 @@ class VimInfoTextPlugin(
     )
 
     _INPUT_LINE_ITEM = pyparsing.Group(
-        pyparsing.Literal("@")
-        + pyparsing.Word(pyparsing.alphas + "/:")
-        + _END_OF_LINE
-        + _BAR_ITEM
+        pyparsing.Literal("@") + pyparsing.restOfLine() + _END_OF_LINE + _BAR_ITEM
     ).set_results_name("input_line_history_items*")
 
     _INPUT_LINE_HISTORY = (
@@ -232,10 +226,7 @@ class VimInfoTextPlugin(
     )
 
     _DEBUG_LINE_ITEM = pyparsing.Group(
-        pyparsing.Literal("@")
-        + pyparsing.Word(pyparsing.alphas + "/:")
-        + _END_OF_LINE
-        + _BAR_ITEM
+        pyparsing.Literal(">") + pyparsing.restOfLine() + _END_OF_LINE + _BAR_ITEM
     ).set_results_name("debug_line_history_items*")
 
     _DEBUG_LINE_HISTORY = (

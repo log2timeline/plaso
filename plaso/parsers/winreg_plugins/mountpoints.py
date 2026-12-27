@@ -62,9 +62,9 @@ class MountPoints2Plugin(interface.WindowsRegistryPlugin):
             if not name:
                 continue
 
-            server_name = "Drive"
+            server_name = None
             share_name = None
-            source_type = None
+            source_type = "Drive"
 
             if name.startswith("{"):
                 source_type = "Volume"
@@ -78,7 +78,7 @@ class MountPoints2Plugin(interface.WindowsRegistryPlugin):
 
             label_value = subkey.GetValueByName("_LabelFromReg")
             if label_value:
-                label = label_value.GetDataAsObject()
+                label = self._GetValueAsObject(parser_mediator, subkey, label_value)
             else:
                 label = None
 

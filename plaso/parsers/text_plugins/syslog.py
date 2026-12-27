@@ -363,7 +363,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
     # the name is the literal "CRON" for the daemon's own messages and cronie
     # appends the error message when an errno is passed.
     _CRON_ENTRY = pyparsing.Regex(
-        r"\((?P<username>[^)]+)\) (?P<event_type>.+?) \((?P<detail>.*)\)(?:: .+)?$"
+        r"\((?P<username>[^)]+)\) (?P<event_type>[^()]+?) \((?P<detail>.*)\)(?:: .+)?$"
     )
 
     _CRON_MESSAGE = (
@@ -1001,9 +1001,9 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
     # TODO: change pattern to allow only spaces as a field separator.
     _BODY_PATTERN = (
         r".*?(?=($|\n\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})|"
-        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}:\d{2}\s)|"
-        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}"
-        r":\d{2}\s))"
+        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}(?::\d{2})?\s)|"
+        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}"
+        r"(?::\d{2})?\s))"
     )
 
     _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(
@@ -1110,7 +1110,9 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
     # https://datatracker.ietf.org/doc/html/draft-ietf-syslog-protocol-23#section-6.3
     _RSYSLOG_PROTOCOL_23_LINE = (
         pyparsing.Suppress("<")
-        + _ONE_OR_TWO_DIGITS.set_results_name("priority")
+        + pyparsing.Word(pyparsing.nums, max=3)
+        .set_parse_action(lambda tokens: int(tokens[0], 10))
+        .set_results_name("priority")
         + pyparsing.Suppress(">")
         + pyparsing.Suppress(pyparsing.Word(pyparsing.nums, max=1))
         + _DATE_TIME_RFC3339.set_results_name("date_time")
@@ -1274,7 +1276,7 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         """
         return self._SYSLOG_SEVERITY[priority & 0x07]
 
-    def _PriorityToFacility(self, priority: int) -> str:
+    def _PriorityToFacility(self, priority):
         """Converts a syslog protocol 23 or RFC3164 priority to facility.
 
         Facility is derived from the 5 most significant bits of the priority
@@ -1286,7 +1288,10 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         Returns:
           str: the value from _SYSLOG_FACILITY corresponding to facility value.
         """
-        return self._SYSLOG_FACILITY[priority >> 3]
+        facility = priority >> 3
+        if facility < len(self._SYSLOG_FACILITY):
+            return self._SYSLOG_FACILITY[facility]
+        return None
 
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the parser.
@@ -1310,6 +1315,8 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
             self._ParseTimeElements(time_elements_structure)
         except errors.ParseError:
             return False
+
+        self._sudo_command_event_data = None
 
         return True
 
@@ -1351,9 +1358,9 @@ class TraditionalSyslogTextPlugin(
     # TODO: change pattern to allow only spaces as a field separator.
     _BODY_PATTERN = (
         r".*?(?=($|\n\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})|"
-        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}:\d{2}\s)|"
-        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[\+|-]\d{2}"
-        r":\d{2}\s))"
+        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}(?::\d{2})?\s)|"
+        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}"
+        r"(?::\d{2})?\s))"
     )
 
     _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(
@@ -1559,6 +1566,8 @@ class TraditionalSyslogTextPlugin(
             self._ParseTimeElements(time_elements_structure)
         except errors.ParseError:
             return False
+
+        self._sudo_command_event_data = None
 
         return True
 

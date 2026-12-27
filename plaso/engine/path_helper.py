@@ -161,7 +161,7 @@ class PathHelper:
             )
 
         path_expansions = cls._PATH_EXPANSIONS_PER_USERS_VARIABLE.get(
-            path_segments[0], None
+            path_segments_lower[0], None
         )
 
         if path_expansions:
@@ -238,7 +238,7 @@ class PathHelper:
         directories and subdirectories.
 
         By default the maximum recursion depth is 10 subdirectories, a numeric
-        values after the globstar, such as "**5", can be used to define the maximum
+        values after the globstar, such as ``**5``, can be used to define the maximum
         recursion depth.
 
         Args:
@@ -273,7 +273,7 @@ class PathHelper:
                 )
 
             if recursion_depth is not None:
-                if recursion_depth <= 1 or recursion_depth > cls._RECURSIVE_GLOB_LIMIT:
+                if recursion_depth < 1 or recursion_depth > cls._RECURSIVE_GLOB_LIMIT:
                     logger.warning(
                         f'Globstar "{path_segment:s}" in path "{path:s}" exceed '
                         f"recursion maximum recursion depth, limiting to: "
@@ -282,18 +282,28 @@ class PathHelper:
                     recursion_depth = cls._RECURSIVE_GLOB_LIMIT
 
                 next_segment_index = segment_index + 1
-                for expanded_path_segment in [
-                    ["*"] * depth for depth in range(1, recursion_depth + 1)
-                ]:
-                    expanded_path_segments = list(path_segments[:segment_index])
-                    expanded_path_segments.extend(expanded_path_segment)
-                    if next_segment_index <= last_segment_index:
-                        expanded_path_segments.extend(
-                            path_segments[next_segment_index:]
-                        )
+                remaining_paths = [""]
+                if next_segment_index <= last_segment_index:
+                    remaining_path = path_separator.join(
+                        path_segments[next_segment_index:]
+                    )
+                    remaining_paths = cls.ExpandGlobStars(
+                        remaining_path, path_separator
+                    )
 
-                    expanded_path = path_separator.join(expanded_path_segments)
-                    expanded_paths.append(expanded_path)
+                for depth in range(1, recursion_depth + 1):
+                    expanded_path_segments = list(path_segments[:segment_index])
+                    expanded_path_segments.extend(["*"] * depth)
+                    prefix = path_separator.join(expanded_path_segments)
+                    if next_segment_index <= last_segment_index:
+                        for remaining_path in remaining_paths:
+                            expanded_paths.append(
+                                f"{prefix:s}{path_separator:s}{remaining_path:s}"
+                            )
+                    else:
+                        expanded_paths.append(prefix)
+
+                break
 
         return expanded_paths or [path]
 
@@ -364,13 +374,14 @@ class PathHelper:
 
                 lookup_table[attribute_name] = attribute_value
 
-        # Make a copy of path_segments since this loop can change it.
-        for index, path_segment in enumerate(list(path_segments)):
+        expanded_path_segments = []
+        for path_segment in path_segments:
             if (
                 len(path_segment) <= 2
                 or not path_segment.startswith("%")
                 or not path_segment.endswith("%")
             ):
+                expanded_path_segments.append(path_segment)
                 continue
 
             path_segment_upper_case = path_segment.upper()
@@ -380,27 +391,25 @@ class PathHelper:
                 lookup_key = path_segment_upper_case[1:-1]
 
             value_found = lookup_key in lookup_table
-            path_segment = lookup_table.get(lookup_key, path_segment)
-            path_segment = path_segment.split("\\")
+            expanded_value = lookup_table.get(lookup_key, path_segment)
+            segments = expanded_value.split("\\")
 
             # An environment variable value is defined by the evidence and is
             # matched literally, so escape regular expression metacharacters it
             # contains when the result is used as a regular expression.
             if escape_values and value_found:
-                path_segment = [
-                    cls._EscapeRegularExpression(segment) for segment in path_segment
+                segments = [
+                    cls._EscapeRegularExpression(segment) for segment in segments
                 ]
 
-            expanded_path_segments = list(path_segments[:index])
-            expanded_path_segments.extend(path_segment)
-            expanded_path_segments.extend(path_segments[index + 1 :])
+            expanded_path_segments.extend(segments)
 
-            path_segments = expanded_path_segments
+        if expanded_path_segments and cls._IsWindowsDrivePathSegment(
+            expanded_path_segments[0]
+        ):
+            expanded_path_segments[0] = ""
 
-        if cls._IsWindowsDrivePathSegment(path_segments[0]):
-            path_segments[0] = ""
-
-        return path_segments
+        return expanded_path_segments
 
     @classmethod
     def GetDisplayNameForPathSpec(cls, path_spec):
@@ -441,7 +450,7 @@ class PathHelper:
         if parent_path_spec and parent_path_spec.type_indicator == (
             dfvfs_definitions.TYPE_INDICATOR_VSHADOW
         ):
-            store_index = getattr(path_spec.parent, "store_index", None)
+            store_index = getattr(parent_path_spec, "store_index", None)
             if store_index is not None:
                 store_index += 1
                 return f"VSS{store_index:d}:{display_name:s}"
@@ -481,9 +490,6 @@ class PathHelper:
         location = location.translate(
             definitions.NON_PRINTABLE_CHARACTER_TRANSLATION_TABLE
         )
-
-        if path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_OS:
-            return location
 
         return location
 

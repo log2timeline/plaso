@@ -1,13 +1,15 @@
 """Parser for the Sleuthkit (TSK) bodyfile format.
 
-Sleuthkit version 3 format:
-MD5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtime
-0|/lost+found|11|d/drwx------|0|0|12288|1337961350|1337961350|1337961350|0
+Sleuthkit version 3 format::
+
+  MD5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtime
+  0|/lost+found|11|d/drwx------|0|0|12288|1337961350|1337961350|1337961350|0
 
 More information about the format specifications can be read here:
   https://forensics.wiki/bodyfile
 """
 
+import math
 import re
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -168,6 +170,8 @@ class BodyfileParser(interface.FileObjectParser):
         if float_value is not None:
             try:
                 float_value = float(float_value)
+                if not math.isfinite(float_value):
+                    raise ValueError("non-finite floating-point value")
             except ValueError:
                 warning_message = (
                     f"invalid {description:s} value in line: {line_number:d}"
@@ -251,20 +255,23 @@ class BodyfileParser(interface.FileObjectParser):
 
         mode_as_string_value = values.pop(-1) or None
 
-        inode_value = values.pop(-1) or None
-        if "-" in inode_value:
+        raw_inode_value = values.pop(-1) or None
+        inode_value = raw_inode_value
+        if inode_value and "-" in inode_value:
             inode_value, _, _ = inode_value.partition("-")
 
-        try:
-            inode_value = int(inode_value, 10)
-        except (TypeError, ValueError):
-            inode_value = None
-            parser_mediator.ProduceWarning(
-                f"invalid inode value: {inode_value!s} in line: {line_number:d}"
-            )
+        if inode_value is not None:
+            try:
+                inode_value = int(inode_value, 10)
+            except (TypeError, ValueError):
+                parser_mediator.ProduceWarning(
+                    f"invalid inode value: {raw_inode_value!s} in line: "
+                    f"{line_number:d}"
+                )
+                inode_value = None
 
         # Determine if the inode value is actually a 64-bit NTFS file reference.
-        if inode_value > self._UINT48_MAX:
+        if inode_value is not None and inode_value > self._UINT48_MAX:
             mft_entry = inode_value & 0xFFFFFFFFFFFF
             if mft_entry <= self._UINT32_MAX:
                 inode_value = mft_entry
@@ -332,7 +339,7 @@ class BodyfileParser(interface.FileObjectParser):
 
         try:
             line = line_reader.readline()
-        except UnicodeDecodeError as exception:
+        except (OSError, UnicodeDecodeError) as exception:
             raise errors.WrongParser(
                 f"unable to read line: {line_number:d} with error: {exception!s}"
             )
@@ -354,16 +361,24 @@ class BodyfileParser(interface.FileObjectParser):
                 )
                 first_line = False
 
-            file_offset = file_object.tell()
+            file_offset = line_reader.get_offset()
             line_number += 1
 
             try:
                 line = line_reader.readline()
-            except UnicodeDecodeError as exception:
+            except (OSError, UnicodeDecodeError) as exception:
+                if first_line:
+                    raise errors.WrongParser(
+                        f"unable to read line: {line_number:d} with error: "
+                        f"{exception!s}"
+                    )
                 parser_mediator.ProduceWarning(
                     f"unable to read line: {line_number:d} with error: {exception!s}"
                 )
                 break
+
+        if first_line:
+            raise errors.WrongParser("no valid bodyfile lines found.")
 
 
 manager.ParsersManager.RegisterParser(BodyfileParser)
