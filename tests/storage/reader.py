@@ -15,6 +15,15 @@ from tests.containers import test_lib as containers_test_lib
 from tests.storage import test_lib
 
 
+class _FailingCloseStore(fake_store.FakeStore):
+    """Fake store whose Close method raises OSError."""
+
+    def Close(self):
+        """Closes the store and raises OSError."""
+        super().Close()
+        raise OSError("close failed")
+
+
 class StorageReaderTest(test_lib.StorageTestCase):
     """Tests for the storage reader."""
 
@@ -53,11 +62,6 @@ class StorageReaderTest(test_lib.StorageTestCase):
         test_reader.Close()
 
         # Close still clears _store if the underlying store raises on Close.
-        class _FailingCloseStore(fake_store.FakeStore):
-            def Close(self):
-                super().Close()
-                raise OSError("close failed")
-
         test_reader = reader.StorageReader()
         test_reader._store = _FailingCloseStore()
         test_reader._store.Open()

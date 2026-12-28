@@ -29,6 +29,55 @@ from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
+class _FailingFile:
+    """File-like object whose close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing file."""
+        super().__init__()
+        self.close_count = 0
+
+    def close(self):  # pylint: disable=invalid-name
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("file close failed")
+
+
+class _FailingReader:
+    """Storage reader whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing storage reader."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("reader close failed")
+
+
+class _InterruptingPinfoTool(pinfo_tool.PinfoTool):
+    """PinfoTool that raises KeyboardInterrupt during _CompareStores."""
+
+    def __init__(self, test_readers):
+        """Initializes an interrupting pinfo tool.
+
+        Args:
+          test_readers (list[object]): storage readers to return sequentially.
+        """
+        super().__init__()
+        self._test_readers = iter(test_readers)
+
+    def _GetStorageReader(self, unused_path):
+        """Returns the next configured storage reader."""
+        return next(self._test_readers)
+
+    def _CompareStores(self, unused_reader1, unused_reader2):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
 class TestPinfoTool(pinfo_tool.PinfoTool):
     """PinfoTool for testing."""
 
@@ -1775,36 +1824,6 @@ Storage files are different.
 
     def testCloseAndCompareStoresAbortCleanup(self):
         """Tests Close and CompareStores cleanup when interrupted."""
-
-        class _FailingFile:
-            def __init__(self):
-                self.close_count = 0
-
-            def close(self):  # pylint: disable=invalid-name
-                """Raises OSError on close."""
-                self.close_count += 1
-                raise OSError("file close failed")
-
-        class _FailingReader:
-            def __init__(self):
-                self.close_count = 0
-
-            def Close(self):
-                """Raises OSError on close."""
-                self.close_count += 1
-                raise OSError("reader close failed")
-
-        class _InterruptingPinfoTool(pinfo_tool.PinfoTool):
-            def __init__(self, test_readers):
-                super().__init__()
-                self._test_readers = iter(test_readers)
-
-            def _GetStorageReader(self, unused_path):
-                return next(self._test_readers)
-
-            def _CompareStores(self, unused_reader1, unused_reader2):
-                raise KeyboardInterrupt()
-
         test_tool = pinfo_tool.PinfoTool()
         failing_file = _FailingFile()
         test_tool._output_file_object = failing_file

@@ -12,6 +12,15 @@ from plaso.storage.fake import fake_store
 from tests.storage import test_lib
 
 
+class _FailingCloseStore(fake_store.FakeStore):
+    """Fake store whose Close method raises OSError."""
+
+    def Close(self):
+        """Closes the store and raises OSError."""
+        super().Close()
+        raise OSError("flush failed")
+
+
 class StorageWriterTest(test_lib.StorageTestCase):
     """Tests for the storage writer."""
 
@@ -185,11 +194,6 @@ class StorageWriterTest(test_lib.StorageTestCase):
             storage_writer.Close()
 
         # Close still clears _store if the underlying store raises on Close.
-        class _FailingCloseStore(fake_store.FakeStore):
-            def Close(self):
-                super().Close()
-                raise OSError("flush failed")
-
         storage_writer = writer.StorageWriter()
         storage_writer._store = _FailingCloseStore()
         storage_writer._store.Open()
