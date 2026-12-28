@@ -14,8 +14,6 @@ class ProcessStatus:
           the process.
       number_of_consumed_event_data_delta (int): number of event data consumed by
           the process since the last status update.
-      number_of_consumed_events (int): total number of events consumed by
-          the process.
       number_of_consumed_event_tags (int): total number of event tags consumed by
           the process.
       number_of_consumed_event_tags_delta (int): number of event tags consumed by

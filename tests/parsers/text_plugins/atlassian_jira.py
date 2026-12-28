@@ -25,7 +25,7 @@ class AtlassianJiraTest(test_lib.TextPluginTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ParseTimeElements((2022, 13, 1, 0, 0, 0, 0))
 
-    def test_ParseRecord(self):
+    def testParseRecord(self):
         """Tests the _ParseRecord function."""
         plugin = atlassian_jira.AtlassianJiraTextPlugin()
 

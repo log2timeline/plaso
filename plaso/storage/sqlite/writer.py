@@ -119,15 +119,16 @@ class SQLiteStorageWriter(writer.StorageWriter):
         if self._store:
             raise OSError("Storage writer already opened.")
 
-        self._store = sqlite_file.SQLiteStorageFile()
+        store = sqlite_file.SQLiteStorageFile()
 
         if self._serializers_profiler:
-            self._store.SetSerializersProfiler(self._serializers_profiler)
+            store.SetSerializersProfiler(self._serializers_profiler)
 
         if self._storage_profiler:
-            self._store.SetStorageProfiler(self._storage_profiler)
+            store.SetStorageProfiler(self._storage_profiler)
 
-        self._store.Open(path=path, read_only=False)
+        store.Open(path=path, read_only=False)
+        self._store = store
 
         number_of_containers = self._store.GetNumberOfAttributeContainers(
             self._CONTAINER_TYPE_EVENT_DATA
