@@ -477,8 +477,6 @@ class BaseEngine:
           list[SystemConfigurationArtifact]: system configurations found in
               the source.
         """
-        mediator = preprocess_mediator.PreprocessMediator(storage_writer)
-
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -489,45 +487,44 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
-            try:
-                preprocess_manager.PreprocessPluginsManager.RunPlugins(
-                    self._artifacts_registry, file_system, mount_point, mediator
-                )
+            # Use a mediator per volume so that values do not carry over to
+            # the next volume.
+            mediator = preprocess_mediator.PreprocessMediator(storage_writer)
 
-                operating_system = mediator.GetValue("operating_system")
-                if not operating_system:
-                    continue
+            preprocess_manager.PreprocessPluginsManager.RunPlugins(
+                self._artifacts_registry, file_system, mount_point, mediator
+            )
 
-                system_configuration = artifacts.SystemConfigurationArtifact(
-                    code_page=mediator.code_page, language=mediator.language
-                )
-                # Ensure environment_variables is a list otherwise serialization will
-                # fail.
-                system_configuration.environment_variables = list(
-                    mediator.GetEnvironmentVariables()
-                )
-                system_configuration.hostname = mediator.hostname
-                system_configuration.keyboard_layout = mediator.GetValue(
-                    "keyboard_layout"
-                )
-                system_configuration.operating_system = mediator.GetValue(
-                    "operating_system"
-                )
-                system_configuration.operating_system_product = mediator.GetValue(
-                    "operating_system_product"
-                )
-                system_configuration.operating_system_version = mediator.GetValue(
-                    "operating_system_version"
-                )
-                # TODO: add support for multi file system system configurations.
-                system_configuration.path_specs = [path_spec]
+            operating_system = mediator.GetValue("operating_system")
+            if not operating_system:
+                continue
 
-                if mediator.time_zone:
-                    system_configuration.time_zone = mediator.time_zone.zone
+            system_configuration = artifacts.SystemConfigurationArtifact(
+                code_page=mediator.code_page, language=mediator.language
+            )
+            # Ensure environment_variables is a list otherwise serialization will
+            # fail.
+            system_configuration.environment_variables = list(
+                mediator.GetEnvironmentVariables()
+            )
+            system_configuration.hostname = mediator.hostname
+            system_configuration.keyboard_layout = mediator.GetValue("keyboard_layout")
+            system_configuration.operating_system = mediator.GetValue(
+                "operating_system"
+            )
+            system_configuration.operating_system_product = mediator.GetValue(
+                "operating_system_product"
+            )
+            system_configuration.operating_system_version = mediator.GetValue(
+                "operating_system_version"
+            )
+            # TODO: add support for multi file system system configurations.
+            system_configuration.path_specs = [path_spec]
 
-                system_configurations.append(system_configuration)
-            finally:
-                mediator.Reset()
+            if mediator.time_zone:
+                system_configuration.time_zone = mediator.time_zone.zone
+
+            system_configurations.append(system_configuration)
 
         if system_configurations:
             # TODO: kept for backwards compatibility.

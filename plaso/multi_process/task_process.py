@@ -62,7 +62,10 @@ class MultiProcessTaskProcess(base_process.MultiProcessBaseProcess):
             url = redis_store.RedisAttributeContainerStore.DEFAULT_REDIS_URL
             redis_client = redis.from_url(url=url, socket_timeout=60)
             try:
-                redis_client.client_setname("task_process")
+                try:
+                    redis_client.client_setname("task_process")
+                except redis.exceptions.ResponseError:
+                    pass
 
                 redis_hash_name = self._GetProcessedRedisHashName(
                     task.session_identifier

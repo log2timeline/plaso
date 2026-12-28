@@ -27,20 +27,30 @@ from tests import test_lib as shared_test_lib
 class TestEngine(engine.BaseEngine):
     """Class that defines the processing engine for testing."""
 
-    def __init__(self):
-        """Initialize a test engine object."""
-        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
-        test_file_path = shared_test_lib.GetTestFilePath(["SOFTWARE"])
-        file_system_builder.AddFileReadData(
-            "/Windows/System32/config/SOFTWARE", test_file_path
-        )
-        test_file_path = shared_test_lib.GetTestFilePath(["SYSTEM"])
-        file_system_builder.AddFileReadData(
-            "/Windows/System32/config/SYSTEM", test_file_path
-        )
+    def __init__(self, file_systems=None):
+        """Initialize a test engine object.
+
+        Args:
+          file_systems (Optional[dict[str, dfvfs.FileSystem]]): file systems per
+              volume location, where None represents a single Windows file system
+              that is used for every location.
+        """
+        file_system = None
+        if file_systems is None:
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            test_file_path = shared_test_lib.GetTestFilePath(["SOFTWARE"])
+            file_system_builder.AddFileReadData(
+                "/Windows/System32/config/SOFTWARE", test_file_path
+            )
+            test_file_path = shared_test_lib.GetTestFilePath(["SYSTEM"])
+            file_system_builder.AddFileReadData(
+                "/Windows/System32/config/SYSTEM", test_file_path
+            )
+            file_system = file_system_builder.file_system
 
         super().__init__()
-        self._file_system = file_system_builder.file_system
+        self._file_system = file_system
+        self._file_systems = file_systems
         self._mount_point = path_spec_factory.Factory.NewPathSpec(
             dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/"
         )
@@ -63,7 +73,10 @@ class TestEngine(engine.BaseEngine):
                 searcher (FileSystemSearcher) to indicate the base location of
                 the file system
         """
-        return self._file_system, self._mount_point
+        if self._file_systems is None:
+            return self._file_system, self._mount_point
+
+        return self._file_systems[file_system_path_spec.location], self._mount_point
 
 
 class BaseEngineTest(shared_test_lib.BaseTestCase):
@@ -422,6 +435,106 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(source_configurations), 1)
         self.assertEqual(source_configurations[0].operating_system, "Windows NT")
+
+    def testPreprocessSourceWithVolumeWithoutOperatingSystem(self):
+        """Tests the PreprocessSource function with a volume without OS."""
+        test_plist_path = self._GetTestFilePath(["plist", "com.apple.HIToolbox.plist"])
+        self._SkipIfPathNotExists(test_plist_path)
+
+        test_artifacts_path = shared_test_lib.GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        # The first volume contains a macOS keyboard layout but no operating
+        # system and the second volume contains a Linux operating system.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFileReadData(
+            "/Library/Preferences/com.apple.HIToolbox.plist", test_plist_path
+        )
+        first_file_system = file_system_builder.file_system
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/etc/hostname", b"plaso.example.com\n")
+        second_file_system = file_system_builder.file_system
+
+        test_engine = TestEngine(
+            {"/volume1": first_file_system, "/volume2": second_file_system}
+        )
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        file_system_path_specs = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/volume1"
+            ),
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/volume2"
+            ),
+        ]
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        source_configurations = test_engine.PreprocessSource(
+            file_system_path_specs, storage_writer
+        )
+
+        self.assertEqual(len(source_configurations), 1)
+        self.assertEqual(source_configurations[0].operating_system, "Linux")
+        self.assertIsNone(source_configurations[0].keyboard_layout)
+
+    def testPreprocessSourceWithMultipleOperatingSystems(self):
+        """Tests the PreprocessSource function with multiple operating systems."""
+        test_artifacts_path = shared_test_lib.GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        # The first volume contains a Windows operating system and the second
+        # volume contains a Linux operating system.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/Windows/System32/ntoskrnl.exe", b"")
+        first_file_system = file_system_builder.file_system
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/etc/hostname", b"plaso.example.com\n")
+        second_file_system = file_system_builder.file_system
+
+        test_engine = TestEngine(
+            {"/volume1": first_file_system, "/volume2": second_file_system}
+        )
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        file_system_path_specs = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/volume1"
+            ),
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/volume2"
+            ),
+        ]
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        source_configurations = test_engine.PreprocessSource(
+            file_system_path_specs, storage_writer
+        )
+
+        self.assertEqual(len(source_configurations), 2)
+        self.assertEqual(source_configurations[0].operating_system, "Windows NT")
+        self.assertEqual(source_configurations[1].operating_system, "Linux")
+
+        # The knowledge base is filled from the first system configuration.
+        expected_environment_variables = sorted(
+            environment_variable.name
+            for environment_variable in source_configurations[0].environment_variables
+        )
+        self.assertNotEqual(expected_environment_variables, [])
+
+        environment_variables = sorted(
+            environment_variable.name
+            for environment_variable in (
+                test_engine.knowledge_base.GetEnvironmentVariables()
+            )
+        )
+        self.assertEqual(environment_variables, expected_environment_variables)
 
     def testSetPreferredVFSBackEnd(self):
         """Tests the SetPreferredVFSBackEnd function."""

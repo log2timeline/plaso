@@ -77,7 +77,7 @@ plaso.parsers.jsonl\_plugins.ios\_app\_privacy module
    :undoc-members:
 
 plaso.parsers.jsonl\_plugins.kunai module
-------------------------------------------
+-----------------------------------------
 
 .. automodule:: plaso.parsers.jsonl_plugins.kunai
    :members:
