@@ -624,11 +624,13 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
             "http_method": "GET",
             "http_status_code": 404,
             "last_written_time": "2026-12-09T23:59:38+00:00",
-            "requested_uri_stem": r"/:”,1) #If+P=0 End+Sub Shared+Sub+New Dim+r=HttpContext.Current."
-            r"Response r.Write(“NEMESIIS-R”) r.Write(“CE:”) r.Write(System.Environment."
+            "requested_uri_stem": r"/:”,1) #If+P=0 End+Sub Shared"
+            r"+Sub+New Dim+r=HttpContext.Current.Response r.Write"
+            r"(“NEMESIIS-R”) r.Write(“CE:”) r.Write(System.Environment."
             r"MachineName) r.Flush r.End End+Sub Sub+R(__ctrl) #Const+P=1 "
-            r"#EndIf 'ab138392/.../.../.../.../.../.../.../.../Windows/WinSxS/x86_netfx4-"
-            r"aspnet_webadmin_b03f5f7f11d50a3a_4.0.15806.0_none_ef6ed2fb18694515/default.aspx"
+            r"#EndIf 'ab138392/.../.../.../.../.../.../.../.../Windows/WinSxS/x86"
+            r"_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15806.0_none_"
+            r"ef6ed2fb18694515/default.aspx"
             r"/?\..\..\..\..\..\..\..\..\..\..\..\..\..\..",
             "source_ip_address": "10.10.1.28",
             "user_agent": "nemesiis-cve-2026-142748-poc",
