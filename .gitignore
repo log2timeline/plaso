@@ -45,3 +45,7 @@ tests-coverage.txt
 
 # Python Virtual Environments
 venv/
+
+# Log files
+*.log
+*.log.gz

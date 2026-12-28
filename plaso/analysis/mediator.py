@@ -71,6 +71,29 @@ class AnalysisMediator:
         """
         return path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
 
+    @classmethod
+    def _NormalizeUserPath(cls, path):
+        """Normalizes a path for user directory prefix matching.
+
+        Converts backslashes to forward slashes, strips a leading Windows drive
+        letter prefix (such as "c:"), and lowercases the path so disk-image
+        paths (without drive letters) match Registry ProfileImagePath entries.
+
+        Args:
+          path (str): path to normalize.
+
+        Returns:
+          str: normalized path.
+        """
+        normalized_path = path.replace("\\", "/").lower()
+        if (
+            len(normalized_path) >= 2
+            and normalized_path[1] == ":"
+            and normalized_path[0].isalpha()
+        ):
+            normalized_path = normalized_path[2:]
+        return normalized_path
+
     def GetUsernameForPath(self, path):
         """Retrieves a username for a specific path.
 
@@ -84,16 +107,18 @@ class AnalysisMediator:
           str: username or None if the path does not appear to be within a user's
               directory.
         """
-        path = path.lower()
+        normalized_path = self._NormalizeUserPath(path)
 
         if self._user_accounts:
             for user_account in self._user_accounts:
                 if user_account.user_directory:
-                    user_directory = user_account.user_directory.lower().rstrip("/\\")
+                    user_directory = self._NormalizeUserPath(
+                        user_account.user_directory
+                    ).rstrip("/")
                     if not user_directory:
                         continue
-                    if path == user_directory or path.startswith(
-                        (f"{user_directory:s}/", f"{user_directory:s}\\")
+                    if normalized_path == user_directory or normalized_path.startswith(
+                        f"{user_directory:s}/"
                     ):
                         return user_account.username
 
@@ -107,6 +132,8 @@ class AnalysisMediator:
         """
         if self._storage_writer:
             self._storage_writer.AddAttributeContainer(analysis_result)
+
+        self.last_activity_timestamp = time.time()
 
     def ProduceAnalysisReport(self, plugin):
         """Produces an analysis report.

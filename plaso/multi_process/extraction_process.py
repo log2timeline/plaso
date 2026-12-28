@@ -4,6 +4,8 @@ from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.containers import event_sources
+from plaso.engine import engine
 from plaso.engine import worker
 from plaso.lib import definitions
 from plaso.lib import errors
@@ -19,6 +21,10 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
     # Maximum number of dfVFS file system objects to cache in the worker process.
     _FILE_SYSTEM_CACHE_SIZE = 3
 
+    # Maximum number of sub directories that are processed as part of a task,
+    # instead of being produced as event sources that each require a task.
+    _MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES = 128
+
     def __init__(
         self,
         task_queue,
@@ -26,6 +32,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         system_configurations,
         windows_event_log_providers,
         registry_find_specs,
+        excluded_find_specs=None,
         **kwargs,
     ):
         """Initializes an extraction worker process.
@@ -42,11 +49,15 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
               EventLog providers.
           registry_find_specs (list[dfwinreg.FindSpec]): Windows Registry find
               specifications.
+          excluded_find_specs (Optional[list[dfvfs.FindSpec]]): find
+              specifications of file system paths that are excluded from
+              extraction.
           kwargs: keyword arguments to pass to multiprocessing.Process.
         """
         super().__init__(processing_configuration, **kwargs)
         self._abort = False
         self._current_display_name = ""
+        self._excluded_find_specs = excluded_find_specs
         self._extraction_worker = None
         self._file_system_cache = []
         self._number_of_consumed_sources = 0
@@ -166,7 +177,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
         status = {
             "display_name": self._current_display_name,
-            "identifier": self._name,
+            "identifier": self.name,
             "last_activity_timestamp": last_activity_timestamp,
             "number_of_consumed_event_data": None,
             "number_of_consumed_event_tags": None,
@@ -187,6 +198,12 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         # We need a resolver context per process to prevent multi processing issues with
         # file objects stored in images.
         self._resolver_context = context.Context()
+
+        # The preferred dfVFS back-ends are not inherited by worker processes that
+        # are not forked, such as with the spawn and forkserver start methods.
+        engine.BaseEngine.SetPreferredVFSBackEnd(
+            self._processing_configuration.vfs_back_end
+        )
 
         for credential_configuration in self._processing_configuration.credentials:
             path_spec_resolver.Resolver.key_chain.SetCredential(
@@ -213,9 +230,12 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         self._extraction_worker.SetExtractionConfiguration(
             self._processing_configuration.extraction
         )
+        self._extraction_worker.SetLocalDirectoryProcessing(
+            True, excluded_find_specs=self._excluded_find_specs
+        )
         self._parser_mediator.StartProfiling(
             self._processing_configuration.profiling,
-            self._name,
+            self.name,
             self._process_information,
         )
         self._StartProfiling(self._processing_configuration.profiling)
@@ -226,13 +246,13 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         if self._processing_profiler:
             self._extraction_worker.SetProcessingProfiler(self._processing_profiler)
 
-        logger.debug(f"Worker: {self._name!s} (PID: {self._pid:d}) started.")
+        logger.debug(f"Worker: {self.name!s} (PID: {self._pid:d}) started.")
 
         self._status = definitions.STATUS_INDICATOR_RUNNING
 
         try:
             logger.debug(
-                f"{self._name!s} (PID: {self._pid:d}) started monitoring task queue."
+                f"{self.name!s} (PID: {self._pid:d}) started monitoring task queue."
             )
             while not self._abort:
                 try:
@@ -251,14 +271,14 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 self._ProcessTask(task)
 
             logger.debug(
-                f"{self._name!s} (PID: {self._pid:d}) stopped monitoring task queue."
+                f"{self.name!s} (PID: {self._pid:d}) stopped monitoring task queue."
             )
 
         # All exceptions need to be caught here to prevent the process
         # from being killed by an uncaught exception.
         except Exception as exception:  # pylint: disable=broad-except
             logger.warning(
-                f"Unhandled exception in process: {self._name!s} (PID: {self._pid:d})."
+                f"Unhandled exception in process: {self.name!s} (PID: {self._pid:d})."
             )
             logger.exception(exception)
 
@@ -283,7 +303,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         else:
             self._status = definitions.STATUS_INDICATOR_COMPLETED
 
-        logger.debug(f"Worker: {self._name!s} (PID: {self._pid:d}) stopped.")
+        logger.debug(f"Worker: {self.name!s} (PID: {self._pid:d}) stopped.")
 
         try:
             self._task_queue.Close(abort=self._abort)
@@ -300,6 +320,10 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           path_spec (dfvfs.PathSpec): path specification.
+
+        Returns:
+          bool: False if there is no file entry for the path specification, True
+              otherwise.
         """
         self._current_display_name = parser_mediator.GetDisplayNameForPathSpec(
             path_spec
@@ -312,7 +336,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 logger.warning(
                     f"Unable to open file entry: {self._current_display_name:s}"
                 )
-                return
+                return False
 
             if (
                 path_spec
@@ -335,6 +359,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     f"{self._current_display_name:s}."
                 )
                 logger.exception(exception)
+
+        return True
 
     def _ProcessTask(self, task):
         """Processes a task.
@@ -386,6 +412,43 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
                     if self._abort:
                         break
+
+                # Sub directories are processed as part of the task, instead of each
+                # requiring a separate task. This is not done when a task is retried, so
+                # that a sub directory that causes the worker to fail does not cause the
+                # other sub directories to fail as well.
+                number_of_local_directories = 0
+                while (
+                    not self._abort
+                    and not task.number_of_retries
+                    and number_of_local_directories
+                    < self._MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES
+                ):
+                    path_spec = self._extraction_worker.PopLocalDirectoryPathSpec()
+                    if not path_spec:
+                        break
+
+                    if not self._ProcessPathSpec(
+                        self._extraction_worker, self._parser_mediator, path_spec
+                    ):
+                        # A sub directory without a file entry is produced as an
+                        # event source, so that the foreman produces the same
+                        # extraction warning as for other event sources.
+                        event_source = event_sources.EventSource(
+                            file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                            path_spec=path_spec,
+                        )
+                        self._parser_mediator.ProduceEventSource(event_source)
+                        continue
+
+                    self._number_of_consumed_sources += 1
+                    number_of_local_directories += 1
+
+                # Sub directories that were not processed are produced as event
+                # sources, so that they are processed by other tasks.
+                self._extraction_worker.ProduceLocalDirectoryEventSources(
+                    self._parser_mediator
+                )
 
             finally:
                 task.aborted = self._abort
