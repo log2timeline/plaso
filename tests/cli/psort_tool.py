@@ -450,19 +450,21 @@ Test argument parser.
         self.assertEqual(len(warnings_printed), 1)
         self.assertEqual(len(wait_calls), 1)
 
-    def testCheckStorageFile(self):
-        """Tests the _CheckStorageFile function."""
+    def testCheckExistingStorageFile(self):
+        """Tests the _CheckExistingStorageFile function."""
         test_tool = psort_tool.PsortTool()
         test_file_path = self._GetTestFilePath(["psort_test.plaso"])
         self._SkipIfPathNotExists(test_file_path)
 
         with shared_test_lib.TempDirectory() as temp_directory:
             with self.assertRaises(errors.BadConfigOption):
-                test_tool._CheckStorageFile(temp_directory)
+                test_tool._CheckExistingStorageFile(temp_directory)
 
         with _AttributeOverride(os, "access", lambda unused_path, unused_mode: False):
             with self.assertRaises(errors.BadConfigOption):
-                test_tool._CheckStorageFile(test_file_path, check_readable_only=False)
+                test_tool._CheckExistingStorageFile(
+                    test_file_path, check_readable_only=False
+                )
 
         with _AttributeOverride(
             storage_factory.StorageFactory,
@@ -470,7 +472,9 @@ Test argument parser.
             staticmethod(lambda unused_format: None),
         ):
             with self.assertRaises(errors.BadConfigOption):
-                test_tool._CheckStorageFile(test_file_path, check_readable_only=True)
+                test_tool._CheckExistingStorageFile(
+                    test_file_path, check_readable_only=True
+                )
 
         failing_storage_file = _FailingStorageFile()
         with _AttributeOverride(
@@ -479,7 +483,9 @@ Test argument parser.
             staticmethod(lambda unused_format: failing_storage_file),
         ):
             with self.assertRaises(errors.BadConfigOption):
-                test_tool._CheckStorageFile(test_file_path, check_readable_only=True)
+                test_tool._CheckExistingStorageFile(
+                    test_file_path, check_readable_only=True
+                )
 
     def testParseOptions(self):
         """Tests the ParseOptions function."""

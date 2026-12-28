@@ -4,7 +4,6 @@ import argparse
 import collections
 import json
 import os
-import sqlite3
 import uuid
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -19,7 +18,6 @@ from plaso.containers import events
 from plaso.containers import reports
 from plaso.containers import warnings
 from plaso.engine import path_helper
-from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.lib import loggers
 from plaso.serializer import json_serializer
@@ -705,23 +703,10 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
               is not supported.
 
         Raises:
-          BadConfigOption: if the storage file format is not supported or
-              the storage file cannot be opened.
+          BadConfigOption: if the storage file format is not supported.
         """
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(path)
         if not storage_reader:
-            # Open the storage file to determine why it is not supported.
-            storage_file = storage_factory.StorageFactory.CreateStorageFile(
-                definitions.STORAGE_FORMAT_SQLITE
-            )
-            try:
-                storage_file.Open(path=path)
-                storage_file.Close()
-            except (OSError, sqlite3.DatabaseError) as exception:
-                raise errors.BadConfigOption(
-                    f"Unable to open storage file: {path:s} with error: {exception!s}"
-                )
-
             raise errors.BadConfigOption(
                 f"Format of storage file: {path:s} not supported."
             )
@@ -2099,25 +2084,18 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=["process_resources"]
         )
-        # TODO: move check into _CheckStorageFile.
         self._storage_file_path = self.ParseStringOption(options, "storage_file")
-        if not self._storage_file_path:
-            raise errors.BadConfigOption("Missing storage file option.")
-
-        if not os.path.isfile(self._storage_file_path):
-            raise errors.BadConfigOption(
-                f"No such storage file: {self._storage_file_path:s}"
-            )
+        self._CheckExistingStorageFile(
+            self._storage_file_path, check_readable_only=True
+        )
 
         compare_storage_file_path = self.ParseStringOption(
             options, "compare_storage_file"
         )
         if compare_storage_file_path:
-            if not os.path.isfile(compare_storage_file_path):
-                raise errors.BadConfigOption(
-                    f"No such storage file: {compare_storage_file_path:s}"
-                )
-
+            self._CheckExistingStorageFile(
+                compare_storage_file_path, check_readable_only=True
+            )
             self._compare_storage_file_path = compare_storage_file_path
             self.compare_storage_information = True
 

@@ -5,6 +5,7 @@ import csv
 import gzip
 import json
 import os
+import shutil
 import sqlite3
 import unittest
 import zlib
@@ -1355,6 +1356,49 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
             finally:
                 test_store.Close()
+
+    def testOpenWithCorruptStorage(self):
+        """Tests the Open function with a corrupt storage file."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            # Test with a storage file that has supported metadata but a corrupt table.
+            corrupt_path = os.path.join(temp_directory, "corrupt.plaso")
+            shutil.copyfile(test_file_path, corrupt_path)
+
+            connection = sqlite3.connect(corrupt_path)
+            try:
+                page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+                root_page = connection.execute(
+                    "SELECT rootpage FROM sqlite_master WHERE name = 'event'"
+                ).fetchone()[0]
+            finally:
+                connection.close()
+
+            with open(corrupt_path, "r+b") as file_object:
+                file_object.seek((root_page - 1) * page_size, os.SEEK_SET)
+                file_object.write(b"\xff" * page_size)
+
+            # Test with a file that is not a SQLite database.
+            text_path = os.path.join(temp_directory, "text.plaso")
+            with open(text_path, "wb") as file_object:
+                file_object.write(b"This is not a storage file.")
+
+            for test_path, read_only, expected_error in (
+                (corrupt_path, True, "database disk image is malformed"),
+                (corrupt_path, False, "database disk image is malformed"),
+                (text_path, True, "file is not a database"),
+                (text_path, False, "file is not a database"),
+            ):
+                with self.subTest(test_path=test_path, read_only=read_only):
+                    test_store = sqlite_file.SQLiteStorageFile()
+
+                    with self.assertRaisesRegex(OSError, expected_error):
+                        test_store.Open(path=test_path, read_only=read_only)
+
+                    self.assertFalse(test_store._is_open)
+                    self.assertIsNone(test_store._connection)
 
     def testOpenWithUnsupportedStorage(self):
         """Tests the Open function with a storage file without metadata."""

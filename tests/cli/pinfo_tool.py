@@ -814,15 +814,6 @@ Storage files are different.
         with self.assertRaises(errors.BadConfigOption):
             test_tool._GetStorageReader("bogus.plaso")
 
-        with shared_test_lib.TempDirectory() as temp_directory:
-            storage_file_path = os.path.join(temp_directory, "storage.plaso")
-            with open(storage_file_path, "wb") as file_object:
-                file_object.write(b"This is not a storage file.")
-
-            expected_error = "with error: file is not a database"
-            with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
-                test_tool._GetStorageReader(storage_file_path)
-
     def _CreateCounter(self, container_class, number_of_events_per_key):
         """Creates a counter for testing.
 
@@ -1367,6 +1358,49 @@ Storage files are different.
         with self.assertRaises(errors.BadConfigOption):
             test_tool.ParseOptions(options)
 
+    def testParseOptionsWithUnsupportedStorageFile(self):
+        """Tests the ParseOptions function with an unsupported storage file."""
+        test_file_path = self._GetTestFilePath(["pinfo_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            old_format_path = os.path.join(temp_directory, "old_format.plaso")
+            shutil.copyfile(test_file_path, old_format_path)
+
+            connection = sqlite3.connect(old_format_path)
+            try:
+                connection.execute(
+                    "UPDATE metadata SET value = '20200101' "
+                    "WHERE key = 'format_version'"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            text_file_path = os.path.join(temp_directory, "text.plaso")
+            with open(text_file_path, "wb") as file_object:
+                file_object.write(b"This is not a storage file.")
+
+            for storage_file, compare_storage_file, expected_error in (
+                (old_format_path, None, "Format version: 20200101 is too old"),
+                (text_file_path, None, "file is not a database"),
+                (test_file_path, text_file_path, "file is not a database"),
+            ):
+                with self.subTest(
+                    storage_file=storage_file, compare_storage_file=compare_storage_file
+                ):
+                    test_tool = pinfo_tool.PinfoTool()
+
+                    options = test_lib.TestOptions()
+                    options.compare_storage_file = compare_storage_file
+                    options.storage_file = storage_file
+                    options.write = os.path.join(temp_directory, "output.txt")
+
+                    with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
+                        test_tool.ParseOptions(options)
+
+                    self.assertFalse(os.path.exists(options.write))
+
     def testPrintStorageInformation(self):
         """Tests the PrintStorageInformation function."""
         test_file_path = self._GetTestFilePath(["pinfo_test.plaso"])
@@ -1393,37 +1427,6 @@ Storage files are different.
         # Compare the output as list of lines which makes it easier to spot
         # differences.
         self.assertEqual(output.split("\n"), expected_output.split("\n"))
-
-    def testPrintStorageInformationWithUnsupportedFormatVersion(self):
-        """Tests the PrintStorageInformation function with an old format version."""
-        test_file_path = self._GetTestFilePath(["pinfo_test.plaso"])
-        self._SkipIfPathNotExists(test_file_path)
-
-        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
-
-        options = test_lib.TestOptions()
-        options.output_format = "text"
-
-        with shared_test_lib.TempDirectory() as temp_directory:
-            options.storage_file = os.path.join(temp_directory, "pinfo_test.plaso")
-            shutil.copyfile(test_file_path, options.storage_file)
-
-            connection = sqlite3.connect(options.storage_file)
-            try:
-                connection.execute(
-                    "UPDATE metadata SET value = '20200101' "
-                    "WHERE key = 'format_version'"
-                )
-                connection.commit()
-            finally:
-                connection.close()
-
-            test_tool.ParseOptions(options)
-
-            expected_error = "Format version: 20200101 is too old"
-            with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
-                test_tool.PrintStorageInformation()
 
     def _CreateRichStorageFile(self, storage_path, include_none_parser_chain=True):
         """Creates a SQLite storage file populated with diverse containers.

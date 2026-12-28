@@ -362,18 +362,13 @@ class PstealTool(
               storage file cannot be opened with read access.
           RuntimeError: if a non-recoverable situation is encountered.
         """
-        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-            self._storage_file_path
-        )
-        if not storage_reader:
-            if self._output_module:
-                self._output_module.Close()
-                self._output_module = None
-            raise errors.BadConfigOption(
-                f"Format of storage file: {self._storage_file_path:s} not supported"
+        try:
+            self._CheckExistingStorageFile(
+                self._storage_file_path, check_readable_only=True
             )
-
-        storage_reader.Close()
+        except errors.BadConfigOption:
+            self.Close()
+            raise
 
         configuration = self._CreateOutputAndFormattingProcessingConfiguration()
 

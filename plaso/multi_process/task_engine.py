@@ -2,7 +2,6 @@
 
 import os
 import shutil
-import sqlite3
 import tempfile
 
 from plaso.lib import definitions
@@ -90,18 +89,9 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
             if not os.path.isfile(merge_storage_file_path):
                 raise OSError("Merge task storage path is not a file.")
 
-        try:
-            task_storage_reader = (
-                storage_factory.StorageFactory.CreateTaskStorageReader(
-                    task_storage_format, task, merge_storage_file_path
-                )
-            )
-        except sqlite3.DatabaseError as exception:
-            raise OSError(
-                f"Unable to open task storage file: {merge_storage_file_path:s} "
-                f"with error: {exception!s}"
-            )
-
+        task_storage_reader = storage_factory.StorageFactory.CreateTaskStorageReader(
+            task_storage_format, task, merge_storage_file_path
+        )
         task_storage_reader.SetStorageProfiler(self._storage_profiler)
 
         return task_storage_reader

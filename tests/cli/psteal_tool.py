@@ -670,7 +670,8 @@ class PstealToolTest(test_lib.CLIToolTestCase):
                 file_object.write(b"not a plaso storage file")
 
             test_tool._storage_file_path = unsupported_path
-            with self.assertRaises(errors.BadConfigOption):
+            expected_error = "with error: file is not a database"
+            with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
                 test_tool.ProcessStorage()
 
         test_tool._storage_file_path = test_file_path

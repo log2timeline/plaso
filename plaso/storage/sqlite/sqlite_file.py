@@ -597,6 +597,26 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             order_by="timestamp",
         )
 
+    def Open(self, path=None, read_only=True, **kwargs):
+        """Opens the store.
+
+        Args:
+          path (Optional[str]): path to the attribute container store.
+          read_only (Optional[bool]): True if the file should be opened in
+              read-only mode.
+
+        Raises:
+          OSError: if the attribute container store is already opened or if
+              the database cannot be connected or read.
+          ValueError: if path is missing.
+        """
+        try:
+            super().Open(path=path, read_only=read_only, **kwargs)
+        except sqlite3.DatabaseError as exception:
+            raise OSError(
+                f"Unable to read storage file with error: {exception!s}"
+            ) from exception
+
     def PrefetchAttributeContainers(self, container_type, indexes):
         """Reads specific attribute containers into the read cache.
 
