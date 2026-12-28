@@ -10,15 +10,46 @@ from dfdatetime import time_elements as dfdatetime_time_elements
 try:
     from dfindexeddb import errors as dfindexeddb_errors
     from dfindexeddb.indexeddb import types as dfindexeddb_types
+    from dfindexeddb.indexeddb.firefox import definitions as dfindexeddb_definitions
     from dfindexeddb.indexeddb.firefox import gecko as dfindexeddb_gecko
 except ImportError:
+    dfindexeddb_definitions = None
     dfindexeddb_errors = None
     dfindexeddb_gecko = None
     dfindexeddb_types = None
 
 from plaso.containers import events
+from plaso.lib import errors
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
+
+if dfindexeddb_gecko:
+
+    class FirefoxStructuredCloneDecoder(dfindexeddb_gecko.JSStructuredCloneDecoder):
+        """Decodes a serialized JavaScript value with signed 32-bit integers."""
+
+        # pylint: disable=abstract-method
+
+        def _StartRead(self):
+            """Reads the start of a serialized value.
+
+            Returns:
+              object: decoded JavaScript value.
+            """
+            tag, _ = self._PeekTagAndData()
+            value = super()._StartRead()
+
+            # Note that dfindexeddb 20260210 decodes a 32-bit integer as unsigned.
+            if (
+                tag == dfindexeddb_definitions.StructuredDataType.INT32
+                and value > 0x7FFFFFFF
+            ):
+                value -= 0x100000000
+
+            return value
+
+else:
+    FirefoxStructuredCloneDecoder = None
 
 
 class FirefoxIndexedDBRecordEventData(events.EventData):
@@ -26,6 +57,8 @@ class FirefoxIndexedDBRecordEventData(events.EventData):
 
     Attributes:
       database_name (str): name of the IndexedDB database.
+      is_external_value (bool): True if the value of the record is stored in
+          an external file instead of in the database.
       javascript_dates (list[dfdatetime.DateTimeValues]): dates and times of
           the JavaScript Date objects stored in the value of the record.
       key (str): key of the record or the hexadecimal representation of
@@ -44,6 +77,7 @@ class FirefoxIndexedDBRecordEventData(events.EventData):
         """Initializes event data."""
         super().__init__(data_type=self.DATA_TYPE)
         self.database_name = None
+        self.is_external_value = None
         self.javascript_dates = None
         self.key = None
         self.object_store_name = None
@@ -140,6 +174,38 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
 
     # Maximum number of characters of a formatted key or value.
     _MAXIMUM_STRING_LENGTH = 1024
+
+    def _DecodeJavaScriptValue(self, decoder_class, encoded_data, javascript_dates):
+        """Decodes an encoded JavaScript value and formats it as a string.
+
+        Args:
+          decoder_class (type): dfindexeddb class to decode the data.
+          encoded_data (bytes): encoded JavaScript value.
+          javascript_dates (list[datetime.datetime]): JavaScript Date values
+              found in the value.
+
+        Returns:
+          str: formatted JavaScript value.
+
+        Raises:
+          ParseError: if the JavaScript value cannot be decoded.
+        """
+        try:
+            value = decoder_class.FromBytes(encoded_data)
+            return self._FormatJavaScriptValue(value, javascript_dates, set())
+
+        except (
+            dfindexeddb_errors.DecoderError,
+            dfindexeddb_errors.ParserError,
+            IndexError,
+            NotImplementedError,
+            OSError,
+            OverflowError,
+            TypeError,
+            ValueError,
+            struct.error,
+        ) as exception:
+            raise errors.ParseError(exception)
 
     def _FormatJavaScriptValue(self, value, javascript_dates, visited, depth=0):
         """Formats a decoded JavaScript value as a string.
@@ -293,20 +359,10 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             return
 
         try:
-            key = dfindexeddb_gecko.IDBKey.FromBytes(encoded_key)
-            key = self._FormatJavaScriptValue(key, javascript_dates, set())
-
-        except (
-            dfindexeddb_errors.DecoderError,
-            dfindexeddb_errors.ParserError,
-            IndexError,
-            NotImplementedError,
-            OSError,
-            OverflowError,
-            TypeError,
-            ValueError,
-            struct.error,
-        ) as exception:
+            key = self._DecodeJavaScriptValue(
+                dfindexeddb_gecko.IDBKey, encoded_key, javascript_dates
+            )
+        except errors.ParseError as exception:
             parser_mediator.ProduceWarning(
                 f"unable to decode key of record in object store: "
                 f"{object_store_name!s} with error: {exception!s}"
@@ -314,32 +370,29 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             key = f"0x{encoded_key.hex():s}"
 
         encoded_value = self._GetRowValue(query_hash, row, "data")
-        if not isinstance(encoded_value, bytes):
-            encoded_value = b""
 
-        try:
-            value = dfindexeddb_gecko.JSStructuredCloneDecoder.FromBytes(encoded_value)
-            value = self._FormatJavaScriptValue(value, javascript_dates, set())
+        # Firefox stores a large value in an external file, in which case the data
+        # is an integer that refers to the file.
+        is_external_value = isinstance(encoded_value, int)
 
-        except (
-            dfindexeddb_errors.DecoderError,
-            dfindexeddb_errors.ParserError,
-            IndexError,
-            NotImplementedError,
-            OSError,
-            OverflowError,
-            TypeError,
-            ValueError,
-            struct.error,
-        ) as exception:
-            parser_mediator.ProduceWarning(
-                f"unable to decode value of record with key: {key:s} in object "
-                f"store: {object_store_name!s} with error: {exception!s}"
-            )
-            value = None
+        value = None
+        if not is_external_value:
+            if not isinstance(encoded_value, bytes):
+                encoded_value = b""
+
+            try:
+                value = self._DecodeJavaScriptValue(
+                    FirefoxStructuredCloneDecoder, encoded_value, javascript_dates
+                )
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to decode value of record with key: {key:s} in object "
+                    f"store: {object_store_name!s} with error: {exception!s}"
+                )
 
         event_data = FirefoxIndexedDBRecordEventData()
         event_data.database_name = self._GetRowValue(query_hash, row, "database_name")
+        event_data.is_external_value = is_external_value
         event_data.javascript_dates = [
             self._GetDateTimeValue(javascript_date)
             for javascript_date in javascript_dates

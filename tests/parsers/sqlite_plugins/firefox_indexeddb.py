@@ -2,6 +2,7 @@
 """Tests for the Mozilla Firefox IndexedDB database plugin."""
 
 import sqlite3
+import struct
 import unittest
 
 from plaso.parsers import mediator as parsers_mediator
@@ -17,12 +18,30 @@ from tests.parsers.sqlite_plugins import test_lib
 class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Mozilla Firefox IndexedDB database plugin."""
 
+    def _CreateEncodedValue(self, *pairs):
+        """Creates an encoded value.
+
+        Args:
+          pairs (tuple[int, int]): tag and data of the structured clone data after
+              the header.
+
+        Returns:
+          str: hexadecimal representation of the encoded value.
+        """
+        value_data = b"".join(
+            [struct.pack("<II", data, tag) for tag, data in ((0xFFF10000, 0), *pairs)]
+        )
+        # Snappy data that consists of the uncompressed size and a single literal.
+        value_data_size = len(value_data)
+        return (bytes([value_data_size, (value_data_size - 1) << 2]) + value_data).hex()
+
     def _ParseRecordRow(self, encoded_key, encoded_value):
         """Parses a row of a record.
 
         Args:
           encoded_key (str): hexadecimal representation of the encoded key.
-          encoded_value (str): hexadecimal representation of the encoded value.
+          encoded_value (int|str): identifier of an external file or
+              the hexadecimal representation of the encoded value.
 
         Returns:
           FakeStorageWriter: storage writer.
@@ -34,10 +53,13 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         parser_mediator = parsers_mediator.ParserMediator()
         parser_mediator.SetStorageWriter(storage_writer)
 
+        if isinstance(encoded_value, str):
+            encoded_value = f"X'{encoded_value:s}'"
+
         query = (
             f"SELECT 'testdb' AS database_name, 'http://127.0.0.1' AS origin, "
             f"'notes' AS object_store_name, X'{encoded_key:s}' AS key, "
-            f"X'{encoded_value:s}' AS data"
+            f"{encoded_value!s} AS data"
         )
 
         database = sqlite3.connect(":memory:")
@@ -77,6 +99,68 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
                 self.assertFalse(result)
             finally:
                 database.Close()
+
+    def testParseRecordRowWithExternalValue(self):
+        """Tests the ParseRecordRow function with a value in an external file."""
+        for encoded_value in (0, 0x100000001):
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 1)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            expected_event_values = {
+                "data_type": "firefox:indexeddb:record",
+                "is_external_value": True,
+                "javascript_dates": None,
+                "key": '"k2"',
+                "value": None,
+            }
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRecordRowWithNumbers(self):
+        """Tests the ParseRecordRow function with number values."""
+        for pairs, expected_value in (
+            # 32-bit integers.
+            ([(0xFFFF0003, 0)], "0"),
+            ([(0xFFFF0003, 0x7FFFFFFF)], "2147483647"),
+            ([(0xFFFF0003, 0x80000000)], "-2147483648"),
+            ([(0xFFFF0003, 0xFFFFFFFF)], "-1"),
+            # The object: {"x": -1}
+            (
+                [
+                    (0xFFFF0008, 0),
+                    (0xFFFF0004, 0x80000001),
+                    (0, 0x78),
+                    (0xFFFF0003, 0xFFFFFFFF),
+                    (0xFFFF0013, 0),
+                ],
+                '{"x": -1}',
+            ),
+            # The floating-point values 4294967295 and -1.5
+            ([(0x41EFFFFF, 0xFFE00000)], "4294967295"),
+            ([(0xBFF80000, 0)], "-1.5"),
+            # The BigInt value 4294967295
+            ([(0xFFFF001D, 1), (0, 0xFFFFFFFF)], "4294967295"),
+        ):
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, {"value": expected_value})
 
     def testParseRecordRowWithInvalidKey(self):
         """Tests the ParseRecordRow function with a key that cannot be decoded."""
@@ -184,6 +268,7 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         expected_event_values = {
             "data_type": "firefox:indexeddb:record",
             "database_name": "testdb",
+            "is_external_value": False,
             "javascript_dates": ["2026-11-26T10:00:00.000000+00:00"],
             "key": "1",
             "object_store_name": "notes",
@@ -199,6 +284,7 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         expected_event_values = {
             "data_type": "firefox:indexeddb:record",
             "database_name": "testdb",
+            "is_external_value": False,
             "javascript_dates": None,
             "key": '"k2"',
             "object_store_name": "notes",
