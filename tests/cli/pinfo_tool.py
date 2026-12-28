@@ -182,6 +182,8 @@ Storage files are different.
                 "extraction_warnings_by_parser_chain",
                 "extraction_warnings_by_path_spec",
                 "parsers",
+                "preprocessing_warnings_by_parser_chain",
+                "preprocessing_warnings_by_path_spec",
                 "recovery_warnings_by_parser_chain",
                 "recovery_warnings_by_path_spec",
                 "timelining_warnings_by_parser_chain",
@@ -200,6 +202,48 @@ Storage files are different.
         )
 
         self.assertEqual(storage_counters["recovery_warnings_by_path_spec"], {})
+
+        # Test preprocessing warnings are counted by parser chain and path spec.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "preprocessing.plaso")
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=temp_file)
+            try:
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location="/Windows/System32"
+                )
+                storage_writer.AddAttributeContainer(
+                    warnings.PreprocessingWarning(
+                        message="Unable to parse value",
+                        path_spec=path_spec,
+                        plugin_name="windows_timezone",
+                    )
+                )
+            finally:
+                storage_writer.Close()
+
+            storage_reader = test_tool._GetStorageReader(temp_file)
+            try:
+                storage_counters = test_tool._CalculateStorageCounters(storage_reader)
+            finally:
+                storage_reader.Close()
+
+        preprocessing_by_plugin = storage_counters[
+            "preprocessing_warnings_by_parser_chain"
+        ]
+        self.assertEqual(
+            {
+                key: value.number_of_events
+                for key, value in preprocessing_by_plugin.items()
+            },
+            {"windows_timezone": 1},
+        )
+        preprocessing_by_path_spec = storage_counters[
+            "preprocessing_warnings_by_path_spec"
+        ]
+        self.assertEqual(len(preprocessing_by_path_spec), 1)
 
     def testCompareStoresWithStorageReaders(self):
         """Tests the _CompareStores function."""
@@ -1052,6 +1096,32 @@ Storage files are different.
         for event_source in json_event_sources.values():
             self.assertEqual(event_source["__container_type__"], "event_source")
 
+    def testPrintSourcesOverviewNonVerboseDoesNotIterateContainers(self):
+        """Tests non-verbose _PrintSourcesOverview uses O(1) container count."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+        test_tool._verbose = False
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+
+            def _FailGetAttributeContainers(unused_container_type):
+                raise AssertionError("Should not iterate event_source containers")
+
+            setattr(
+                storage_reader, "GetAttributeContainers", _FailGetAttributeContainers
+            )
+            test_tool._PrintSourcesOverview(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Total : 2", output)
+
     # TODO: add test for _PrintTasksInformation.
 
     def testPrintSessionsDetailsAsJSONWithSystemConfiguration(self):
@@ -1103,6 +1173,40 @@ Storage files are different.
         ]
         self.assertEqual(system_configuration_dict["code_page"], "cp1252")
         self.assertEqual(system_configuration_dict["hostname"]["name"], "WKS-TEST")
+
+    def testPrintStorageInformationWithAnalysisWarnings(self):
+        """Tests the PrintStorageInformation function with analysis warnings."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options = test_lib.TestOptions()
+            options.output_format = "text"
+            options.sections = "warnings"
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=options.storage_file)
+            try:
+                storage_writer.AddAttributeContainer(sessions.Session())
+                storage_writer.AddAttributeContainer(
+                    warnings.AnalysisWarning(
+                        message="Unable to examine event", plugin_name="tagging"
+                    )
+                )
+            finally:
+                storage_writer.Close()
+
+            test_tool.ParseOptions(options)
+            test_tool.PrintStorageInformation()
+
+        output = output_writer.ReadOutput()
+        self.assertNotIn("No warnings stored.", output)
+        self.assertIn("Analysis warnings generated per plugin", output)
+        self.assertIn("tagging : 1", output)
+        self.assertIn("Message : Unable to examine event", output)
 
     def testPrintWarningCountersJSON(self):
         """Tests the _PrintWarningCountersJSON function."""
@@ -1216,6 +1320,20 @@ Storage files are different.
 
         test_tool.ParseOptions(options)
         self.assertTrue(test_tool.list_sections)
+
+        # Test that the log file is only checked when it is used.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options = test_lib.TestOptions()
+            options.log_file = os.path.join(temp_directory, "bogus", "file.log")
+            options.storage_file = test_file_path
+
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ParseOptions(options)
+
+            options.show_troubleshooting = True
+
+            test_tool.ParseOptions(options)
+            self.assertTrue(test_tool.show_troubleshooting)
 
         options = test_lib.TestOptions()
         options.report = "bogus"

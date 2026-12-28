@@ -85,6 +85,7 @@ def Main():
     if tool.dependencies_check and not dependencies.CheckDependencies(
         verbose_output=False
     ):
+        tool.Close()
         return 1
 
     try:
@@ -106,6 +107,8 @@ def Main():
         errors.BadConfigOption,
         errors.SourceScannerError,
     ) as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
 

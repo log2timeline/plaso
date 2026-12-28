@@ -411,11 +411,24 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
             winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
             self.assertEqual(winevt_resources_helper._lcid, 0x040F)
 
+            close_calls = []
+            original_close = winevt_resources_helper.Close
+
+            def _RecordingClose():
+                close_calls.append(True)
+                original_close()
+
+            setattr(winevt_resources_helper, "Close", _RecordingClose)
+
             output_mediator.SetPreferredLanguageIdentifier(None)
             self.assertIsNone(output_mediator._lcid)
 
             winevt_resources_helper = output_mediator.GetWinevtResourcesHelper()
             self.assertEqual(winevt_resources_helper._lcid, 0x0409)
+            self.assertEqual(close_calls, [True])
+
+            output_mediator.Close()
+            self.assertIsNone(output_mediator._winevt_resources_helper)
 
             with self.assertRaises(ValueError):
                 output_mediator.SetPreferredLanguageIdentifier("bogus")

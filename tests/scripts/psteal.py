@@ -18,6 +18,7 @@ class TestPstealTool:
       called_list_methods (list[str]): names of list methods invoked.
       check_outdated_exception (Optional[BaseException]): exception raised by
           CheckOutDated.
+      close_calls (int): number of calls to Close.
       dependencies_check (bool): True if dependencies should be checked.
       extract_events_calls (int): number of calls to ExtractEventsFromSources.
       extract_events_exception (Optional[BaseException]): exception raised by
@@ -44,6 +45,7 @@ class TestPstealTool:
         super().__init__()
         self.called_list_methods = []
         self.check_outdated_exception = None
+        self.close_calls = 0
         self.dependencies_check = False
         self.extract_events_calls = 0
         self.extract_events_exception = None
@@ -66,7 +68,7 @@ class TestPstealTool:
 
     def Close(self):
         """Closes any output module opened by the tool."""
-        return
+        self.close_calls += 1
 
     def ExtractEventsFromSources(self):
         """Records a call to ExtractEventsFromSources or raises an exception."""
@@ -246,6 +248,7 @@ class PstealScriptTest(shared_test_lib.BaseTestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(check_dependencies_calls, [False])
         self.assertEqual(test_tool.extract_events_calls, 0)
+        self.assertEqual(test_tool.close_calls, 1)
 
         exit_code = self._RunMain(test_tool, check_dependencies_result=True)
 
@@ -266,25 +269,35 @@ class PstealScriptTest(shared_test_lib.BaseTestCase):
     def testMainProcessExceptions(self):
         """Tests Main handling exceptions during extraction and processing."""
         exception_cases = [
-            (BrokenPipeError(), 0, False),
-            (KeyboardInterrupt(), 1, True),
-            (errors.UserAbort(), 1, True),
-            (errors.SourceScannerError("scan error"), 1, True),
+            (BrokenPipeError(), 0, False, ""),
+            (KeyboardInterrupt(), 1, True, ""),
+            (errors.UserAbort(), 1, True, ""),
+            (OSError("write error"), 1, True, "write error\n"),
+            (RuntimeError("runtime error"), 1, True, "runtime error\n"),
+            (errors.BadConfigOption("open error"), 1, True, "open error\n"),
+            (errors.SourceScannerError("scan error"), 1, True, "scan error\n"),
         ]
 
-        for exception, expected_code, expect_warning in exception_cases:
+        for (
+            exception,
+            expected_code,
+            expect_warning,
+            expected_output,
+        ) in exception_cases:
             test_tool = TestPstealTool()
             test_tool.extract_events_exception = exception
+            stdout = io.StringIO()
 
             if expect_warning:
                 with self.assertLogs(level="WARNING") as log_context:
-                    exit_code = self._RunMain(test_tool)
+                    exit_code = self._RunMain(test_tool, stdout=stdout)
                 self.assertEqual(len(log_context.records), 1)
             else:
                 with self.assertNoLogs(level="WARNING"):
-                    exit_code = self._RunMain(test_tool)
+                    exit_code = self._RunMain(test_tool, stdout=stdout)
 
             self.assertEqual(exit_code, expected_code)
+            self.assertEqual(stdout.getvalue(), expected_output)
 
 
 if __name__ == "__main__":

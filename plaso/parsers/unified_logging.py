@@ -263,6 +263,8 @@ class FormatStringOperator:
       width (str): width.
     """
 
+    _MAXIMUM_FORMAT_WIDTH = 1024
+
     _PYTHON_SPECIFIERS = {
         "@": "s",
         "a": "f",
@@ -307,6 +309,8 @@ class FormatStringOperator:
             width = self.width or ""
             if width == "*":
                 width = ""
+            elif width.isdigit() and int(width, 10) > self._MAXIMUM_FORMAT_WIDTH:
+                width = str(self._MAXIMUM_FORMAT_WIDTH)
 
             python_specifier = self._PYTHON_SPECIFIERS.get(
                 self.specifier, self.specifier
@@ -328,11 +332,23 @@ class FormatStringOperator:
             elif precision == ".*":
                 precision = ""
 
+            elif (
+                precision.startswith(".")
+                and precision[1:].isdigit()
+                and int(precision[1:], 10) > self._MAXIMUM_FORMAT_WIDTH
+            ):
+                precision = f".{self._MAXIMUM_FORMAT_WIDTH:d}"
+
             if python_specifier in ("d", "o", "x", "X"):
                 flags = flags.replace("-", "<")
 
                 # Prevent: "ValueError: Precision not allowed in integer format
                 # specifier"
+                precision = ""
+
+            elif python_specifier == "c":
+                flags = flags.replace("-", "<")
+                flags = "".join(flag for flag in flags if flag in ("<", ">"))[:1]
                 precision = ""
 
             elif python_specifier == "s":
@@ -348,7 +364,7 @@ class FormatStringOperator:
                 if precision == ".0":
                     precision = ""
 
-            if python_specifier != "s":
+            if python_specifier not in ("c", "s"):
                 flags = flags.replace("-", "<")
                 align = "<" if "<" in flags else (">" if ">" in flags else "")
                 sign = "+" if "+" in flags else (" " if " " in flags else "")
@@ -1611,7 +1627,10 @@ class SignedIntegerFormatStringDecoder(BaseFormatStringDecoder):
         else:
             format_string = "{0:d}"
 
-        return format_string.format(integer_value)
+        try:
+            return format_string.format(integer_value)
+        except (OverflowError, ValueError):
+            return "<decode: unsupported value>"
 
 
 class SignpostDescriptionAttributeFormatStringDecoder(BaseFormatStringDecoder):
@@ -1656,7 +1675,10 @@ class SignpostDescriptionAttributeFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("d", "D", "i", "m"):
             if value_size not in (1, 2, 4, 8):
@@ -1669,7 +1691,10 @@ class SignpostDescriptionAttributeFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("@", "s", "S"):
             try:
@@ -1792,7 +1817,10 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("d", "D", "i", "m"):
             if value_size not in (1, 2, 4, 8):
@@ -1805,7 +1833,10 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("@", "s", "S"):
             try:
@@ -1986,7 +2017,10 @@ class UnsignedIntegerFormatStringDecoder(BaseFormatStringDecoder):
         else:
             format_string = "{0:d}"
 
-        return format_string.format(integer_value)
+        try:
+            return format_string.format(integer_value)
+        except (OverflowError, ValueError):
+            return "<decode: unsupported value>"
 
 
 class UUIDFormatStringDecoder(BaseFormatStringDecoder):
@@ -2305,7 +2339,9 @@ class DSCFile(BaseUnifiedLoggingFile):
           is_dynamic (bool): dynamic flag.
 
         Returns:
-          ImageValues: image value or None if not available.
+          ImageValues: image values, where only the string is set if the string
+              reference is not within the ranges of the shared-cache strings
+              (DSC) file.
 
         Raises:
           ParseError: if the image values cannot be read.
@@ -2336,10 +2372,7 @@ class DSCFile(BaseUnifiedLoggingFile):
                     text_offset=dsc_range.text_offset,
                 )
 
-        # TODO: if string_reference is invalid use:
-        # "<Invalid shared cache format string offset>"
-
-        return None
+        return ImageValues(string="<Invalid shared cache format string offset>")
 
     def ReadFileObject(self, file_object):
         """Reads a shared-cache strings (dsc) file-like object.
@@ -3021,10 +3054,11 @@ class TraceV3File(BaseUnifiedLoggingFile):
                     image_values = dsc_file.GetImageValues(string_reference, is_dynamic)
 
                 if not image_values:
-                    image_values = ImageValues(
-                        identifier=strings_file_identifier,
-                        text_offset=image_text_offset,
-                    )
+                    image_values = ImageValues()
+
+                if image_values.identifier is None:
+                    image_values.identifier = strings_file_identifier
+                    image_values.text_offset = image_text_offset
 
                 large_shared_cache_data = getattr(
                     tracepoint_data_object, "large_shared_cache_data", None

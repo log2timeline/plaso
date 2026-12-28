@@ -112,6 +112,46 @@ class FormatStringOperatorTest(shared_test_lib.BaseTestCase):
         format_string = format_string_operator.GetPythonFormatString()
         self.assertEqual(format_string.format("abc"), "abc")
 
+        # Width and precision are capped to avoid format-string memory bombs.
+        format_string_operator = unified_logging.FormatStringOperator(
+            precision=".999999999", specifier="f", width="999999999"
+        )
+        format_string = format_string_operator.GetPythonFormatString()
+        self.assertEqual(format_string, "{0:1024.1024f}")
+
+        # "%c" strips unsupported flags/precision, and out-of-range code points
+        # return "<decode: unsupported value>" instead of raising OverflowError.
+        format_string_operator = unified_logging.FormatStringOperator(
+            flags="+#0", precision=".2", specifier="c", width="4"
+        )
+        format_string = format_string_operator.GetPythonFormatString()
+        self.assertEqual(format_string, "{0:4c}")
+        self.assertEqual(format_string.format(65), "   A")
+
+        unsigned_decoder = unified_logging.UnsignedIntegerFormatStringDecoder()
+        self.assertEqual(
+            unsigned_decoder.FormatValue(
+                b"\x00\x00\x11\x00", format_string_operator=format_string_operator
+            ),
+            "<decode: unsupported value>",
+        )
+        signed_decoder = unified_logging.SignedIntegerFormatStringDecoder()
+        self.assertEqual(
+            signed_decoder.FormatValue(
+                b"\xff\xff\xff\xff", format_string_operator=format_string_operator
+            ),
+            "<decode: unsupported value>",
+        )
+        signpost_decoder = (
+            unified_logging.SignpostDescriptionAttributeFormatStringDecoder()
+        )
+        self.assertIn(
+            "<decode: unsupported value>",
+            signpost_decoder.FormatValue(
+                b"\x00\x00\x11\x00", format_string_operator=format_string_operator
+            ),
+        )
+
         # UUID decoder rejects non-16-byte values; OD membership rejects 1-byte
         # known type without payload.
         uuid_decoder = unified_logging.UUIDFormatStringDecoder()
@@ -1361,16 +1401,85 @@ class DSCFileTest(shared_test_lib.BaseTestCase):
 
         # Test with string references that are not within a range.
         image_values = test_file.GetImageValues(0x0800, False)
-        self.assertIsNone(image_values)
+        self.assertIsNotNone(image_values)
+        self.assertIsNone(image_values.identifier)
+        self.assertEqual(
+            image_values.string, "<Invalid shared cache format string offset>"
+        )
 
         image_values = test_file.GetImageValues(0x1800, False)
-        self.assertIsNone(image_values)
+        self.assertIsNotNone(image_values)
+        self.assertIsNone(image_values.identifier)
+        self.assertEqual(
+            image_values.string, "<Invalid shared cache format string offset>"
+        )
 
         image_values = test_file.GetImageValues(0x3000, False)
-        self.assertIsNone(image_values)
+        self.assertIsNotNone(image_values)
+        self.assertIsNone(image_values.identifier)
+        self.assertEqual(
+            image_values.string, "<Invalid shared cache format string offset>"
+        )
 
         image_values = test_file.GetImageValues(0x1000, True)
-        self.assertIsNone(image_values)
+        self.assertIsNotNone(image_values)
+        self.assertIsNone(image_values.identifier)
+        self.assertEqual(
+            image_values.string, "<Invalid shared cache format string offset>"
+        )
+
+    def testGetImageValuesWithDSCTestFile(self):
+        """Tests the GetImageValues function with a DSC test file."""
+        test_file_path = "/private/var/db/uuidtext/dsc/BE7FE6AD45603AE2883E432F78B45062"
+
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_APFS,
+            location=test_file_path,
+            parent=self._parent_path_spec,
+        )
+        file_entry = path_spec_resolver.Resolver.OpenFileEntry(test_path_spec)
+
+        test_file = unified_logging.DSCFile()
+        test_file.Open(file_entry)
+
+        try:
+            image_values = test_file.GetImageValues(0x001EBDB8, False)
+            self.assertIsNotNone(image_values)
+            self.assertEqual(
+                image_values.identifier,
+                uuid.UUID("5b14b45b-a15b-31ad-93fb-bac43c001a23"),
+            )
+            self.assertEqual(
+                image_values.path, "/usr/lib/system/libsystem_featureflags.dylib"
+            )
+            self.assertEqual(image_values.string, "FeatureFlags")
+            self.assertEqual(image_values.text_offset, 0x001E9000)
+
+            # Test with a string reference before the first range.
+            image_values = test_file.GetImageValues(0x00000000, False)
+            self.assertIsNotNone(image_values)
+            self.assertIsNone(image_values.identifier)
+            self.assertIsNone(image_values.path)
+            self.assertEqual(
+                image_values.string, "<Invalid shared cache format string offset>"
+            )
+
+            # Test with a string reference after the last range.
+            image_values = test_file.GetImageValues(0xFFFFFFFF, False)
+            self.assertIsNotNone(image_values)
+            self.assertEqual(
+                image_values.string, "<Invalid shared cache format string offset>"
+            )
+
+            # Test with a dynamic string reference after the last text range.
+            image_values = test_file.GetImageValues(0xFFFFFFFF, True)
+            self.assertIsNotNone(image_values)
+            self.assertEqual(
+                image_values.string, "<Invalid shared cache format string offset>"
+            )
+
+        finally:
+            test_file.Close()
 
     def testReadFileObject(self):
         """Tests the ReadFileObject function."""
@@ -4595,6 +4704,16 @@ class UnifiedLoggingParserTest(test_lib.ParserTestCase):
             "thread_identifier": 0,
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 27)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # An event with a format string reference that is not within the ranges of the
+        # shared-cache strings (DSC) file.
+        expected_event_values = {
+            "data_type": "macos:unified_logging:event",
+            "event_message": "<Invalid shared cache format string offset>",
+            "sender_image_identifier": "BE7FE6AD-4560-3AE2-883E-432F78B45062",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10262)
         self.CheckEventData(event_data, expected_event_values)
 
     def testParseWithSignpostTraceV3(self):
