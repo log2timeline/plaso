@@ -41,7 +41,7 @@ class NginxErrorLogEventData(events.EventData):
         self.thread_identifier = None
 
 
-class NginxErrorLogTextPlugin(interface.TextPlugin):
+class NginxErrorLogTextPlugin(interface.TextPluginWithLineContinuation):
     """Text parser plugin for nginx error log files."""
 
     NAME = "nginx_error"
@@ -97,20 +97,79 @@ class NginxErrorLogTextPlugin(interface.TextPlugin):
         "connection_identifier"
     )
 
+    _MESSAGE_BODY = (
+        pyparsing.restOfLine()
+        .set_whitespace_chars(" ")
+        .set_results_name("message_body")
+    )
+
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
+    # Note that a message can contain newlines, for example a PHP stack trace, and
+    # that a continuation line can contain a date and time.
     _LOG_LINE = (
-        _DATE_TIME
+        pyparsing.LineStart()
+        + _DATE_TIME
         + _LEVEL
         + _PROCESS_AND_THREAD_IDENTIFIER
-        + pyparsing.Optional(_CONNECTION_IDENTIFIER)
-        + pyparsing.restOfLine().set_results_name("message_body")
+        # Only skip spaces, otherwise the line after an empty message is read as
+        # the message.
+        + pyparsing.Optional(_CONNECTION_IDENTIFIER).set_whitespace_chars(" ")
+        + _MESSAGE_BODY
         + _END_OF_LINE
     )
 
     _LINE_STRUCTURES = [("log_line", _LOG_LINE)]
 
     VERIFICATION_GRAMMAR = _LOG_LINE
+
+    def __init__(self):
+        """Initializes a text parser plugin."""
+        super().__init__()
+        self._body_lines = None
+        self._event_data = None
+
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._event_data:
+            self._event_data.message_body = " ".join(self._body_lines) or None
+            parser_mediator.ProduceEventData(self._event_data)
+
+        self._ResetState()
+
+    def _ParseLogline(self, structure):
+        """Parses a log line.
+
+        Args:
+          structure (pyparsing.ParseResults): tokens from a parsed log line.
+
+        Raises:
+          ParseError: if the structure cannot be parsed.
+        """
+        time_elements_structure = self._GetValueFromStructure(structure, "date_time")
+
+        event_data = NginxErrorLogEventData()
+        event_data.connection_identifier = self._GetValueFromStructure(
+            structure, "connection_identifier"
+        )
+        event_data.level = self._GetValueFromStructure(structure, "level")
+        event_data.process_identifier = self._GetValueFromStructure(
+            structure, "process_identifier"
+        )
+        event_data.recorded_time = self._ParseTimeElements(time_elements_structure)
+        event_data.thread_identifier = self._GetValueFromStructure(
+            structure, "thread_identifier"
+        )
+
+        message_body = self._GetStringValueFromStructure(structure, "message_body")
+
+        self._body_lines = [message_body] if message_body else []
+        self._event_data = event_data
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
@@ -124,25 +183,18 @@ class NginxErrorLogTextPlugin(interface.TextPlugin):
         Raises:
           ParseError: if the structure cannot be parsed.
         """
-        time_elements_structure = self._GetValueFromStructure(structure, "date_time")
+        if key == "_line_continuation":
+            # Ignore continuation lines at the start of the file.
+            if self._body_lines is not None:
+                message_body = structure.replace("\n", " ").strip()
+                if message_body:
+                    self._body_lines.append(message_body)
 
-        event_data = NginxErrorLogEventData()
-        event_data.connection_identifier = self._GetValueFromStructure(
-            structure, "connection_identifier"
-        )
-        event_data.level = self._GetValueFromStructure(structure, "level")
-        event_data.message_body = self._GetStringValueFromStructure(
-            structure, "message_body"
-        )
-        event_data.process_identifier = self._GetValueFromStructure(
-            structure, "process_identifier"
-        )
-        event_data.recorded_time = self._ParseTimeElements(time_elements_structure)
-        event_data.thread_identifier = self._GetValueFromStructure(
-            structure, "thread_identifier"
-        )
+        else:
+            # Produce the event data of the previous log line.
+            self._ParseFinalize(parser_mediator)
 
-        parser_mediator.ProduceEventData(event_data)
+            self._ParseLogline(structure)
 
     def _ParseTimeElements(self, time_elements_structure):
         """Parses date and time elements of a log line.
@@ -171,6 +223,11 @@ class NginxErrorLogTextPlugin(interface.TextPlugin):
                 f"Unable to parse time elements with error: {exception!s}"
             )
 
+    def _ResetState(self):
+        """Resets stored values."""
+        self._body_lines = None
+        self._event_data = None
+
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the plugin.
 
@@ -193,6 +250,8 @@ class NginxErrorLogTextPlugin(interface.TextPlugin):
             self._ParseTimeElements(time_elements_structure)
         except errors.ParseError:
             return False
+
+        self._ResetState()
 
         return True
 

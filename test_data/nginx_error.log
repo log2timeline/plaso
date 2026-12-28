@@ -6,3 +6,10 @@
 2025/10/06 09:18:10 [crit] 1022#1022: *9 connect() to unix:/run/php/php8.2-fpm.sock failed (2: No such file or directory) while connecting to upstream, client: 198.51.100.23, server: localhost, request: "GET /index.php HTTP/1.1", upstream: "fastcgi://unix:/run/php/php8.2-fpm.sock:", host: "www.example.com"
 2025/10/06 09:20:31 [emerg] 1101#1101: unknown directive "servr" in /etc/nginx/conf.d/default.conf:2
 2025/10/06 09:25:58 [notice] 1021#1021: signal 15 (SIGTERM) received from 1, exiting
+2025/10/06 09:31:12 [error] 1203#1203: *15 FastCGI sent in stderr: "PHP message: PHP Fatal error:  Uncaught RuntimeException: Unable to load report 2025/10/06 in /var/www/html/report.php:42
+Stack trace:
+#0 /var/www/html/report.php(57): load_report()
+#1 /var/www/html/index.php(12): show_report()
+#2 {main}
+  thrown in /var/www/html/report.php on line 42" while reading response header from upstream, client: 203.0.113.77, server: localhost, request: "GET /index.php?page=report HTTP/1.1", upstream: "fastcgi://unix:/run/php/php8.2-fpm.sock:", host: "www.example.com"
+2025/10/06 09:31:13 [notice] 1201#1201: signal 3 (SIGQUIT) received from 1, shutting down

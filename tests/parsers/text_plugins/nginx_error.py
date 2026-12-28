@@ -32,6 +32,31 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
 
         return plugin.CheckRequiredFormat(parser_mediator, text_reader)
 
+    def _ParseMessages(self, data):
+        """Parses data of a log file, for which no warnings are expected.
+
+        Args:
+          data (bytes): data of a log file.
+
+        Returns:
+          list[str]: message body per event data.
+        """
+        plugin = nginx_error.NginxErrorLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=io.BytesIO(data))
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        return [
+            event_data.message_body
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
         result = self._CheckRequiredFormat(
@@ -93,7 +118,7 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 8)
+        self.assertEqual(number_of_event_data, 10)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -152,6 +177,83 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 6)
         self.CheckEventData(event_data, expected_event_values)
+
+        # A log line with a message that contains newlines.
+        expected_event_values = {
+            "connection_identifier": 15,
+            "data_type": "nginx:error_log:entry",
+            "level": "error",
+            "message_body": (
+                'FastCGI sent in stderr: "PHP message: PHP Fatal error:  Uncaught '
+                "RuntimeException: Unable to load report 2025/10/06 in "
+                "/var/www/html/report.php:42 Stack trace: "
+                "#0 /var/www/html/report.php(57): load_report() "
+                "#1 /var/www/html/index.php(12): show_report() #2 {main}   thrown in "
+                '/var/www/html/report.php on line 42" while reading response header '
+                "from upstream, client: 203.0.113.77, server: localhost, request: "
+                '"GET /index.php?page=report HTTP/1.1", upstream: '
+                '"fastcgi://unix:/run/php/php8.2-fpm.sock:", host: "www.example.com"'
+            ),
+            "process_identifier": 1203,
+            "recorded_time": "2025-10-06T09:31:12",
+            "thread_identifier": 1203,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
+        self.CheckEventData(event_data, expected_event_values)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 9)
+        self.CheckEventData(event_data, {"recorded_time": "2025-10-06T09:31:13"})
+
+    def testProcessWithLineContinuation(self):
+        """Tests the Process function on messages that contain newlines."""
+        # A continuation line that contains a log line does not start a new record.
+        messages = self._ParseMessages(
+            b"2025/10/07 11:02:13 [error] 2310#2310: *4 first\n"
+            b"#0 2025/10/07 11:02:12 [error] 2310#2310: *3 nested\n"
+            b"2025/10/07 11:02:14 [error] 2310#2310: *5 second\n"
+        )
+        self.assertEqual(
+            messages,
+            ["first #0 2025/10/07 11:02:12 [error] 2310#2310: *3 nested", "second"],
+        )
+
+        # Empty lines, an empty message and a last line without end of line.
+        messages = self._ParseMessages(
+            b"2025/10/07 11:02:13 [error] 2310#2310: *4 first\r\n\r\n"
+            b"2025/10/07 11:02:14 [error] 2310#2310:\n"
+            b"2025/10/07 11:02:15 [error] 2310#2310: *5 third\n"
+            b"last, client: 192.0.2.5"
+        )
+        self.assertEqual(messages, ["first", None, "third last, client: 192.0.2.5"])
+
+        messages = self._ParseMessages(
+            b"2025/10/07 11:02:13 [error] 2310#2310: *4 first\n"
+            b"2025/10/07 11:02:14 [error] 2310#2310: *5 second"
+        )
+        self.assertEqual(messages, ["first", "second"])
+
+        # Many long messages do not stop the parsing of the remainder of the file.
+        trace_data = b"".join(
+            [b"#%d /var/www/html/index.php(12): call()\n" % line for line in range(50)]
+        )
+        messages = self._ParseMessages(
+            b"".join(
+                [b"2025/10/07 11:02:13 [error] 2310#2310: *4 trace\n", trace_data] * 10
+            )
+        )
+        self.assertEqual(len(messages), 10)
+        self.assertTrue(messages[9].endswith("#49 /var/www/html/index.php(12): call()"))
+
+    def testProcessWithStartInMessage(self):
+        """Tests the Process function on a file that starts within a message."""
+        data = (
+            b"#1 /var/www/html/index.php(12): show_report()\n"
+            b"#2 {main}\n"
+            b"2025/10/07 11:02:14 [error] 2310#2310: *5 second\n"
+        )
+        self.assertFalse(self._CheckRequiredFormat(data))
+        self.assertEqual(self._ParseMessages(data), ["second"])
 
 
 if __name__ == "__main__":
