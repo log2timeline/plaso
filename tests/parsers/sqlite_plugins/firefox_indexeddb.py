@@ -148,6 +148,91 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         expected_formatted_value = ", ".join([f'"{expected_string:s}"'] * 3)
         self.assertEqual(formatted_value, f"[{expected_formatted_value:s}]")
 
+    def testParseRecordRowWithDates(self):
+        """Tests the ParseRecordRow function with a Date next to unusual values."""
+        for pairs, expected_value in (
+            # An invalid Date.
+            (
+                [
+                    (0xFFFF0007, 2),
+                    (0xFFFF0003, 0),
+                    (0xFFFF0005, 0),
+                    (0x7FF80000, 0),
+                    (0xFFFF0003, 1),
+                    (0xFFFF0005, 0),
+                    (0, 0),
+                    (0xFFFF0013, 0),
+                ],
+                "[Invalid Date, 1970-01-01T00:00:00.000Z]",
+            ),
+            # A Date of the year 275760 and references to both Date values.
+            (
+                [
+                    (0xFFFF0007, 4),
+                    (0xFFFF0003, 0),
+                    (0xFFFF0005, 0),
+                    (0x433EB208, 0xC2DC0000),
+                    (0xFFFF0003, 1),
+                    (0xFFFF0005, 0),
+                    (0, 0),
+                    (0xFFFF0003, 2),
+                    (0xFFFF000D, 1),
+                    (0xFFFF0003, 3),
+                    (0xFFFF000D, 2),
+                    (0xFFFF0013, 0),
+                ],
+                (
+                    "[Date(8640000000000000), 1970-01-01T00:00:00.000Z, "
+                    "Date(8640000000000000), 1970-01-01T00:00:00.000Z]"
+                ),
+            ),
+            # A string that ends with an unpaired surrogate.
+            (
+                [
+                    (0xFFFF0007, 2),
+                    (0xFFFF0003, 0),
+                    (0xFFFF0004, 2),
+                    (0, 0xD83D0061),
+                    (0xFFFF0003, 1),
+                    (0xFFFF0005, 0),
+                    (0, 0),
+                    (0xFFFF0013, 0),
+                ],
+                '["a\\ud83d", 1970-01-01T00:00:00.000Z]',
+            ),
+            # An array with a named property.
+            (
+                [
+                    (0xFFFF0007, 1),
+                    (0xFFFF0003, 0),
+                    (0xFFFF0005, 0),
+                    (0, 0),
+                    (0xFFFF0004, 0x80000005),
+                    (0x78, 0x65646E69),
+                    (0xFFFF0003, 3),
+                    (0xFFFF0013, 0),
+                ],
+                '[1970-01-01T00:00:00.000Z, "index": 3]',
+            ),
+        ):
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            number_of_dates = expected_value.count("1970-01-01T00:00:00.000Z")
+            expected_event_values = {
+                "javascript_dates": ["1970-01-01T00:00:00.000000+00:00"]
+                * number_of_dates,
+                "value": expected_value,
+            }
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, expected_event_values)
+
     def testParseRecordRowWithExternalValue(self):
         """Tests the ParseRecordRow function with a value in an external file."""
         for encoded_value in (0, 0x100000001):
@@ -391,6 +476,8 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             ],
             # A typed array of which the buffer is a number.
             [(0xFFFF0020, 1), (0, 1), (0xFFFF0003, 1), (0, 0)],
+            # A Date with a value that is not valid in JavaScript.
+            [(0xFFFF0005, 0), (0x7FF00000, 0)],
             # A DataView.
             [
                 (0xFFFF0021, 0x0),

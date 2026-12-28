@@ -26,6 +26,49 @@ from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
 
 
+class FirefoxJavaScriptArrayElements:
+    """Elements and named properties of a JavaScript array."""
+
+    def __init__(self, array):
+        """Initializes the elements of a JavaScript array.
+
+        Args:
+          array (JSArray): array.
+        """
+        super().__init__()
+        self._array = array
+
+    def __setitem__(self, key, value):
+        """Sets an element or a named property.
+
+        Args:
+          key (int|str): index of the element or name of the property.
+          value (object): value.
+        """
+        if isinstance(key, str):
+            self._array.properties[key] = value
+        else:
+            self._array.values[key] = value
+
+
+class FirefoxJavaScriptDate:
+    """JavaScript Date that is invalid or not supported by datetime.
+
+    Attributes:
+      timestamp (float): number of milliseconds since January 1, 1970, or NaN if
+          the date is invalid.
+    """
+
+    def __init__(self, timestamp):
+        """Initializes a JavaScript Date.
+
+        Args:
+          timestamp (float): number of milliseconds since January 1, 1970.
+        """
+        super().__init__()
+        self.timestamp = timestamp
+
+
 class FirefoxJavaScriptMap:
     """JavaScript Map, of which the keys can be of any type.
 
@@ -111,9 +154,8 @@ if dfindexeddb_gecko:
             if element_type == dfindexeddb_definitions.IndexedDBKeyType.BINARY:
                 return bytes(self._DecodeCodeUnits(is_binary=True))
 
-            type_offset += dfindexeddb_definitions.IndexedDBKeyType.ARRAY
-            if key_type < type_offset or type_offset != self._MAXIMUM_TYPE_OFFSET:
-                type_offset -= dfindexeddb_definitions.IndexedDBKeyType.ARRAY
+            array_offset = type_offset + dfindexeddb_definitions.IndexedDBKeyType.ARRAY
+            if key_type < array_offset or array_offset != self._MAXIMUM_TYPE_OFFSET:
                 return super()._DecodeJSValInternal(
                     key_type, type_offset, recursion_depth
                 )
@@ -237,6 +279,31 @@ if dfindexeddb_gecko:
 
             return value
 
+        def _DecodeDate(self):
+            """Decodes a Date.
+
+            Returns:
+              datetime.datetime|FirefoxJavaScriptDate: decoded Date.
+
+            Raises:
+              ParserError: if the Date cannot be decoded.
+            """
+            self._DecodeTagAndData()
+            _, timestamp = self.decoder.DecodeDouble()
+
+            if abs(timestamp) > 8.64e15:
+                raise dfindexeddb_errors.ParserError("Unsupported Date")
+
+            try:
+                value = datetime.datetime(
+                    1970, 1, 1, tzinfo=datetime.timezone.utc
+                ) + datetime.timedelta(milliseconds=timestamp)
+            except (OverflowError, ValueError):
+                value = FirefoxJavaScriptDate(timestamp)
+
+            self.all_objects.append(value)
+            return value
+
         def _DecodeRegexp(self, flags):
             """Decodes a regular expression.
 
@@ -255,6 +322,22 @@ if dfindexeddb_gecko:
                 ]
             )
             return value
+
+        def _DecodeString(self, data):
+            """Decodes a string.
+
+            Args:
+              data (int): encoding, in the most significant bit, and number of
+                  characters.
+
+            Returns:
+              str: decoded string, which can contain unpaired surrogates.
+            """
+            if data & 0x80000000:
+                return super()._DecodeString(data)
+
+            _, encoded_string = self.decoder.ReadBytes(data * 2)
+            return encoded_string.decode("utf-16-le", "surrogatepass")
 
         def _DecodeStructuredCloneTypes(self, tag, data):
             """Decodes an object that is not a JavaScript built-in object.
@@ -383,11 +466,17 @@ if dfindexeddb_gecko:
             object_index = len(self.all_objects)
 
             tag, _ = self._PeekTagAndData()
+            if tag == dfindexeddb_definitions.StructuredDataType.DATE_OBJECT:
+                return self._DecodeDate()
+
             value = super()._StartRead()
 
             if tag == dfindexeddb_definitions.StructuredDataType.INT32:
                 if value > 0x7FFFFFFF:
                     value -= 0x100000000
+
+            elif tag == dfindexeddb_definitions.StructuredDataType.ARRAY_OBJECT:
+                self._object_stack[-1] = FirefoxJavaScriptArrayElements(value)
 
             elif tag == dfindexeddb_definitions.StructuredDataType.MAP_OBJECT:
                 value = FirefoxJavaScriptMap()
@@ -647,6 +736,12 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             )
             return f"{iso8601_string:s}Z"
 
+        if isinstance(value, FirefoxJavaScriptDate):
+            if math.isnan(value.timestamp):
+                return "Invalid Date"
+
+            return f"Date({value.timestamp:.0f})"
+
         if id(value) in visited:
             return "<object reference>"
 
@@ -664,6 +759,15 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
                 )
                 for element_value in value.values
             ]
+            for name, property_value in value.properties.items():
+                formatted_name = self._FormatJavaScriptValue(
+                    name, javascript_dates, visited, depth + 1
+                )
+                formatted_value = self._FormatJavaScriptValue(
+                    property_value, javascript_dates, visited, depth + 1
+                )
+                formatted_values.append(f"{formatted_name:s}: {formatted_value:s}")
+
             formatted_values = ", ".join(formatted_values)
             return f"[{formatted_values:s}]"
 
