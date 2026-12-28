@@ -13,6 +13,22 @@ from plaso.parsers.winreg_plugins import task_scheduler
 from tests.parsers.winreg_plugins import test_lib
 
 
+class _TestWindowsRegistryStringValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Test Windows Registry value that strips the end-of-string character."""
+
+    def GetDataAsObject(self):
+        """Retrieves the data as an object.
+
+        Returns:
+          object: data as a Python type, where the end-of-string character of a string
+              is removed similar to pyregf.
+        """
+        value_object = super().GetDataAsObject()
+        if isinstance(value_object, str):
+            value_object = value_object.rstrip("\x00")
+        return value_object
+
+
 class _TestWindowsRegistryValueWithoutData(dfwinreg_fake.FakeWinRegistryValue):
     """Test Windows Registry value whose data is None."""
 
@@ -81,7 +97,7 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
                 "Id", data_type=id_value_data_type
             )
         else:
-            registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            registry_value = _TestWindowsRegistryStringValue(
                 "Id", data=id_value_data, data_type=id_value_data_type
             )
         tree_task_key.AddValue(registry_value)
@@ -171,6 +187,17 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithIdValue(self):
+        """Tests the Process function with an "Id" value that contains a GUID."""
+        id_value_data = self._TASK_IDENTIFIER.encode("utf-16-le") + b"\x00\x00"
+        self.assertEqual(len(id_value_data), 78)
+
+        task_name, number_of_warnings = self._ParseTestKey(
+            id_value_data, dfwinreg_definitions.REG_SZ
+        )
+        self.assertEqual(task_name, "SynchronizeTime")
+        self.assertEqual(number_of_warnings, 0)
 
     def testProcessWithIdValueWithoutEndOfStringCharacter(self):
         """Tests the Process function with an "Id" value of an unexpected size."""
