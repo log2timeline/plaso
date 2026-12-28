@@ -5,11 +5,25 @@ import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 
 from plaso.parsers.winreg_plugins import landesk
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _FakeUnreadableWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value of which the data cannot be read."""
+
+    @property
+    def data(self):
+        """Raises WinRegistryValueError to simulate value data that cannot be read."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate value data that cannot be read."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
 class LANDeskSoftwareMonitoringPluginTest(test_lib.RegistryPluginTestCase):
@@ -209,6 +223,51 @@ class LANDeskSoftwareMonitoringPluginTest(test_lib.RegistryPluginTestCase):
             "username": None,
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnreadableValues(self):
+        """Tests the Process function on values of which the data cannot be read."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "MonitorLog",
+            key_path_prefix="HKEY_LOCAL_MACHINE",
+            relative_key_path=self._KEY_PATH,
+        )
+        subkey = dfwinreg_fake.FakeWinRegistryKey("C:/Temp/test.exe")
+        registry_key.AddSubkey("C:/Temp/test.exe", subkey)
+
+        for value_name, data_type in (
+            ("Current User", dfwinreg_definitions.REG_SZ),
+            ("First Started", dfwinreg_definitions.REG_BINARY),
+            ("Last Started", dfwinreg_definitions.REG_BINARY),
+            ("Total Runs", dfwinreg_definitions.REG_DWORD),
+        ):
+            registry_value = _FakeUnreadableWinRegistryValue(
+                value_name, data_type=data_type
+            )
+            subkey.AddValue(registry_value)
+
+        plugin = landesk.LANDeskSoftwareMonitoringPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 4)
+
+        expected_event_values = {
+            "data_type": "windows:registry:landesk:software_monitoring",
+            "first_execution_time": None,
+            "last_execution_time": None,
+            "number_of_executions": None,
+            "path": "C:/Temp/test.exe",
+            "username": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
 

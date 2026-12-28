@@ -1,11 +1,6 @@
 """Windows Registry plugin to parse the LANDesk software monitoring keys."""
 
-import os
-
-from dfdatetime import filetime as dfdatetime_filetime
-
 from plaso.containers import events
-from plaso.lib import dtfabric_helper
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
 
@@ -44,9 +39,7 @@ class LANDeskSoftwareMonitoringEventData(events.EventData):
         self.username = None
 
 
-class LANDeskSoftwareMonitoringPlugin(
-    interface.WindowsRegistryPlugin, dtfabric_helper.DtFabricHelper
-):
+class LANDeskSoftwareMonitoringPlugin(interface.WindowsRegistryPlugin):
     """LANDesk software monitoring Windows Registry plugin."""
 
     NAME = "landesk_software_monitoring"
@@ -60,8 +53,6 @@ class LANDeskSoftwareMonitoringPlugin(
             )
         ]
     )
-
-    _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "filetime.yaml")
 
     def _ParseFiletimeValue(self, parser_mediator, registry_key, value_name):
         """Parses a FILETIME value.
@@ -77,28 +68,21 @@ class LANDeskSoftwareMonitoringPlugin(
               is not available, does not contain binary data or is not set.
         """
         registry_value = registry_key.GetValueByName(value_name)
-        if (
-            not registry_value
-            or not registry_value.data
-            or not registry_value.DataIsBinaryData()
-        ):
+        if not registry_value or not registry_value.DataIsBinaryData():
             return None
 
-        if len(registry_value.data) != 8:
+        value_data = self._GetValueData(parser_mediator, registry_key, registry_value)
+        if not value_data or value_data == bytes(8):
+            return None
+
+        if len(value_data) != 8:
             parser_mediator.ProduceWarning(
                 f"unsupported {value_name:s} value data size in key: "
                 f"{registry_key.path:s}"
             )
             return None
 
-        timestamp = self._ReadStructureFromByteStream(
-            registry_value.data, 0, self._GetDataTypeMap("filetime")
-        )
-
-        if not timestamp:
-            return None
-
-        return dfdatetime_filetime.Filetime(timestamp=timestamp)
+        return self._ParseFiletime(value_data)
 
     def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
         """Extracts events from a Windows Registry key.
@@ -122,11 +106,16 @@ class LANDeskSoftwareMonitoringPlugin(
 
             registry_value = subkey.GetValueByName("Total Runs")
             if registry_value and registry_value.DataIsInteger():
-                event_data.number_of_executions = registry_value.GetDataAsObject()
+                event_data.number_of_executions = self._GetValueAsObject(
+                    parser_mediator, subkey, registry_value
+                )
 
             registry_value = subkey.GetValueByName("Current User")
-            if registry_value and registry_value.data and registry_value.DataIsString():
-                event_data.username = registry_value.GetDataAsObject() or None
+            if registry_value and registry_value.DataIsString():
+                username = self._GetValueAsObject(
+                    parser_mediator, subkey, registry_value
+                )
+                event_data.username = username or None
 
             parser_mediator.ProduceEventData(event_data)
 
