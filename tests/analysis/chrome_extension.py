@@ -231,10 +231,16 @@ class ChromeExtensionTest(test_lib.AnalysisPluginTestCase):
             plugin._GetTitleFromChromeWebStore("ext_suffix"), "Another Ext"
         )
 
-        # No page content returned.
+        # No page content returned (and failure is cached so it is not fetched
+        # again on subsequent events for the same extension).
         plugin.page_content = None
+        fetches_before = plugin.number_of_page_fetches
         with self.assertLogs("analysis", level="WARNING"):
             self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_missing"))
+        self.assertIsNone(plugin._GetTitleFromChromeWebStore("ext_missing"))
+        self.assertEqual(plugin.number_of_page_fetches, fetches_before + 1)
+        self.assertIn("ext_missing", plugin._extensions)
+        self.assertIsNone(plugin._extensions["ext_missing"])
 
         # Page content without a matching title format.
         plugin.page_content = "<html><title>Unrecognized</title></html>"

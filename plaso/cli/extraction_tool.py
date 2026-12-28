@@ -946,7 +946,14 @@ class ExtractionTool(
             if presets_file.startswith(source_path):
                 presets_file = presets_file[len(source_path) + 1 :]
 
-            title = f"{title:s} ({presets_file:s})"
+            candidate_title = f"{title:s} ({presets_file:s})"
+            if len(candidate_title) <= 80:
+                title = candidate_title
+            else:
+                presets_basename = os.path.basename(presets_file)
+                candidate_title = f"{title:s} ({presets_basename:s})"
+                if len(candidate_title) <= 80:
+                    title = candidate_title
 
         presets_information = self._presets_manager.GetPresetsInformation()
 
