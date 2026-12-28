@@ -8,14 +8,14 @@ See additional details here:
   https://plaso.readthedocs.io/en/latest/sources/user/Using-psort.html
 """
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 import sys
 
 from plaso import dependencies
-from plaso.cli import tools as cli_tools
 from plaso.cli import psort_tool
+from plaso.cli import tools as cli_tools
 from plaso.lib import errors
 
 
@@ -94,8 +94,13 @@ def Main():
         return 1
 
     except errors.BadConfigOption as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
+
+    finally:
+        tool.Close()
 
     return 0
 

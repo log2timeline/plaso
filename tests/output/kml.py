@@ -221,6 +221,23 @@ class KMLOutputTest(test_lib.OutputModuleTestCase):
         header = test_file_object.getvalue()
         self.assertEqual(header, expected_header)
 
+        # Non-UTF-8 preferred encoding on the mediator must still produce valid
+        # UTF-8 KML output without raising UnicodeDecodeError.
+        output_mediator._preferred_encoding = "utf-16"
+        test_file_object = io.StringIO()
+        output_module._file_object = test_file_object
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[1])
+        )
+        field_values = output_module.GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, None
+        )
+        output_module.WriteHeader(output_mediator)
+        output_module.WriteFieldValues(output_mediator, field_values)
+        output_module.WriteFooter()
+        kml_root = ElementTree.fromstring(test_file_object.getvalue())
+        self.assertIsNotNone(kml_root)
+
 
 if __name__ == "__main__":
     unittest.main()

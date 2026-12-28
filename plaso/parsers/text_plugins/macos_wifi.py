@@ -40,7 +40,7 @@ class MacOSWiFiLogEventData(events.EventData):
 
 
 class MacOSWiFiLogTextPlugin(
-    interface.TextPlugin, dateless_helper.DateLessLogFormatHelper
+    interface.TextPluginWithLineContinuation, dateless_helper.DateLessLogFormatHelper
 ):
     """Text parser plugin MacOS Wi-Fi log (wifi.log) files."""
 
@@ -61,16 +61,12 @@ class MacOSWiFiLogTextPlugin(
         lambda tokens: int(tokens[0], 10)
     )
 
-    _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
-    )
-
     _THREE_LETTERS = pyparsing.Word(pyparsing.alphas, exact=3)
 
     # Regular expressions for known actions.
     _CONNECTED_RE = re.compile(r"Already\sassociated\sto\s(.*)\.\sBailing")
     _WIFI_PARAMETERS_RE = re.compile(
-        r"\[ssid=(.*?), bssid=(.*?), security=(.*?), rssi="
+        r"\[ssid=([^\[\]]*?), bssid=([^,\[\]]*?), security=([^,\[\]]*?), rssi="
     )
 
     _KNOWN_FUNCTIONS = [
@@ -82,7 +78,7 @@ class MacOSWiFiLogTextPlugin(
     _AGENT = (
         pyparsing.Literal("<")
         + pyparsing.Combine(
-            pyparsing.Literal("airportd") + pyparsing.CharsNotIn(">"),
+            pyparsing.Literal("airportd") + pyparsing.CharsNotIn(">\n"),
             joinString="",
             adjacent=True,
         ).set_results_name("agent")
@@ -106,7 +102,8 @@ class MacOSWiFiLogTextPlugin(
 
     # Log line with a known function name.
     _KNOWN_FUNCTION_LOG_LINE = (
-        _DATE_TIME.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME.set_results_name("date_time")
         + _AGENT
         + pyparsing.one_of(_KNOWN_FUNCTIONS).set_results_name("function")
         + pyparsing.Literal(":")
@@ -116,7 +113,8 @@ class MacOSWiFiLogTextPlugin(
 
     # Log line with an unknown function name.
     _LOG_LINE = (
-        _DATE_TIME.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME.set_results_name("date_time")
         + pyparsing.NotAny(
             _AGENT + pyparsing.one_of(_KNOWN_FUNCTIONS) + pyparsing.Literal(":")
         )
@@ -125,7 +123,8 @@ class MacOSWiFiLogTextPlugin(
     )
 
     _HEADER_LOG_LINE = (
-        _DATE_TIME.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME.set_results_name("date_time")
         + pyparsing.Literal("***Starting Up***").set_results_name("text")
         + _END_OF_LINE
     )
@@ -141,7 +140,8 @@ class MacOSWiFiLogTextPlugin(
     )
 
     _TURNED_OVER_HEADER_LOG_LINE = (
-        _DATE_TIME_TURNED_OVER_HEADER.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME_TURNED_OVER_HEADER.set_results_name("date_time")
         + pyparsing.Combine(
             pyparsing.Word(pyparsing.printables)
             + pyparsing.Word(pyparsing.printables)
@@ -166,6 +166,12 @@ class MacOSWiFiLogTextPlugin(
         ^ _TURNED_OVER_HEADER_LOG_LINE
     )
 
+    def __init__(self):
+        """Initializes a text parser plugin."""
+        super().__init__()
+        self._event_data = None
+        self._text_lines = None
+
     def _GetAction(self, action, text):
         """Parse the well known actions for easy reading.
 
@@ -177,9 +183,15 @@ class MacOSWiFiLogTextPlugin(
            str: a formatted string representing the known (or common) action.
                If the action is not known the original log text is returned.
         """
+        if not text:
+            return None
+
         # TODO: replace "x in y" checks by startswith if possible.
         if "airportdProcessDLILEvent" in action:
-            network_interface = text.split()[0]
+            parts = text.split()
+            if not parts:
+                return None
+            network_interface = parts[0]
             return f"Interface {network_interface:s} turn up."
 
         if "doAutoJoin" in action:
@@ -210,6 +222,36 @@ class MacOSWiFiLogTextPlugin(
 
         return text
 
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        self._ProduceEventData(parser_mediator)
+
+    def _ParseLogLine(self, structure):
+        """Parses a log line.
+
+        Args:
+          structure (pyparsing.ParseResults): tokens from a parsed log line.
+
+        Raises:
+          ParseError: if the structure cannot be parsed.
+        """
+        time_elements_structure = self._GetValueFromStructure(structure, "date_time")
+
+        event_data = MacOSWiFiLogEventData()
+        event_data.added_time = self._ParseTimeElements(time_elements_structure)
+        event_data.agent = self._GetValueFromStructure(structure, "agent")
+        event_data.function = self._GetValueFromStructure(structure, "function")
+
+        text = self._GetStringValueFromStructure(structure, "text")
+
+        self._event_data = event_data
+        self._text_lines = [text] if text else []
+
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
 
@@ -222,18 +264,20 @@ class MacOSWiFiLogTextPlugin(
         Raises:
           ParseError: if the structure cannot be parsed.
         """
-        time_elements_structure = self._GetValueFromStructure(structure, "date_time")
+        if key == "_line_continuation":
+            if not self._event_data:
+                raise errors.ParseError(
+                    "Unable to parse continuation line without preceding log line."
+                )
 
-        event_data = MacOSWiFiLogEventData()
-        event_data.added_time = self._ParseTimeElements(time_elements_structure)
-        event_data.agent = self._GetValueFromStructure(structure, "agent")
-        event_data.function = self._GetValueFromStructure(structure, "function")
-        event_data.text = self._GetStringValueFromStructure(structure, "text")
+            for line in structure.split("\n"):
+                line = line.strip()
+                if line:
+                    self._text_lines.append(line)
 
-        if key == "known_function_log_line":
-            event_data.action = self._GetAction(event_data.function, event_data.text)
-
-        parser_mediator.ProduceEventData(event_data)
+        else:
+            self._ProduceEventData(parser_mediator)
+            self._ParseLogLine(structure)
 
     def _ParseTimeElements(self, time_elements_structure):
         """Parses date and time elements of a log line.
@@ -303,6 +347,30 @@ class MacOSWiFiLogTextPlugin(
                 f"Unable to parse time elements with error: {exception!s}"
             )
 
+    def _ProduceEventData(self, parser_mediator):
+        """Produces the event data of the last parsed log line.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._event_data:
+            self._event_data.text = " ".join(self._text_lines) or None
+
+            if self._event_data.function and self._event_data.text:
+                self._event_data.action = self._GetAction(
+                    self._event_data.function, self._event_data.text
+                )
+
+            parser_mediator.ProduceEventData(self._event_data)
+
+        self._ResetState()
+
+    def _ResetState(self):
+        """Resets stored values."""
+        self._event_data = None
+        self._text_lines = None
+
     def CheckRequiredFormat(self, parser_mediator, text_reader):
         """Check if the log record has the minimal structure required by the plugin.
 
@@ -327,6 +395,8 @@ class MacOSWiFiLogTextPlugin(
             self._ParseTimeElements(time_elements_structure)
         except errors.ParseError:
             return False
+
+        self._ResetState()
 
         return True
 

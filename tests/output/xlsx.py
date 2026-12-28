@@ -127,6 +127,21 @@ class XLSXOutputModuleTest(test_lib.OutputModuleTestCase):
         )
         self.assertEqual(date_time_value, datetime.datetime(2012, 6, 27, 20, 17, 1))
 
+        # Zero timestamp must not fabricate 1970-01-01.
+        output_mediator.SetTimeZone("UTC")
+        event.timestamp = 0
+        self.assertEqual(
+            output_module._FormatDateTime(output_mediator, event, event_data),
+            "0000-00-00T00:00:00",
+        )
+
+        # Pre-1900 timestamp (for example Windows FILETIME 0) formats as text.
+        event.timestamp = -11644473600000000
+        self.assertEqual(
+            output_module._FormatDateTime(output_mediator, event, event_data),
+            "1601-01-01 00:00:00",
+        )
+
     def testGetFieldValues(self):
         """Tests the GetFieldValues function."""
         output_mediator = self._CreateOutputMediator()
@@ -259,6 +274,26 @@ class XLSXOutputModuleTest(test_lib.OutputModuleTestCase):
                 self.fail(exception)
 
             self.assertEqual(expected_header, rows[0])
+
+    def testCloseUnopenedAndRowLimit(self):
+        """Tests Close before Open and WriteFieldValues at _MAXIMUM_ROW_COUNT."""
+        # pylint: disable=protected-access
+        output_mediator = self._CreateOutputMediator()
+        output_module = xlsx.XLSXOutputModule()
+
+        # Closing an unopened module returns cleanly.
+        output_module.Close()
+
+        # At _MAXIMUM_ROW_COUNT, WriteFieldValues logs once and drops extra rows.
+        output_module._current_row = output_module._MAXIMUM_ROW_COUNT
+        output_module.WriteFieldValues(output_mediator, {"message": "dropped1"})
+        self.assertEqual(
+            output_module._current_row, output_module._MAXIMUM_ROW_COUNT + 1
+        )
+        output_module.WriteFieldValues(output_mediator, {"message": "dropped2"})
+        self.assertEqual(
+            output_module._current_row, output_module._MAXIMUM_ROW_COUNT + 1
+        )
 
 
 if __name__ == "__main__":
