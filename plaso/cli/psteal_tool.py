@@ -204,6 +204,8 @@ class PstealTool(
             default=True,
             help="Disable the dependencies check.",
         )
+        self.AddLogFileOptions(info_group)
+
         helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
             info_group, names=["status_view"]
         )
@@ -340,6 +342,9 @@ class PstealTool(
         self._output_filename = getattr(options, "write", None)
 
         self._EnforceProcessMemoryLimit(self._process_memory_limit)
+
+        # Update the data location with the calculated value.
+        options.data_location = self._data_location
 
         self._output_module = self._CreateOutputModule(options)
 
