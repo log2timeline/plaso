@@ -2,6 +2,8 @@
 """Tests for the Windows Registry file parser."""
 
 import contextlib
+import gzip
+import os
 import types
 import unittest
 
@@ -10,8 +12,11 @@ from artifacts import registry as artifacts_registry
 
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import context as dfvfs_context
 from dfvfs.resolver import resolver as path_spec_resolver
+from dfvfs.vfs import fake_file_system
 from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import regf as dfwinreg_regf
 from dfwinreg import registry as dfwinreg_registry
@@ -23,6 +28,7 @@ from plaso.parsers import winreg_parser
 # Register all plugins.
 from plaso.parsers import winreg_plugins  # pylint: disable=unused-import
 
+from tests import test_lib as shared_test_lib
 from tests.parsers import test_lib
 
 
@@ -51,10 +57,76 @@ def _PatchAttribute(target, attribute_name, value):
             delattr(target, attribute_name)
 
 
+class _DamagedFakeFileSystem(fake_file_system.FakeFileSystem):
+    """Fake file system of which the directories cannot be read."""
+
+    def FileEntryExistsByPathSpec(self, path_spec):
+        """Raises BackEndError to simulate a damaged directory."""
+        raise dfvfs_errors.BackEndError("damaged directory")
+
+    def GetFileEntryByPathSpec(self, path_spec):
+        """Raises BackEndError to simulate a damaged directory."""
+        raise dfvfs_errors.BackEndError("damaged directory")
+
+
 class WinRegistryParserTest(test_lib.ParserTestCase):
     """Tests for the Windows Registry file parser."""
 
     # pylint: disable=protected-access
+
+    def _CheckParseDirtyFileEntry(self, file_entry, expected_file_names):
+        """Checks the result of parsing a file entry of the dirty.hiv test file.
+
+        Args:
+          file_entry (dfvfs.FileEntry): file entry.
+          expected_file_names (list[str]): expected names of the transaction log
+              files in the warning.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        parser = winreg_parser.WinRegistryParser()
+        parser.Parse(parser_mediator, file_entry.GetFileObject())
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 12)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_message = (
+            "Windows Registry file is dirty (primary sequence number: 2, "
+            "secondary sequence number: 1), transaction logs were not "
+            "applied and recent changes may be missing"
+        )
+        if expected_file_names:
+            file_names = ", ".join(expected_file_names)
+            expected_message = (
+                f"{expected_message:s}, transaction log files: {file_names:s}"
+            )
+
+        extraction_warning = storage_writer.GetAttributeContainerByIndex(
+            "extraction_warning", 0
+        )
+        self.assertEqual(extraction_warning.message, expected_message)
+
+    def _ReadDirtyFileData(self):
+        """Reads the data of the dirty.hiv test file.
+
+        Returns:
+          bytes: data of the test file.
+        """
+        test_file_path = self._GetTestFilePath(["regf", "dirty.hiv"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with open(test_file_path, "rb") as file_object:
+            return file_object.read()
 
     def _GetParserChainOfPlugin(self, plugin_name):
         """Determines the parser chain of a parser plugin.
@@ -155,51 +227,62 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
             ),
         )
 
+    def testParseDirtyWithDamagedDirectory(self):
+        """Tests the Parse function on a dirty file in a damaged directory."""
+        file_system = _DamagedFakeFileSystem(
+            dfvfs_context.Context(),
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/"
+            ),
+        )
+        file_system.AddFileEntry("/dirty.hiv", file_data=self._ReadDirtyFileData())
+
+        file_entry = file_system.GetFileEntryByPath("/dirty.hiv")
+        self._CheckParseDirtyFileEntry(file_entry, [])
+
     def testParseDirtyWithTransactionLogFile(self):
         """Tests the Parse function on a dirty file with a transaction log file."""
-        test_file_path = self._GetTestFilePath(["regf", "dirty.hiv"])
-        self._SkipIfPathNotExists(test_file_path)
-
-        with open(test_file_path, "rb") as file_object:
-            file_data = file_object.read()
+        file_data = self._ReadDirtyFileData()
 
         file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
         file_system_builder.AddFile("/dirty.hiv", file_data)
         file_system_builder.AddFile("/dirty.hiv.LOG1", b"")
 
         file_entry = file_system_builder.file_system.GetFileEntryByPath("/dirty.hiv")
+        self._CheckParseDirtyFileEntry(file_entry, ["dirty.hiv.LOG1"])
 
-        storage_writer = self._CreateStorageWriter()
-        parser_mediator = self._CreateParserMediator(
-            storage_writer, file_entry=file_entry
+        # Test with names of which the case differs.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/Users/test/ntuser.dat.LOG2", b"")
+        file_system_builder.AddFile("/Users/test/ntuser.dat.LOG1", b"")
+        file_system_builder.AddFile("/Users/test/ntuser.dat.LOG", b"")
+        file_system_builder.AddFile("/Users/test/UsrClass.dat.LOG1", b"")
+        file_system_builder.AddFile("/Users/test/NTUSER.DAT", file_data)
+
+        file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            "/Users/test/NTUSER.DAT"
+        )
+        self._CheckParseDirtyFileEntry(
+            file_entry, ["ntuser.dat.LOG1", "ntuser.dat.LOG2"]
         )
 
-        parser = winreg_parser.WinRegistryParser()
-        file_object = file_entry.GetFileObject()
-        parser.Parse(parser_mediator, file_object)
+    def testParseDirtyWithoutParent(self):
+        """Tests the Parse function on a dirty file without a parent directory."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "dirty.hiv.gz")
+            with gzip.open(path, "wb") as file_object:
+                file_object.write(self._ReadDirtyFileData())
 
-        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
-            "event_data"
-        )
-        self.assertEqual(number_of_event_data, 12)
-
-        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
-            "extraction_warning"
-        )
-        self.assertEqual(number_of_warnings, 1)
-
-        extraction_warning = storage_writer.GetAttributeContainerByIndex(
-            "extraction_warning", 0
-        )
-        self.assertEqual(
-            extraction_warning.message,
-            (
-                "Windows Registry file is dirty (primary sequence number: 2, "
-                "secondary sequence number: 1), transaction logs were not "
-                "applied and recent changes may be missing, transaction log "
-                "files: dirty.hiv.LOG1"
-            ),
-        )
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=path
+            )
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_GZIP, parent=path_spec
+            )
+            file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+                path_spec, resolver_context=dfvfs_context.Context()
+            )
+            self._CheckParseDirtyFileEntry(file_entry, [])
 
     def testParseNTUserDat(self):
         """Tests the Parse function on a NTUSER.DAT file."""

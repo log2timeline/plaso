@@ -2,7 +2,7 @@
 
 import os
 
-from dfvfs.path import factory as path_spec_factory
+from dfvfs.lib import errors as dfvfs_errors
 
 from dfwinreg import regf as dfwinreg_regf
 from dfwinreg import registry as dfwinreg_registry
@@ -30,7 +30,7 @@ class WinRegistryParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
     _FILE_TYPE_PRIMARY = 0
 
-    _TRANSACTION_LOG_FILE_SUFFIXES = (".LOG1", ".LOG2")
+    _TRANSACTION_LOG_FILE_SUFFIXES = (".log1", ".log2")
 
     _ARTIFACTS_FILTER_HELPER = artifact_filters.ArtifactDefinitionsFiltersHelper
 
@@ -172,26 +172,36 @@ class WinRegistryParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
         transaction_log_file_names = []
 
         file_entry = parser_mediator.GetFileEntry()
-        if not file_entry:
+        if not file_entry or not file_entry.name:
             return transaction_log_file_names
 
-        path_spec = file_entry.path_spec
-        location = getattr(path_spec, "location", None)
-        if not path_spec or not location:
-            return transaction_log_file_names
+        # Note that the case of the names can differ, for example NTUSER.DAT and
+        # ntuser.dat.LOG1.
+        file_name_lower = file_entry.name.lower()
+        lookup_names = [
+            f"{file_name_lower:s}{suffix:s}"
+            for suffix in self._TRANSACTION_LOG_FILE_SUFFIXES
+        ]
 
-        file_system = file_entry.GetFileSystem()
+        try:
+            parent_file_entry = file_entry.GetParentFileEntry()
+            if parent_file_entry:
+                for sub_file_entry in parent_file_entry.sub_file_entries:
+                    name = sub_file_entry.name
+                    if name and name.lower() in lookup_names:
+                        transaction_log_file_names.append(name)
 
-        for suffix in self._TRANSACTION_LOG_FILE_SUFFIXES:
-            transaction_log_path_spec = path_spec_factory.Factory.NewPathSpec(
-                file_system.type_indicator,
-                location=f"{location:s}{suffix:s}",
-                parent=path_spec.parent,
+        except (
+            OSError,
+            dfvfs_errors.AccessError,
+            dfvfs_errors.BackEndError,
+            dfvfs_errors.PathSpecError,
+        ) as exception:
+            logger.debug(
+                f"Unable to determine transaction log files with error: {exception!s}"
             )
-            if file_system.FileEntryExistsByPathSpec(transaction_log_path_spec):
-                transaction_log_file_names.append(f"{file_entry.name:s}{suffix:s}")
 
-        return transaction_log_file_names
+        return sorted(transaction_log_file_names, key=lambda name: (name.lower(), name))
 
     def _NormalizeKeyPath(self, key_path):
         """Normalizes a Windows Registry key path.
