@@ -48,23 +48,25 @@ class OutputModulesArgumentsHelper(interface.ArgumentsHelper):
         # TODO: determine if this is repeated elsewhere and refactor this into
         # a helper function.
         arguments = sys.argv[1:]
-        argument_index = 0
+        output_format = "dynamic"
 
-        if "-o" in arguments:
-            argument_index = arguments.index("-o") + 1
-        elif "--output_format" in arguments:
-            argument_index = arguments.index("--output_format") + 1
-        elif "--output-format" in arguments:
-            argument_index = arguments.index("--output-format") + 1
+        for argument_index, argument in enumerate(arguments):
+            if argument in ("-o", "--output_format", "--output-format"):
+                if argument_index + 1 < len(arguments):
+                    output_format = arguments[argument_index + 1].strip()
+                break
+            if argument.startswith(("--output_format=", "--output-format=")):
+                output_format = argument.split("=", 1)[1].strip()
+                break
+            if argument.startswith("-o") and len(argument) > 2:
+                output_format = argument[2:].strip()
+                break
 
-        if 0 < argument_index < len(arguments):
-            names = [name.strip() for name in arguments[argument_index].split(",")]
-        else:
-            names = ["dynamic"]
-
-        if names and names != ["list"]:
+        # Only add the arguments of a single supported output format, an
+        # unsupported output format is reported by ParseOptions.
+        if output_manager.OutputManager.HasOutputClass(output_format):
             manager.ArgumentHelperManager.AddCommandLineArguments(
-                argument_group, category="output", names=names
+                argument_group, category="output", names=[output_format.lower()]
             )
 
     @classmethod

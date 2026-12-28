@@ -139,6 +139,9 @@ class PreprocessMediator:
         Raises:
           KeyError: if the Windows EventLog provider already exists.
         """
+        if not windows_eventlog_provider.log_sources:
+            return
+
         existing_provider = None
         provider_identifier = windows_eventlog_provider.identifier
         log_source = windows_eventlog_provider.log_sources[0]
@@ -233,20 +236,6 @@ class PreprocessMediator:
             self._storage_writer.AddAttributeContainer(warning)
 
         logger.debug(f"[{plugin_name:s}] {message:s}")
-
-    def Reset(self):
-        """Resets the values stored in the mediator."""
-        self._available_time_zones = {}
-        self._environment_variables = {}
-        self._file_entry = None
-        self._windows_eventlog_providers = {}
-        self._windows_eventlog_providers_by_identifier = {}
-        self._values = {}
-
-        self.code_page = None
-        self.hostname = None
-        self.language = None
-        self.time_zone = None
 
     def SetCodePage(self, code_page):
         """Sets the code page.

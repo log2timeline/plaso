@@ -16,11 +16,14 @@ then
     exit ${EXIT_FAILURE}
 fi
 
-declare -a formatter_entries=()
+declare -A formatter_entries=()
 
 while IFS= read -r line;
 do
-    formatter_entries+=("$line")
+    if [[ -n "$line" ]];
+    then
+        formatter_entries["$line"]=1
+    fi
 done < <(awk '
     /^[[:space:]]*data_type[[:space:]]*:/ {
         gsub(/.*data_type[[:space:]]*:[[:space:]]*'\''/, "", $0)
@@ -45,7 +48,7 @@ done < <(grep -rh "DATA_TYPE = " "plaso" --include="*.py" \
 
 declare -a missing_entries=()
 
-for entry in "${source_entries[@]}";
+for entry in "${!source_entries[@]}";
 do
     if [[ -z "${formatter_entries[$entry]}" ]];
     then
@@ -55,7 +58,7 @@ done
 
 declare -a unused_entries=()
 
-for entry in "${formatter_entries[@]}";
+for entry in "${!formatter_entries[@]}";
 do
     if [[ -z "${source_entries[$entry]}" ]];
     then
