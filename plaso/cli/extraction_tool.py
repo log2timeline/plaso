@@ -314,6 +314,47 @@ class ExtractionTool(
 
         return ",".join(sorted(parser_elements))
 
+    def _GetProcessingSettings(self):
+        """Retrieves the processing settings.
+
+        Returns:
+          list[tuple[str, str]]: names and values of the processing settings.
+        """
+        if (
+            self._single_process_mode
+            or self._source_type == dfvfs_definitions.SOURCE_TYPE_FILE
+        ):
+            processing_mode = "single process"
+        elif self._number_of_extraction_workers:
+            processing_mode = (
+                f"multi process ({self._number_of_extraction_workers:d} workers)"
+            )
+        else:
+            processing_mode = "multi process"
+
+        settings = [
+            ("Storage file", self._storage_file_path),
+            ("Storage format", self._storage_format),
+            ("Processing mode", processing_mode),
+            ("Parser filter expression", self._parser_filter_expression or "N/A"),
+            ("Hashers", self._hasher_names_string or "none"),
+        ]
+
+        if self._archive_types_string and self._archive_types_string != "none":
+            settings.append(("Archive types", self._archive_types_string))
+        if self._yara_rules_string:
+            settings.append(("YARA rules", "enabled"))
+        if self._preferred_time_zone:
+            settings.append(("Time zone", self._preferred_time_zone))
+        if self._preferred_codepage:
+            settings.append(("Codepage", self._preferred_codepage))
+        if self._preferred_language:
+            settings.append(("Language", self._preferred_language))
+        if self._preferred_year:
+            settings.append(("Year", f"{self._preferred_year:d}"))
+
+        return settings
+
     def _ParseExtractionOptions(self, options):
         """Parses the extraction options.
 
@@ -451,10 +492,22 @@ class ExtractionTool(
         if system_configurations:
             system_configuration = system_configurations[0]
 
+        parser_filter_expression = self._parser_filter_expression
+
         # TODO: add support for more than 1 system configuration.
         self._expanded_parser_filter_expression = (
             self._GetExpandedParserFilterExpression(system_configuration)
         )
+
+        # The parser filter expression can be set to the presets of the operating
+        # system after the processing settings were determined.
+        if self._parser_filter_expression != parser_filter_expression:
+            logger.info(
+                f"Processing setting: Parser filter expression: "
+                f"{self._parser_filter_expression:s}"
+            )
+            if not self._quiet_mode:
+                self._status_view.SetProcessingSettings(self._GetProcessingSettings())
 
         enabled_parser_names = self._expanded_parser_filter_expression.split(",")
 
@@ -769,6 +822,13 @@ class ExtractionTool(
             artifact_filters=self._artifact_filters,
             filter_file=self._filter_file,
         )
+
+        processing_settings = self._GetProcessingSettings()
+        for name, value in processing_settings:
+            logger.info(f"Processing setting: {name:s}: {value:s}")
+
+        if not self._quiet_mode:
+            self._status_view.SetProcessingSettings(processing_settings)
 
         self._output_writer.Write("\n")
         self._status_view.PrintExtractionStatusHeader(None)

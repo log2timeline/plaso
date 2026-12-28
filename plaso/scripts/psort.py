@@ -94,6 +94,8 @@ def Main():
         return 1
 
     except errors.BadConfigOption as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
 
