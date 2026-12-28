@@ -733,6 +733,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
             self._StopProfiling()
+            self._output_mediator.Close()
 
         output_module.WriteFooter()
 

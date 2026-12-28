@@ -85,6 +85,7 @@ def Main():
     if tool.dependencies_check and not dependencies.CheckDependencies(
         verbose_output=False
     ):
+        tool.Close()
         return 1
 
     try:
