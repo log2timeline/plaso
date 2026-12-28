@@ -4,7 +4,9 @@ import abc
 import codecs
 import datetime
 import locale
+import os
 import sys
+import tempfile
 import textwrap
 import time
 
@@ -184,6 +186,9 @@ class CLITool:
 
         Args:
           options (argparse.Namespace): command line arguments.
+
+        Raises:
+          BadConfigOption: if the log file cannot be written.
         """
         self._log_file = self.ParseStringOption(options, "log_file")
         if not self._log_file:
@@ -192,6 +197,44 @@ class CLITool:
                 f"{self.NAME:s}-{local_date_time.year:04d}{local_date_time.month:02d}"
                 f"{local_date_time.day:02d}T{local_date_time.hour:02d}"
                 f"{local_date_time.minute:02d}{local_date_time.second:02d}.log.gz"
+            )
+
+        # Note that the log file is only opened after the options have been
+        # parsed, hence check upfront that it can be written.
+        if not os.path.basename(self._log_file) or os.path.isdir(self._log_file):
+            raise errors.BadConfigOption(
+                f"Unable to write log file: {self._log_file:s}, path is a directory."
+            )
+
+        log_file_path = os.path.realpath(self._log_file)
+        log_file_directory = os.path.dirname(log_file_path)
+        if not os.path.isdir(log_file_directory):
+            raise errors.BadConfigOption(
+                f"Unable to write log file: {self._log_file:s}, no such "
+                f"directory: {log_file_directory:s}."
+            )
+
+        if sys.platform == "win32":
+            is_writable = True
+            try:
+                if os.path.exists(log_file_path):
+                    file_descriptor = os.open(log_file_path, os.O_WRONLY | os.O_APPEND)
+                    os.close(file_descriptor)
+                else:
+                    with tempfile.TemporaryFile(dir=log_file_directory):
+                        pass
+            except OSError:
+                is_writable = False
+        elif os.path.exists(log_file_path):
+            is_writable = os.access(log_file_path, os.W_OK)
+        else:
+            is_writable = os.access(log_file_directory, os.W_OK)
+
+        if not is_writable:
+            raise errors.BadConfigOption(
+                f"Unable to write log file: {self._log_file:s}, permission "
+                f"denied or read-only file system. Use --logfile to specify "
+                f"another location."
             )
 
     def _PrintUserWarning(self, warning_text):
@@ -406,36 +449,6 @@ class CLITool:
             table_view.AddRow([time_zone_name, utc_offset_string])
 
         table_view.Write(self._output_writer)
-
-    def ParseNumericOption(self, options, name, base=10, default_value=None):
-        """Parses a numeric option.
-
-        If the option is not set the default value is returned.
-
-        Args:
-          options (argparse.Namespace): command line arguments.
-          name (str): name of the numeric option.
-          base (Optional[int]): base of the numeric value.
-          default_value (Optional[object]): default value.
-
-        Returns:
-          int: numeric value.
-
-        Raises:
-          BadConfigOption: if the options are invalid.
-        """
-        numeric_value = getattr(options, name, None)
-        if not numeric_value:
-            return default_value
-
-        try:
-            return int(numeric_value, base)
-
-        except (TypeError, ValueError):
-            name = name.replace("_", " ")
-            raise errors.BadConfigOption(
-                f"Unsupported numeric value {name:s}: {numeric_value!s}."
-            )
 
     def ParseStringOption(self, options, argument_name, default_value=None):
         """Parses a string command line argument.
