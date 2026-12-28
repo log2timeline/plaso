@@ -287,7 +287,7 @@ class WinIISTextPlugin(interface.TextPlugin):
           line_number (int): 1-based line number in the file.
           line (str): decoded log line.
         """
-        tokens = re.split('[\t ]+', line)
+        tokens = re.split("[\t ]+", line)
         if len(tokens) != len(self._fields):
             truncated_line = f"{line[:77]:s}..." if len(line) > 80 else line
             parser_mediator.ProduceWarning(
