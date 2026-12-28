@@ -1011,6 +1011,9 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     dfvfs_definitions.TYPE_INDICATOR_OS, location="/dir2"
                 ),
             ]
+            file_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.txt"
+            )
 
             task_storage_path = test_engine._GetProcessedStorageFilePath(task)
             task_storage_writer = sqlite_writer.SQLiteStorageWriter()
@@ -1021,9 +1024,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
                 event_source = event_sources.EventSource(
                     file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
-                    path_spec=path_spec_factory.Factory.NewPathSpec(
-                        dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.txt"
-                    ),
+                    path_spec=file_path_spec,
                 )
                 task_storage_writer.AddAttributeContainer(event_source)
             finally:
@@ -1041,14 +1042,20 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     [
                         (
                             stored_event_source.file_entry_type,
-                            stored_event_source.path_spec.location,
+                            stored_event_source.path_spec,
                         )
                         for stored_event_source in stored_event_sources
                     ],
                     [
-                        (dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY, "/dir1"),
-                        (dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY, "/dir2"),
-                        (dfvfs_definitions.FILE_ENTRY_TYPE_FILE, "/test.txt"),
+                        (
+                            dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                            local_path_specs[0],
+                        ),
+                        (
+                            dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                            local_path_specs[1],
+                        ),
+                        (dfvfs_definitions.FILE_ENTRY_TYPE_FILE, file_path_spec),
                     ],
                 )
 
@@ -1061,7 +1068,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 self.assertTrue(has_added)
                 self.assertEqual(len(event_source_heap), 1)
                 queued_event_source = event_source_heap.PopEventSource()
-                self.assertEqual(queued_event_source.path_spec.location, "/test.txt")
+                self.assertEqual(queued_event_source.path_spec, file_path_spec)
                 self.assertEqual(test_engine._processed_event_source_identifiers, set())
             finally:
                 storage_writer.Close()
