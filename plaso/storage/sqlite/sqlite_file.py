@@ -284,6 +284,28 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         return [name for name, _ in column_types], column_types
 
+    def _GetSerializedRowValues(self, container, column_value):
+        """Retrieves the row values of a serialized attribute container.
+
+        Args:
+          container (AttributeContainer): attribute container.
+          column_value (bytes|str): serialized, and optionally compressed, data of
+              the attribute container, as stored in the _data column.
+
+        Returns:
+          list[bytes|str]: values in the order of the column names returned by
+              _GetCachedSchemaColumns.
+        """
+        values = [column_value]
+        if (
+            container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA
+            and self._has_event_data_stream_identifier_column
+        ):
+            identifier = container.GetEventDataStreamIdentifier()
+            values.append(identifier.CopyToString() if identifier else None)
+
+        return values
+
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
 
@@ -418,9 +440,13 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             compressed_data = b""
             column_value = serialized_data
 
+        column_names, _ = self._GetCachedSchemaColumns(container.CONTAINER_TYPE)
+        assignments_string = ", ".join(f"{name:s} = ?" for name in column_names)
+        values = self._GetSerializedRowValues(container, column_value)
+
         quoted_table_name = self._QuoteIdentifier(container.CONTAINER_TYPE)
         query = (
-            f"UPDATE {quoted_table_name:s} SET _data = ? "
+            f"UPDATE {quoted_table_name:s} SET {assignments_string:s} "
             f"WHERE _identifier = {identifier.sequence_number:d}"
         )
 
@@ -428,7 +454,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             self._storage_profiler.StartTiming("write_existing")
 
         try:
-            self._cursor.execute(query, (column_value,))
+            self._cursor.execute(query, values)
             self._connection.commit()
         except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
             raise OSError(f"Unable to query storage file with error: {exception!s}")
@@ -510,16 +536,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             self._CreateAttributeContainerTable(container.CONTAINER_TYPE)
 
         column_names, _ = self._GetCachedSchemaColumns(container.CONTAINER_TYPE)
-        values = [column_value]
-
-        if len(column_names) > 1:
-            event_data_stream_identifier = container.GetEventDataStreamIdentifier()
-            if event_data_stream_identifier:
-                event_data_stream_identifier = (
-                    event_data_stream_identifier.CopyToString()
-                )
-
-            values.append(event_data_stream_identifier)
+        values = self._GetSerializedRowValues(container, column_value)
 
         self._CacheAttributeContainerForWrite(
             container.CONTAINER_TYPE, column_names, values

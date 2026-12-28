@@ -1501,6 +1501,54 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 test_store.Close()
                 storage_profiler.Stop()
 
+    def testUpdateAttributeContainerWithEventDataStreamIdentifier(self):
+        """Tests that an update stores a changed event data stream identifier."""
+        for store_class in (
+            sqlite_file.SQLiteStorageFile,
+            _TestSQLiteStorageFileV20260516,
+        ):
+            with shared_test_lib.TempDirectory() as temp_directory:
+                test_path = os.path.join(temp_directory, "plaso.sqlite")
+                test_store = store_class()
+                test_store.Open(path=test_path, read_only=False)
+
+                try:
+                    event_data_streams = [
+                        events.EventDataStream(),
+                        events.EventDataStream(),
+                    ]
+                    for event_data_stream in event_data_streams:
+                        test_store.AddAttributeContainer(event_data_stream)
+
+                    for _ in range(2):
+                        event_data = events.EventData(data_type="test:event")
+                        event_data.SetEventDataStreamIdentifier(
+                            event_data_streams[0].GetIdentifier()
+                        )
+                        test_store.AddAttributeContainer(event_data)
+
+                    event_data.SetEventDataStreamIdentifier(
+                        event_data_streams[1].GetIdentifier()
+                    )
+                    test_store.UpdateAttributeContainer(event_data)
+                finally:
+                    test_store.Close()
+
+                test_store = sqlite_file.SQLiteStorageFile()
+                test_store.Open(path=test_path)
+
+                try:
+                    identifiers = [
+                        container.GetEventDataStreamIdentifier().CopyToString()
+                        for container in test_store.GetAttributeContainers("event_data")
+                    ]
+                finally:
+                    test_store.Close()
+
+            self.assertEqual(
+                identifiers, ["event_data_stream.1", "event_data_stream.2"]
+            )
+
     def testUpdateAttributeContainer(self):
         """Tests the UpdateAttributeContainer function."""
         event_data_stream = events.EventDataStream()
