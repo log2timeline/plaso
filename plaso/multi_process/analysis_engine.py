@@ -1,6 +1,7 @@
 """The task-based multi-process processing analysis engine."""
 
 import collections
+import logging
 import os
 import time
 
@@ -8,9 +9,11 @@ from plaso.containers import counts
 from plaso.containers import events
 from plaso.containers import reports
 from plaso.containers import tasks
+from plaso.containers import warnings
 from plaso.engine import processing_status
 from plaso.lib import definitions
 from plaso.lib import errors
+from plaso.lib import loggers
 from plaso.multi_process import analysis_process
 from plaso.multi_process import logger
 from plaso.multi_process import merge_helpers
@@ -64,6 +67,7 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._event_labels_counter = None
         self._event_queues = {}
         self._events_status = processing_status.EventsStatus()
+        self._failed_analysis_plugins = set()
         self._memory_profiler = None
         self._merge_task = None
         self._number_of_consumed_analysis_reports = 0
@@ -113,6 +117,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._number_of_produced_events = 0
         self._number_of_produced_sources = 0
 
+        self._failed_analysis_plugins = set()
+
         number_of_filtered_events = 0
 
         logger.debug("Processing events.")
@@ -133,10 +139,13 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             else:
                 event_data_stream = None
 
-            event_identifier = event.GetIdentifier()
-            event_tag = storage_writer.GetEventTagByEventIdentifier(event_identifier)
-
             if event_filter:
+                # The event tag is only needed to apply the event filter.
+                event_identifier = event.GetIdentifier()
+                event_tag = storage_writer.GetEventTagByEventIdentifier(
+                    event_identifier
+                )
+
                 filter_match = event_filter.Match(
                     event, event_data, event_data_stream, event_tag
                 )
@@ -149,7 +158,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 continue
 
             for event_queue in self._event_queues.values():
-                # TODO: Check for premature exit of analysis plugins.
+                # Note that PushItem ignores the item if the queue was closed because
+                # the analysis process stopped.
                 event_triple = events.EventTriple()
                 event_triple.event = event
                 event_triple.event_data = event_data
@@ -175,7 +185,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         # TODO: use a task based approach.
         plugin_names = list(analysis_plugins.keys())
-        while plugin_names:
+        while plugin_names and not self._abort:
+            merged_any = False
             for plugin_name in list(plugin_names):
                 if self._abort:
                     break
@@ -188,16 +199,43 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 merge_ready = self._CheckTaskReadyForMerge(
                     definitions.STORAGE_FORMAT_SQLITE, task
                 )
+                if not merge_ready and not self._IsAnalysisProcessAlive(plugin_name):
+                    # The analysis process can have finalized the task storage right
+                    # before it exited.
+                    merge_ready = self._CheckTaskReadyForMerge(
+                        definitions.STORAGE_FORMAT_SQLITE, task
+                    )
+                    if not merge_ready:
+                        logger.error(
+                            f"Analysis plugin: {plugin_name:s} stopped without results."
+                        )
+                        warning = warnings.AnalysisWarning(
+                            message="analysis process stopped without results",
+                            plugin_name=plugin_name,
+                        )
+                        storage_writer.AddAttributeContainer(warning)
+
+                        event_queue = self._event_queues.pop(plugin_name, None)
+                        if event_queue:
+                            event_queue.Close(abort=True)
+
+                        self._failed_analysis_plugins.add(plugin_name)
+                        plugin_names.remove(plugin_name)
+                        continue
+
                 if merge_ready:
                     self._PrepareMergeTaskStorage(
                         definitions.STORAGE_FORMAT_SQLITE, task
                     )
                     self._status = definitions.STATUS_INDICATOR_MERGING
 
-                    event_queue = self._event_queues[plugin_name]
-                    del self._event_queues[plugin_name]
-
-                    event_queue.Close()
+                    event_queue = self._event_queues.pop(plugin_name, None)
+                    if event_queue:
+                        try:
+                            event_queue.Close()
+                        except errors.QueueAlreadyClosed:
+                            # The queue is closed if the process was terminated.
+                            pass
 
                     task_storage_reader = self._GetMergeTaskStorage(
                         definitions.STORAGE_FORMAT_SQLITE, task
@@ -234,6 +272,10 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                     # TODO: temporary solution.
                     plugin_names.remove(plugin_name)
+                    merged_any = True
+
+            if plugin_names and not merged_any and not self._abort:
+                time.sleep(0.05)
 
         events_counter = collections.Counter()
         events_counter["Events filtered"] = number_of_filtered_events
@@ -262,11 +304,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         else:
             process = self._processes_per_pid[pid]
 
+            process_is_alive = process.is_alive()
             process_status = self._QueryProcessStatus(process)
-            if process_status is None:
-                process_is_alive = False
-            else:
-                process_is_alive = True
 
             process_information = self._process_information_per_pid[pid]
             used_memory = process_information.GetUsedMemory() or 0
@@ -308,12 +347,38 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         self._UpdateProcessingStatus(pid, process_status, used_memory)
 
+        for worker_status in self._processing_status.workers_status:
+            if worker_status.pid == pid:
+                status_indicator = worker_status.status
+                break
+
         if status_indicator in definitions.ERROR_STATUS_INDICATORS:
             logger.error(
                 f"Process {process.name:s} (PID: {pid:d}) is not functioning "
                 f"correctly. Status code: {status_indicator!s}."
             )
             self._TerminateProcessByPid(pid)
+
+            # Close the queue so that the main thread does not wait on pushing
+            # events to a stopped process. The main thread removes the queue.
+            event_queue = self._event_queues.get(process.name)
+            if event_queue:
+                event_queue.Close(abort=True)
+
+    def _IsAnalysisProcessAlive(self, plugin_name):
+        """Determines if the analysis process of an analysis plugin is alive.
+
+        Args:
+          plugin_name (str): name of the analysis plugin.
+
+        Returns:
+          bool: True if the analysis process of the analysis plugin is alive.
+        """
+        for process in list(self._processes_per_pid.values()):
+            if process.name == plugin_name:
+                return process.is_alive()
+
+        return False
 
     def _MergeAttributeContainers(self, storage_writer, merge_helper):
         """Merges attribute containers from a task store into the storage writer.
@@ -412,7 +477,21 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             event_filter_expression=self._event_filter_expression,
             name=process_name,
         )
+        # Remove all possible log handlers to prevent a child process from logging
+        # to the main process log file and garbling the log. The log handlers are
+        # recreated after the worker process has been started.
+        for handler in list(logging.root.handlers):
+            logging.root.removeHandler(handler)
+            handler.close()
+
         process.start()
+
+        loggers.ConfigureLogging(
+            debug_output=self._debug_output,
+            filename=self._log_filename,
+            mode="a",
+            quiet_mode=self._quiet_mode,
+        )
 
         logger.info(
             f"Started analysis plugin: {process_name:s} (PID: {process.pid:d})."
@@ -426,7 +505,10 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     f"{process.pid:d}) with error: {exception!s}"
                 )
             )
-            process.terminate()
+            self._TerminateProcess(process)
+            output_event_queue = self._event_queues.pop(process_name, None)
+            if output_event_queue:
+                output_event_queue.Close(abort=True)
             return None
 
         self._RegisterProcess(process)
@@ -444,11 +526,16 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         if abort:
             # Signal all the processes to abort.
             self._AbortTerminate()
-
-        # Wake the processes to make sure that they are not blocking
-        # waiting for the queue new items.
-        for event_queue in self._event_queues.values():
-            event_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+        else:
+            # Wake the processes to make sure that they are not blocking
+            # waiting for new queue items.
+            for event_queue in self._event_queues.values():
+                try:
+                    event_queue.PushItem(plaso_queue.QueueAbort(), block=False)
+                except errors.QueueFull:
+                    logger.warning(
+                        f"Unable to push abort onto full queue: {event_queue.name:s}."
+                    )
 
         # Try waiting for the processes to exit normally.
         self._AbortJoin(timeout=self._PROCESS_JOIN_TIMEOUT)
@@ -640,6 +727,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._event_filter_expression = event_filter_expression
         self._events_status = processing_status.EventsStatus()
         self._processing_configuration = processing_configuration
+
+        self._debug_output = processing_configuration.debug_output
+        self._log_filename = processing_configuration.log_filename
         self._session = session
         self._status_update_callback = status_update_callback
         self._storage_file_path = storage_file_path
@@ -739,9 +829,15 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             # due to incorrectly finalized IPC.
             self._KillProcess(os.getpid())
 
+        # The task storage of an analysis process that stopped without producing
+        # results is not finalized and can only be removed on abort.
+        task_storage_abort = self._abort or bool(self._failed_analysis_plugins)
+
         try:
             self._StopTaskStorage(
-                definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=self._abort
+                definitions.STORAGE_FORMAT_SQLITE,
+                session.identifier,
+                abort=task_storage_abort,
             )
         except OSError as exception:
             logger.error(f"Unable to stop task storage with error: {exception!s}")

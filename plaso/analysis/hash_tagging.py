@@ -57,6 +57,7 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
         self._data_streams_by_hash = collections.defaultdict(set)
         self._event_identifiers_by_data_stream = collections.defaultdict(set)
         self._hashes_per_batch = self._DEFAULT_HASHES_PER_BATCH
+        self._labels_by_data_stream = {}
         self._lookup_hash = self._DEFAULT_LOOKUP_HASH
         self._wait_after_analysis = self._DEFAULT_WAIT_AFTER_ANALYSIS
 
@@ -103,7 +104,7 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
         """
         method_upper = method.upper()
         if method_upper not in ("GET", "POST"):
-            raise ValueError("Method {0:s} is not supported")
+            raise ValueError(f"Method {method:s} is not supported")
 
         response = None
 
@@ -115,6 +116,11 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
                 response = requests.post(url, timeout=self._REQUEST_TIMEOUT, **kwargs)
 
             response.raise_for_status()
+            if getattr(response, "status_code", None) == 204:
+                raise errors.ConnectionError(
+                    f"Rate limit exceeded (HTTP 204) querying: {url:s}"
+                )
+            return response.json()
 
         except requests.ConnectionError as exception:
             raise errors.ConnectionError(
@@ -126,7 +132,46 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
                 f"Connect to: {url:s} returned a HTTP error: {exception!s}"
             )
 
-        return response.json()
+        except (requests.RequestException, ValueError) as exception:
+            raise errors.ConnectionError(
+                f"Unable to query: {url:s} with error: {exception!s}"
+            )
+
+    def _ProduceEventTag(self, analysis_mediator, event_identifier, labels, digest):
+        """Produces an event tag.
+
+        Args:
+          analysis_mediator (AnalysisMediator): mediates interactions between
+              analysis plugins and other components, such as storage and dfVFS.
+          event_identifier (AttributeContainerIdentifier): identifier of the event
+              to tag.
+          labels (list[str]): labels to tag the event with.
+          digest (str): digest hash the labels were generated for.
+
+        Returns:
+          list[str]: labels the event was tagged with.
+        """
+        event_tag = events.EventTag()
+        event_tag.SetEventIdentifier(event_identifier)
+
+        try:
+            event_tag.AddLabels(labels)
+        except (TypeError, ValueError):
+            error_label = f"error_{self.NAME:s}"
+            labels_string = ", ".join(f"{label!s}" for label in labels)
+            logger.error(
+                f"unable to add labels: {labels_string!s} for digest hash: "
+                f"{digest!s} defaulting to: {error_label:s}"
+            )
+            labels = [error_label]
+            event_tag.AddLabels(labels)
+
+        analysis_mediator.ProduceEventTag(event_tag)
+
+        for label in labels:
+            self._analysis_counter[label] += 1
+
+        return labels
 
     def _ProcessHashAnalysis(self, analysis_mediator, hash_analysis):
         """Processes the results of the analysis of a hash.
@@ -142,10 +187,12 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
         """
         labels = self._GenerateLabels(hash_analysis.hash_information)
 
+        subject_hash = hash_analysis.subject_hash
+        if isinstance(subject_hash, str):
+            subject_hash = subject_hash.lower()
+
         try:
-            data_stream_identifiers = self._data_streams_by_hash.pop(
-                hash_analysis.subject_hash
-            )
+            data_stream_identifiers = self._data_streams_by_hash.pop(subject_hash)
         except KeyError:
             data_stream_identifiers = []
             logger.error(
@@ -160,31 +207,49 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
                 data_stream_identifier
             )
 
+            # Store the labels so that events of the data stream that are examined
+            # after the hash was analyzed are tagged as well.
+            self._labels_by_data_stream[data_stream_identifier] = labels
+
             # Do no bail out earlier to maintain the state of
             # self._data_streams_by_hash and self._event_identifiers_by_data_stream.
             if not labels:
                 continue
 
             for event_identifier in event_identifiers:
-                event_tag = events.EventTag()
-                event_tag.SetEventIdentifier(event_identifier)
+                labels = self._ProduceEventTag(
+                    analysis_mediator,
+                    event_identifier,
+                    labels,
+                    hash_analysis.subject_hash,
+                )
 
-                try:
-                    event_tag.AddLabels(labels)
-                except (TypeError, ValueError):
-                    error_label = f"error_{self.NAME:s}"
-                    labels_string = ", ".join(labels)
-                    logger.error(
-                        f"unable to add labels: {labels_string!s} for digest hash: "
-                        f"{hash_analysis.subject_hash:s} defaulting to: {error_label:s}"
-                    )
-                    labels = [error_label]
-                    event_tag.AddLabels(labels)
+    def _AnalyzeBatch(self, analysis_mediator):
+        """Analyzes the current batch of hashes and clears pending state.
 
-                analysis_mediator.ProduceEventTag(event_tag)
+        Args:
+          analysis_mediator (AnalysisMediator): mediates interactions between
+              analysis plugins and other components, such as storage and dfVFS.
+        """
+        batch = self._batch_of_lookup_hashes
+        self._batch_of_lookup_hashes = []
 
-                for label in labels:
-                    self._analysis_counter[label] += 1
+        try:
+            for hash_analysis in self._Analyze(batch):
+                self._ProcessHashAnalysis(analysis_mediator, hash_analysis)
+        finally:
+            # Release any hashes that failed analysis so they do not accumulate
+            # unboundedly in memory.
+            for lookup_hash in batch:
+                data_stream_identifiers = self._data_streams_by_hash.pop(
+                    lookup_hash, None
+                )
+                if data_stream_identifiers:
+                    for data_stream_identifier in data_stream_identifiers:
+                        self._event_identifiers_by_data_stream.pop(
+                            data_stream_identifier, None
+                        )
+                        self._labels_by_data_stream[data_stream_identifier] = []
 
     def CompileReport(self, analysis_mediator):
         """Compiles an analysis report.
@@ -197,10 +262,7 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
           AnalysisReport: report.
         """
         if self._batch_of_lookup_hashes:
-            for hash_analysis in self._Analyze(self._batch_of_lookup_hashes):
-                self._ProcessHashAnalysis(analysis_mediator, hash_analysis)
-
-            self._batch_of_lookup_hashes = []
+            self._AnalyzeBatch(analysis_mediator)
 
         return super().CompileReport(analysis_mediator)
 
@@ -222,35 +284,54 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
             return
 
         data_stream_identifier = event_data_stream.GetIdentifier()
-        if data_stream_identifier not in self._data_stream_identifiers:
-            self._data_stream_identifiers.add(data_stream_identifier)
+        data_stream_lookup_key = (
+            data_stream_identifier.CopyToString() or data_stream_identifier
+        )
+        labels = self._labels_by_data_stream.get(data_stream_lookup_key, None)
+        if labels is not None:
+            # The hash of the data stream was already analyzed.
+            if labels:
+                lookup_hash = f"{self._lookup_hash:s}_hash"
+                lookup_hash = getattr(event_data_stream, lookup_hash, None)
+                self._labels_by_data_stream[data_stream_lookup_key] = (
+                    self._ProduceEventTag(
+                        analysis_mediator, event.GetIdentifier(), labels, lookup_hash
+                    )
+                )
+            return
+
+        if data_stream_lookup_key not in self._data_stream_identifiers:
+            self._data_stream_identifiers.add(data_stream_lookup_key)
 
             lookup_hash = f"{self._lookup_hash:s}_hash"
             lookup_hash = getattr(event_data_stream, lookup_hash, None)
             if not lookup_hash:
                 path_specification = getattr(event_data_stream, "path_spec", None)
-                display_name = analysis_mediator.GetDisplayNameForPathSpec(
-                    path_specification
+                display_name = (
+                    analysis_mediator.GetDisplayNameForPathSpec(path_specification)
+                    or "N/A"
                 )
                 logger.warning(
                     f"Lookup hash attribute: {self._lookup_hash:s}_hash missing from "
                     f"event data stream: {display_name:s}."
                 )
+                self._labels_by_data_stream[data_stream_lookup_key] = []
+                return
 
-            else:
-                self._data_streams_by_hash[lookup_hash].add(data_stream_identifier)
+            if isinstance(lookup_hash, str):
+                lookup_hash = lookup_hash.lower()
+
+            if lookup_hash not in self._data_streams_by_hash:
                 self._batch_of_lookup_hashes.append(lookup_hash)
+            self._data_streams_by_hash[lookup_hash].add(data_stream_lookup_key)
 
         event_identifier = event.GetIdentifier()
-        self._event_identifiers_by_data_stream[data_stream_identifier].add(
+        self._event_identifiers_by_data_stream[data_stream_lookup_key].add(
             event_identifier
         )
 
         if len(self._batch_of_lookup_hashes) >= self._hashes_per_batch:
-            for hash_analysis in self._Analyze(self._batch_of_lookup_hashes):
-                self._ProcessHashAnalysis(analysis_mediator, hash_analysis)
-
-            self._batch_of_lookup_hashes = []
+            self._AnalyzeBatch(analysis_mediator)
 
             time.sleep(self._wait_after_analysis)
 

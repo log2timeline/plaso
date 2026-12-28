@@ -3,6 +3,8 @@
 import heapq
 import os
 
+import yaml
+
 from plaso.containers import events
 from plaso.engine import processing_status
 from plaso.lib import bufferlib
@@ -34,7 +36,7 @@ class PsortEventHeap:
           tuple: containing:
 
             str: identifier of the event MACB group or None if the event cannot
-                be grouped.
+            be grouped.
             str: identifier of the event content.
             EventObject: event.
             EventData: event data.
@@ -62,7 +64,7 @@ class PsortEventHeap:
           tuple: containing:
 
             str: identifier of the event MACB group or None if the event cannot
-                be grouped.
+            be grouped.
             str: identifier of the event content.
             EventObject: event.
             EventData: event data.
@@ -115,6 +117,9 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
     # TODO: move this to a single process engine.
     # pylint: disable=abstract-method
 
+    # Number of sorted events of which the event data is prefetched at once.
+    _EVENT_DATA_PREFETCH_SIZE = 256
+
     _HEAP_MAXIMUM_EVENTS = 100000
 
     _MESSAGE_FORMATTERS_DIRECTORY_NAME = "formatters"
@@ -126,6 +131,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         super().__init__()
         # The export event heap is used to make sure the events are sorted in
         # a deterministic way.
+        self._event_tags = None
         self._events_status = processing_status.EventsStatus()
         self._export_event_heap = PsortEventHeap()
         self._export_event_timestamp = 0
@@ -179,6 +185,46 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         )
         return mediator
 
+    def _GetSortedEvents(self, storage_reader, time_range=None):
+        """Retrieves the events in increasing chronological order.
+
+        The event data of the events is prefetched in batches, which is faster
+        than reading the event data of each event individually.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          time_range (Optional[TimeRange]): time range used to filter events that
+              fall in a specific period.
+
+        Yields:
+          EventObject: event.
+        """
+        events_batch = []
+        for event in storage_reader.GetSortedEvents(time_range=time_range):
+            events_batch.append(event)
+            if len(events_batch) >= self._EVENT_DATA_PREFETCH_SIZE:
+                self._PrefetchEventData(storage_reader, events_batch)
+                yield from events_batch
+                events_batch = []
+
+        if events_batch:
+            self._PrefetchEventData(storage_reader, events_batch)
+            yield from events_batch
+
+    def _PrefetchEventData(self, storage_reader, events_batch):
+        """Prefetches the event data of events.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          events_batch (list[EventObject]): events.
+        """
+        event_data_identifiers = [
+            event.GetEventDataIdentifier() for event in events_batch
+        ]
+        storage_reader.PrefetchAttributeContainers(
+            events.EventData.CONTAINER_TYPE, event_data_identifiers
+        )
+
     def _ExportEvent(
         self,
         storage_reader,
@@ -186,8 +232,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         event,
         event_data,
         event_data_stream,
-        event_tag=None,
         deduplicate_events=True,
+        event_tag=None,
         resolve_event_tag=True,
     ):
         """Exports an event using an output module.
@@ -198,10 +244,10 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           event (EventObject): event.
           event_data (EventData): event data.
           event_data_stream (EventDataStream): event data stream.
-          event_tag (Optional[EventTag]): event tag, or None if the event tag
-              should be resolved when the export buffer is flushed.
           deduplicate_events (Optional[bool]): True if events should be
               deduplicated.
+          event_tag (Optional[EventTag]): event tag, or None if the event tag
+              should be resolved when the export buffer is flushed.
           resolve_event_tag (Optional[bool]): True if the event tag should be
               resolved when the export buffer is flushed.
         """
@@ -252,6 +298,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         # duplicate events have been discarded.
         resolve_event_tag = event_filter is None
 
+        self._event_tags = None
+
         time_slice_buffer = None
         time_slice_range = None
 
@@ -267,10 +315,20 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         filter_limit = getattr(event_filter, "limit", None)
         forward_entries = 0
 
+        # Events with timestamps that cannot match the event filter are not read
+        # if there is no time slice, since a time slice buffer needs these events.
+        time_range = time_slice_range
+        if event_filter and not time_slice:
+            time_range = event_filter.GetTimestampRange()
+
+        number_of_events = 0
+
         self._events_status.number_of_filtered_events = 0
         self._events_status.number_of_events_from_time_slice = 0
 
-        for event in storage_reader.GetSortedEvents(time_range=time_slice_range):
+        for event in self._GetSortedEvents(storage_reader, time_range=time_range):
+            number_of_events += 1
+
             event_data_identifier = event.GetEventDataIdentifier()
             event_data = storage_reader.GetAttributeContainerByIdentifier(
                 events.EventData.CONTAINER_TYPE, event_data_identifier
@@ -286,10 +344,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
 
             event_tag = None
             if not resolve_event_tag:
-                event_identifier = event.GetIdentifier()
-                event_tag = storage_reader.GetEventTagByEventIdentifier(
-                    event_identifier
-                )
+                event_tag = self._GetEventTag(storage_reader, event)
 
             if time_slice_range and event.timestamp != time_slice.event_timestamp:
                 self._events_status.number_of_events_from_time_slice += 1
@@ -328,6 +383,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 else:
                     # We reached the maximum size of the time slice and don't need to
                     # include other entries.
+                    time_slice_buffer.Append((event, event_data, event_data_stream))
                     self._events_status.number_of_filtered_events += 1
                     forward_entries = 0
 
@@ -342,11 +398,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     ) in time_slice_buffer.Flush():
                         event_tag_in_buffer = None
                         if not resolve_event_tag:
-                            event_identifier = event_in_buffer.GetIdentifier()
-                            event_tag_in_buffer = (
-                                storage_reader.GetEventTagByEventIdentifier(
-                                    event_identifier
-                                )
+                            event_tag_in_buffer = self._GetEventTag(
+                                storage_reader, event_in_buffer
                             )
 
                         self._ExportEvent(
@@ -360,7 +413,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                             resolve_event_tag=resolve_event_tag,
                         )
                         self._number_of_consumed_events += 1
-                        self._events_status.number_of_filtered_events += 1
+                        self._events_status.number_of_filtered_events -= 1
                         self._events_status.number_of_events_from_time_slice += 1
 
                     forward_entries = 1
@@ -381,12 +434,24 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 if (
                     filter_match == True
                     and filter_limit
-                    and filter_limit == self._number_of_consumed_events
+                    and self._number_of_consumed_events >= filter_limit
                 ):
                     break
 
+        else:
+            if time_range and not time_slice:
+                # Count the events that were not read since they cannot match
+                # the event filter.
+                self._events_status.number_of_filtered_events += (
+                    storage_reader.GetNumberOfAttributeContainers("event")
+                    - number_of_events
+                )
+
         self._FlushExportBuffer(
-            storage_reader, output_module, resolve_event_tag=resolve_event_tag
+            storage_reader,
+            output_module,
+            deduplicate_events=deduplicate_events,
+            resolve_event_tag=resolve_event_tag,
         )
 
     def _FlushExportBuffer(
@@ -430,10 +495,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 continue
 
             if resolve_event_tag:
-                event_identifier = event.GetIdentifier()
-                event_tag = storage_reader.GetEventTagByEventIdentifier(
-                    event_identifier
-                )
+                event_tag = self._GetEventTag(storage_reader, event)
 
             if timestamp_desc in (
                 definitions.TIME_DESCRIPTION_LAST_ACCESS,
@@ -482,6 +544,27 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
 
         if macb_group:
             output_module.WriteFieldValuesOfMACBGroup(self._output_mediator, macb_group)
+
+    def _GetEventTag(self, storage_reader, event):
+        """Retrieves the event tag of an event.
+
+        The event tags are read from the storage once and cached, instead of
+        querying the storage for every event.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          event (EventObject): event.
+
+        Returns:
+          EventTag: event tag or None if the event has no event tag.
+        """
+        if self._event_tags is None:
+            self._event_tags = {}
+            for event_tag in storage_reader.GetAttributeContainers("event_tag"):
+                lookup_key = event_tag.GetEventIdentifier().CopyToString()
+                self._event_tags.setdefault(lookup_key, event_tag)
+
+        return self._event_tags.get(event.GetIdentifier().CopyToString())
 
     def _ReadMessageFormatters(
         self, output_mediator_object, data_location, custom_formatters_path
@@ -535,10 +618,15 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 output_mediator_object.ReadMessageFormattersFromFile(
                     custom_formatters_path, override_existing=True
                 )
-            except KeyError as exception:
+            except (
+                KeyError,
+                OSError,
+                errors.ParseError,
+                yaml.YAMLError,
+            ) as exception:
                 raise errors.BadConfigOption(
-                    f"Unable to read custrom message formatters from file: "
-                    f"{formatters_file:s} with error: {exception!s}"
+                    f"Unable to read custom message formatters from file: "
+                    f"{custom_formatters_path:s} with error: {exception!s}"
                 )
 
     def _UpdateForemanProcessStatus(self):
@@ -615,7 +703,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     "parser_count"
                 )
             }
-            total_number_of_events = parsers_counter["total"]
+            total_number_of_events = parsers_counter.get("total", 0)
 
         self._events_status.total_number_of_events = total_number_of_events
 
@@ -644,13 +732,12 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
+            self._StopProfiling()
 
         output_module.WriteFooter()
 
         # Update the status view one last time.
         self._UpdateStatus()
-
-        self._StopProfiling()
 
         # Reset values.
         self._events_status = None

@@ -254,9 +254,10 @@ class StorageMediaToolVolumeScanner(dfvfs_volume_scanner.VolumeScanner):
             raise dfvfs_errors.ScannerError("Invalid or missing file system scan node.")
 
         # TODO: difference with dfVFS for current VSS volume support.
-        if self._snapshots_only:
-            if scan_node.parent_node.sub_nodes[0].type_indicator == (
-                dfvfs_definitions.TYPE_INDICATOR_VSHADOW
+        if self._snapshots_only and scan_node.parent_node:
+            if any(
+                sub_node.type_indicator == dfvfs_definitions.TYPE_INDICATOR_VSHADOW
+                for sub_node in scan_node.parent_node.sub_nodes
             ):
                 return
 
@@ -433,7 +434,7 @@ class StorageMediaTool(tools.CLITool):
             if credential_type in self._BINARY_DATA_CREDENTIAL_TYPES:
                 try:
                     credential_data = codecs.decode(credential_data, "hex")
-                except TypeError:
+                except (TypeError, ValueError):
                     raise errors.BadConfigOption(
                         f"Unsupported credential data for: {credential_string:s}."
                     )
@@ -481,7 +482,7 @@ class StorageMediaTool(tools.CLITool):
         self._partitions = getattr(options, "partitions", None)
         if self._partitions:
             try:
-                self._mediator.ParseVolumeIdentifiersString(
+                self._partitions = self._mediator.ParseVolumeIdentifiersString(
                     self._partitions, prefix="p"
                 )
             except ValueError:
@@ -491,11 +492,19 @@ class StorageMediaTool(tools.CLITool):
         self._volumes = getattr(options, "volumes", None)
         if self._volumes:
             try:
-                self._mediator.ParseVolumeIdentifiersString(
+                self._volumes = self._mediator.ParseVolumeIdentifiersString(
                     self._volumes, prefix="apfs"
                 )
             except ValueError:
                 raise errors.BadConfigOption("Unsupported volumes")
+
+            # The volume identifier prefix depends on the volume system, such as
+            # APFS or LVM, hence the volume identifiers are passed as integers.
+            if self._volumes != ["all"]:
+                self._volumes = [
+                    int(volume_identifier.removeprefix("apfs"), 10)
+                    for volume_identifier in self._volumes
+                ]
 
     def _ParseVSSProcessingOptions(self, options):
         """Parses the VSS processing options.
@@ -519,7 +528,9 @@ class StorageMediaTool(tools.CLITool):
 
         if vss_stores and vss_stores != "none":
             try:
-                self._mediator.ParseVolumeIdentifiersString(vss_stores, prefix="vss")
+                vss_stores = self._mediator.ParseVolumeIdentifiersString(
+                    vss_stores, prefix="vss"
+                )
             except ValueError:
                 raise errors.BadConfigOption("Unsupported VSS stores")
 
@@ -672,24 +683,16 @@ class StorageMediaTool(tools.CLITool):
             options.scan_mode = options.SCAN_MODE_ALL
         options.snapshots_only = self._vss_only
 
-        if self._partitions == "all":
-            options.partitions = ["all"]
-        else:
-            options.partitions = self._partitions
+        options.partitions = self._partitions
 
         if not self._vss_stores and self._unattended_mode:
             options.snapshots = ["none"]
-        elif self._vss_stores == "all":
-            options.snapshots = ["all"]
         elif self._vss_stores == "none":
             options.snapshots = ["none"]
         else:
             options.snapshots = self._vss_stores
 
-        if self._volumes == "all":
-            options.volumes = ["all"]
-        else:
-            options.volumes = self._volumes
+        options.volumes = self._volumes
 
         if self._unattended_mode:
             mediator = None

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Tests for the line-based JSON (JSON-L) log format parser."""
 
+import os
 import unittest
+
+from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.path import factory as path_spec_factory
 
 from plaso.lib import errors
 from plaso.parsers import jsonl_parser
 from plaso.parsers import jsonl_plugins  # pylint: disable=unused-import
 from plaso.parsers.jsonl_plugins import interface
 
+from tests import test_lib as shared_test_lib
 from tests.parsers import test_lib
 
 
@@ -152,6 +157,70 @@ class JSONLParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(extraction_warnings[2].message, expected_message)
 
+    def testParseWithLeadingEmptyLine(self):
+        """Tests the Parse function on a file that starts with an empty line."""
+        parser = jsonl_parser.JSONLParser()
+
+        test_file_path = self._GetTestFilePath(["jsonl", "kunai.jsonl"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with open(test_file_path, "rb") as file_object:
+            test_data = file_object.read()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file_path = os.path.join(temp_directory, "empty_line.jsonl")
+
+            with open(temp_file_path, "wb") as file_object:
+                file_object.write(b"\n" + test_data)
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_file_path
+            )
+            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 30)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+    def testParseWithLeadingEmptyLinesLimit(self):
+        """Tests the Parse function on the limit of leading empty lines."""
+        parser = jsonl_parser.JSONLParser()
+        maximum_size = parser._MAXIMUM_LEADING_EMPTY_SIZE
+
+        test_file_path = self._GetTestFilePath(["jsonl", "gcp_logging.jsonl"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with open(test_file_path, "rb") as file_object:
+            test_data = file_object.read()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file_path = os.path.join(temp_directory, "empty_lines.jsonl")
+
+            with open(temp_file_path, "wb") as file_object:
+                file_object.write(b"\n" * maximum_size + test_data)
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_file_path
+            )
+            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 11)
+
+            with open(temp_file_path, "wb") as file_object:
+                file_object.write(b"\n" * (maximum_size + 1) + test_data)
+
+            with self.assertRaises(errors.WrongParser):
+                self._ParseFileByPathSpec(path_spec, parser)
+
     def testParseWithConsecutiveFailures(self):
         """Tests the Parse function on a file exceeding consecutive line failures."""
         parser = jsonl_parser.JSONLParser()
@@ -232,6 +301,24 @@ class JSONLParserTest(test_lib.ParserTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testParseDeeplyNestedJSONRaisesWrongParser(self):
+        """Tests deeply nested JSON raises WrongParser instead of RecursionError."""
+        parser = jsonl_parser.JSONLParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        def _RaiseRecursionError(unused_line):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        file_object = self._CreateFileObject("nested.jsonl", b'{"a": 1}\n')
+        original_loads = jsonl_parser.json.loads
+        jsonl_parser.json.loads = _RaiseRecursionError
+        try:
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(parser_mediator, file_object)
+        finally:
+            jsonl_parser.json.loads = original_loads
 
 
 if __name__ == "__main__":

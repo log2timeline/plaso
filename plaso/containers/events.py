@@ -9,13 +9,57 @@ from acstore.containers import manager
 from dfdatetime import interface as dfdatetime_interface
 
 
-def CalculateEventValuesHash(event_data, event_data_stream):
+def CalculateEventDataStreamHashAttributes(event_data_stream):
+    """Calculates the event data stream portion of the event values hash.
+
+    The returned strings are byte-identical for every event data that shares
+    the same event data stream, so they can be calculated once and reused.
+
+    Args:
+      event_data_stream (EventDataStream): event data stream.
+
+    Returns:
+      list[str]: event data stream attribute strings used to calculate the
+          event values hash.
+
+    Raises:
+      RuntimeError: if the event values hash cannot be determined.
+    """
+    attributes = []
+
+    for attribute_name, attribute_value in sorted(event_data_stream.GetAttributes()):
+        if attribute_name == "path_spec":
+            attribute_value = attribute_value.comparable
+
+        elif not isinstance(attribute_value, (bool, float, int, list, str)):
+            value_type = type(attribute_value)
+            raise RuntimeError(
+                f"Unsupported attribute: {attribute_name:s} value type: "
+                f"{value_type!s}"
+            )
+
+        try:
+            attributes.append(f"{attribute_name:s}: {attribute_value!s}")
+        except UnicodeDecodeError:
+            raise RuntimeError(f"Failed to decode attribute {attribute_name:s}")
+
+    return attributes
+
+
+def CalculateEventValuesHash(
+    event_data, event_data_stream, event_data_stream_attributes=None
+):
     """Calculates a digest hash of the event values.
 
     Args:
       event_data (EventData): event data.
       event_data_stream (EventDataStream): an event data stream or None if not
           available.
+      event_data_stream_attributes (Optional[list[str]]): precomputed event
+          data stream attribute strings, as returned by
+          CalculateEventDataStreamHashAttributes, to reuse across event data
+          that share the same event data stream. If None the strings are
+          calculated from event_data_stream.
 
     Returns:
       str: digest hash of the event values content.
@@ -25,15 +69,19 @@ def CalculateEventValuesHash(event_data, event_data_stream):
     """
     attributes = [f"data_type: {event_data.data_type:s}"]
 
+    ignored_attributes = EventData.EVENT_VALUES_HASH_IGNORED_ATTRIBUTES
+    scalar_types = EventData.EVENT_VALUES_HASH_SCALAR_TYPES
+
     for attribute_name, attribute_value in sorted(event_data.GetAttributes()):
-        if attribute_value is None or attribute_name in (
-            "_corrupted",
-            "_event_data_stream_identifier",
-            "_event_values_hash",
-            "_parser_chain",
-            "_recovered",
-            "data_type",
-        ):
+        if attribute_name in ignored_attributes:
+            continue
+
+        # Values of scalar types, other than subclasses, are added directly.
+        if type(attribute_value) in scalar_types:
+            attributes.append(f"{attribute_name:s}: {attribute_value!s}")
+            continue
+
+        if attribute_value is None:
             continue
 
         # Ignore date and time values.
@@ -48,9 +96,10 @@ def CalculateEventValuesHash(event_data, event_data_stream):
             continue
 
         if not isinstance(attribute_value, (bool, float, int, list, str)):
+            value_type = type(attribute_value)
             raise RuntimeError(
                 f"Unsupported attribute: {attribute_name:s} value type: "
-                f"{type(attribute_value)!s}"
+                f"{value_type!s}"
             )
 
         try:
@@ -59,22 +108,12 @@ def CalculateEventValuesHash(event_data, event_data_stream):
             raise RuntimeError(f"Failed to decode attribute {attribute_name:s}")
 
     if event_data_stream:
-        for attribute_name, attribute_value in sorted(
-            event_data_stream.GetAttributes()
-        ):
-            if attribute_name == "path_spec":
-                attribute_value = attribute_value.comparable
+        if event_data_stream_attributes is None:
+            event_data_stream_attributes = CalculateEventDataStreamHashAttributes(
+                event_data_stream
+            )
 
-            elif not isinstance(attribute_value, (bool, float, int, list, str)):
-                raise RuntimeError(
-                    f"Unsupported attribute: {attribute_name:s} value type: "
-                    f"{type(attribute_value)!s}"
-                )
-
-            try:
-                attributes.append(f"{attribute_name:s}: {attribute_value!s}")
-            except UnicodeDecodeError:
-                raise RuntimeError(f"Failed to decode attribute {attribute_name:s}")
+        attributes.extend(event_data_stream_attributes)
 
     content = ", ".join(attributes)
     content_data = content.encode("utf-8")
@@ -94,8 +133,9 @@ class DateLessLogHelper(interface.AttributeContainer):
       last_relative_date (list[int, int, int]): last relative date determined by
           the date-less log helper. The date is a tuple of year, month and day of
           month.
-      latest_date (List[int]): latest possible date the event data stream was
-          created. The date is a tuple of year, month and day of month.
+      latest_date (list[int, int, int]): latest possible date the event data
+          stream was created. The date is a tuple of year, month and day of
+          month.
     """
 
     CONTAINER_TYPE = "date_less_log_helper"
@@ -132,10 +172,13 @@ class DateLessLogHelper(interface.AttributeContainer):
           tuple[int, int, int]: earliest date as tuple of year, month and day of
               month or None if not available.
         """
-        if self.earliest_date and self.granularity == self.GRANULARITY_NO_YEAR:
+        if not self.earliest_date:
+            return self.earliest_date
+
+        if self.granularity == self.GRANULARITY_NO_YEAR:
             return self.earliest_date[0], 0, 0
 
-        return self.earliest_date
+        return tuple(self.earliest_date)
 
     def GetEventDataStreamIdentifier(self):
         """Retrieves the identifier of the associated event data stream.
@@ -155,10 +198,13 @@ class DateLessLogHelper(interface.AttributeContainer):
           tuple[int, int, int]: last relative date as tuple of year, month and day
               of month or None if not available.
         """
-        if self.last_relative_date and self.granularity == self.GRANULARITY_NO_YEAR:
+        if not self.last_relative_date:
+            return self.last_relative_date
+
+        if self.granularity == self.GRANULARITY_NO_YEAR:
             return self.last_relative_date[0], 0, 0
 
-        return self.last_relative_date
+        return tuple(self.last_relative_date)
 
     def GetLatestDate(self):
         """Retrieves the latest date adjusted to the granularity.
@@ -167,10 +213,13 @@ class DateLessLogHelper(interface.AttributeContainer):
           tuple[int, int, int]: latest date as tuple of year, month and day of
               month or None if not available.
         """
-        if self.latest_date and self.granularity == self.GRANULARITY_NO_YEAR:
+        if not self.latest_date:
+            return self.latest_date
+
+        if self.granularity == self.GRANULARITY_NO_YEAR:
             return self.latest_date[0], 0, 0
 
-        return self.latest_date
+        return tuple(self.latest_date)
 
     def SetEventDataStreamIdentifier(self, event_data_stream_identifier):
         """Sets the identifier of the associated event data stream.
@@ -213,6 +262,21 @@ class EventData(interface.AttributeContainer):
         "_parser_chain",
         "_recovered",
     ]
+
+    # Names of the attributes that are not part of the event values hash.
+    EVENT_VALUES_HASH_IGNORED_ATTRIBUTES = frozenset(
+        [
+            "_corrupted",
+            "_event_data_stream_identifier",
+            "_event_values_hash",
+            "_parser_chain",
+            "_recovered",
+            "data_type",
+        ]
+    )
+
+    # Types of attribute values that are always part of the event values hash.
+    EVENT_VALUES_HASH_SCALAR_TYPES = frozenset([bool, float, int, str])
 
     def __init__(self, data_type=None):
         """Initializes an event data attribute container.
@@ -367,9 +431,9 @@ class EventObject(interface.AttributeContainer):
         Returns:
           bool: True if the event attribute container is less than the other.
         """
-        return (
-            self.timestamp < other.timestamp
-            or self.timestamp_desc < other.timestamp_desc
+        return (self.timestamp, self.timestamp_desc or "") < (
+            other.timestamp,
+            other.timestamp_desc or "",
         )
 
     def GetEventDataIdentifier(self):
@@ -410,11 +474,9 @@ class EventTag(interface.AttributeContainer):
         "labels": "List[str]",
     }
 
-    _INVALID_LABEL_CHARACTERS_REGEX = re.compile(r"[^A-Za-z0-9_]")
-
     _SERIALIZABLE_PROTECTED_ATTRIBUTES = ["_event_identifier"]
 
-    _VALID_LABEL_REGEX = re.compile(r"^[A-Za-z0-9_]+$")
+    _VALID_LABEL_REGEX = re.compile(r"\A[A-Za-z0-9_]+\Z")
 
     def __init__(self):
         """Initializes an event tag attribute container."""
@@ -433,7 +495,8 @@ class EventTag(interface.AttributeContainer):
           ValueError: if a label is malformed.
         """
         if not isinstance(label, str):
-            raise TypeError(f"label is not a string type. Is {type(label)!s}")
+            label_type = type(label)
+            raise TypeError(f"label is not a string type. Is {label_type!s}")
 
         if not self._VALID_LABEL_REGEX.match(label):
             raise ValueError(
@@ -451,9 +514,14 @@ class EventTag(interface.AttributeContainer):
           labels (list[str]): labels.
 
         Raises:
+          TypeError: if a label provided is not a string.
           ValueError: if a label is malformed.
         """
         for label in labels:
+            if not isinstance(label, str):
+                label_type = type(label)
+                raise TypeError(f"label is not a string type. Is {label_type!s}")
+
             if not label or not self._VALID_LABEL_REGEX.match(label):
                 raise ValueError(
                     f'Unsupported label: "{label:s}". A label must only consist of '
@@ -463,22 +531,6 @@ class EventTag(interface.AttributeContainer):
         for label in labels:
             if label not in self.labels:
                 self.labels.append(label)
-
-    @classmethod
-    def CopyTextToLabel(cls, text, prefix=""):
-        """Copies a string to a label.
-
-        A label only supports a limited set of characters therefore
-        unsupported characters are replaced with an underscore.
-
-        Args:
-          text (str): label text.
-          prefix (Optional[str]): label prefix.
-
-        Returns:
-          str: label.
-        """
-        return cls._INVALID_LABEL_CHARACTERS_REGEX.sub("_", f"{prefix:s}{text:s}")
 
     def GetEventIdentifier(self):
         """Retrieves the identifier of the associated event.

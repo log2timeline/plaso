@@ -8,9 +8,9 @@ import time
 from dfvfs.lib import definitions as dfvfs_definitions
 
 from plaso.containers import tasks
-from plaso.lib import definitions
 from plaso.engine import processing_status
 from plaso.engine import profilers
+from plaso.lib import definitions
 from plaso.multi_process import logger
 
 
@@ -80,7 +80,7 @@ class _PendingMergeTaskHeap:
           ValueError: if the size of the storage file is not set in the task.
         """
         storage_file_size = getattr(task, "storage_file_size", None)
-        if not storage_file_size:
+        if storage_file_size is None:
             raise ValueError("Task storage file size not set.")
 
         # Prioritize directories over files and other types of file entries to try
@@ -121,10 +121,11 @@ class TaskManager:
     Tasks are considered "pending" when there is more work that needs to be done
     to complete these tasks. Pending applies to tasks that are:
     * not abandoned;
-    * abandoned, but need to be retried.
+    * abandoned, but need to be retried, up to a maximum number of retries.
 
-    Abandoned tasks without corresponding retry tasks are considered "failed"
-    when the foreman is done processing.
+    Abandoned tasks without corresponding retry tasks, including tasks that have
+    exhausted the maximum number of retries, are considered "failed" when the
+    foreman is done processing.
     """
 
     # Stop pylint from reporting:
@@ -133,6 +134,11 @@ class TaskManager:
 
     # Consider a task inactive after 5 minutes of no activity.
     _TASK_INACTIVE_TIME = 5.0 * 60.0
+
+    # Maximum number of times a task that keeps being abandoned, for example
+    # because it repeatedly terminates the worker processing it, is retried
+    # before it is considered failed.
+    _MAXIMUM_NUMBER_OF_RETRIES = 3
 
     def __init__(self):
         """Initializes a task manager."""
@@ -165,6 +171,15 @@ class TaskManager:
         self._tasks_processing = {}
 
         self._tasks_profiler = None
+
+        # This deque contains retry tasks that were created for an abandoned task
+        # that processes multiple path specifications, and that still need to be
+        # returned by CreateRetryTask.
+        self._retry_tasks_pending = collections.deque()
+
+        # This set contains the identifiers of abandoned tasks for which a retry
+        # task was created.
+        self._tasks_retried = set()
 
         # TODO: implement a limit on the number of tasks.
         self._total_number_of_tasks = 0
@@ -221,7 +236,10 @@ class TaskManager:
               no abandoned tasks that should be retried.
         """
         for task in self._tasks_abandoned.values():
-            if not task.has_retry:
+            if (
+                task.identifier not in self._tasks_retried
+                and task.number_of_retries < self._MAXIMUM_NUMBER_OF_RETRIES
+            ):
                 return task
 
         return None
@@ -246,7 +264,7 @@ class TaskManager:
         Returns:
           bool: True if there are abandoned tasks that need to be retried.
         """
-        return bool(self._GetTaskPendingRetry())
+        return bool(self._retry_tasks_pending) or bool(self._GetTaskPendingRetry())
 
     def _UpdateLatestProcessingTime(self, task):
         """Updates the latest processing time of the task manager from the task.
@@ -264,13 +282,13 @@ class TaskManager:
     def _UpdateLatestProcessingTimeIfIdle(self):
         """Updates the latest processing time when no task is queued or processing.
 
-        Workers do not report a task when they have nothing to process, hence the
-        task inactive time should only start when a task becomes available.
-        Otherwise a task created after the workers were idle for longer than
-        the task inactive time is abandoned before a worker can process it.
+        Workers do not report a task when they have nothing to process, hence the task
+        inactive time should only start when a task becomes available. Otherwise a task
+        created after the workers were idle for longer than the task inactive time is
+        abandoned before a worker can process it.
 
-        This method does not lock the manager and should be called by a method
-        holding the manager lock.
+        This method does not lock the manager and should be called by a method holding
+        the manager lock.
         """
         if not self._tasks_queued and not self._tasks_processing:
             self._latest_task_processing_time = int(
@@ -297,30 +315,42 @@ class TaskManager:
             if not is_queued and not is_processing and not is_abandoned:
                 raise KeyError(f"Status of task {task.identifier:s} is unknown.")
 
-            return is_queued or is_processing or is_abandoned and not task.has_retry
+            return (
+                is_queued
+                or is_processing
+                or (is_abandoned and task.identifier not in self._tasks_retried)
+            )
 
     def CreateRetryTask(self):
         """Creates a task that to retry a previously abandoned task.
+
+        An abandoned task that processes multiple path specifications is retried
+        as one retry task per path specification, which are returned by
+        consecutive calls.
 
         Returns:
           Task: a task that was abandoned but should be retried or None if there are
               no abandoned tasks that should be retried.
         """
         with self._lock:
-            abandoned_task = self._GetTaskPendingRetry()
-            if not abandoned_task:
-                return None
+            if not self._retry_tasks_pending:
+                abandoned_task = self._GetTaskPendingRetry()
+                if not abandoned_task:
+                    return None
 
-            # The abandoned task is kept in _tasks_abandoned so it can be still
-            # identified in CheckTaskToMerge and UpdateTaskAsPendingMerge.
+                # The abandoned task is kept in _tasks_abandoned so it can be still
+                # identified in CheckTaskToMerge and UpdateTaskAsPendingMerge.
 
-            retry_task = abandoned_task.CreateRetryTask()
-            logger.debug(
-                (
-                    f"Retrying task {abandoned_task.identifier:s} as "
-                    f"{retry_task.identifier:s}."
-                )
-            )
+                self._tasks_retried.add(abandoned_task.identifier)
+
+                for retry_task in abandoned_task.CreateRetryTasks():
+                    logger.debug(
+                        f"Retrying task {abandoned_task.identifier:s} as "
+                        f"{retry_task.identifier:s}."
+                    )
+                    self._retry_tasks_pending.append(retry_task)
+
+            retry_task = self._retry_tasks_pending.popleft()
 
             self._UpdateLatestProcessingTimeIfIdle()
 
@@ -394,7 +424,9 @@ class TaskManager:
 
         with self._lock:
             return [
-                task for task in self._tasks_abandoned.values() if not task.has_retry
+                task
+                for task in self._tasks_abandoned.values()
+                if task.identifier not in self._tasks_retried
             ]
 
     def GetProcessedTaskByIdentifier(self, task_identifier):
@@ -453,18 +485,17 @@ class TaskManager:
           Task: the next task to merge or None if there is no task pending merge or
               with a higher priority.
         """
-        next_task = self._tasks_pending_merge.PeekTask()
-        if not next_task:
-            return None
-
-        if current_task and next_task.merge_priority > current_task.merge_priority:
-            return None
-
         with self._lock:
-            next_task = self._tasks_pending_merge.PopTask()
+            next_task = self._tasks_pending_merge.PeekTask()
+            if not next_task:
+                return None
 
-        self._tasks_merging[next_task.identifier] = next_task
-        return next_task
+            if current_task and next_task.merge_priority >= current_task.merge_priority:
+                return None
+
+            next_task = self._tasks_pending_merge.PopTask()
+            self._tasks_merging[next_task.identifier] = next_task
+            return next_task
 
     def HasPendingTasks(self):
         """Determines if there are tasks running or in need of retrying.
@@ -529,12 +560,13 @@ class TaskManager:
             if task.identifier not in self._tasks_abandoned:
                 raise KeyError(f"Task {task.identifier:s} was not abandoned.")
 
-            if not task.has_retry:
+            if task.identifier not in self._tasks_retried:
                 raise KeyError(
                     f"Will not remove a task {task.identifier:s} without retry task."
                 )
 
             del self._tasks_abandoned[task.identifier]
+            self._tasks_retried.discard(task.identifier)
 
             logger.debug(f"Removed task {task.identifier:s}")
 
@@ -587,7 +619,7 @@ class TaskManager:
             if not is_queued and not is_processing and not is_abandoned:
                 raise KeyError(f"Status of task {task.identifier:s} is unknown.")
 
-            if is_abandoned and task.has_retry:
+            if is_abandoned and task.identifier in self._tasks_retried:
                 raise KeyError(
                     f"Will not merge a task {task.identifier:s} with retry task."
                 )
@@ -639,7 +671,7 @@ class TaskManager:
 
             task_abandoned = self._tasks_abandoned.get(task_identifier)
             if task_abandoned:
-                if task_abandoned.has_retry:
+                if task_identifier in self._tasks_retried:
                     # Do not revive an abandoned task that has a retry task, since
                     # otherwise both tasks will be merged.
                     logger.debug(

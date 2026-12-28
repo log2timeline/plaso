@@ -1,8 +1,8 @@
 """Text file parser plugin for Santa log files."""
 
 import pyparsing
-
 from dfdatetime import time_elements as dfdatetime_time_elements
+
 from plaso.containers import events
 from plaso.lib import errors
 from plaso.parsers import text_parser
@@ -70,6 +70,8 @@ class SantaExecutionEventData(events.EventData):
       process_arguments (str): executed process with its arguments.
       process_hash (str): SHA256 hash for the executed process.
       process_path (str): process file path.
+      quarantine_url (str): URL the executed file was downloaded from, if the
+          file was quarantined.
       reason (str): reason behind Santa decision to execute or block a process.
       uid (str): user identifier associated with the executed process.
       username (str): username associated with the executed process.
@@ -117,8 +119,8 @@ class SantaFileSystemEventData(events.EventData):
           audit token. The version can be used to identify process identifier
           rollovers.
       ppid (str): parent process identifier for the executed process.
-      process_path (str): process file path.
       process (str): process name.
+      process_path (str): process file path.
       uid (str): user identifier associated with the executed process.
       username (str): username associated with the executed process.
     """
@@ -180,6 +182,10 @@ class SantaTextPlugin(interface.TextPlugin):
 
     ENCODING = "utf-8"
 
+    _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(
+        lambda tokens: int(tokens[0], 10)
+    )
+
     _TWO_DIGITS = pyparsing.Word(pyparsing.nums, exact=2).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
@@ -191,8 +197,6 @@ class SantaTextPlugin(interface.TextPlugin):
     _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
-
-    _SEPARATOR = pyparsing.Suppress("|")
 
     # Using CharsNotIn is more efficient than SkipTo('|'). Optional is needed
     # since CharsNotIn does not support a minimum of 0.
@@ -373,7 +377,8 @@ class SantaTextPlugin(interface.TextPlugin):
         + _GROUP
         + _MODE
         + _PATH
-        + pyparsing.Optional(_ARGS)
+        # Do not skip the end of line when the optional arguments are absent.
+        + pyparsing.Optional(_ARGS).set_whitespace_chars(" ")
         + _END_OF_LINE
     )
 
@@ -425,16 +430,37 @@ class SantaTextPlugin(interface.TextPlugin):
         + _END_OF_LINE
     )
 
+    # Line added by newsyslog when it turns over the log file, at the start of
+    # the new log file and at the end of the turned over log file.
+    # Formatted as: Mar 31 06:30:02 hostname newsyslog[10904]: logfile turned over
+    _NEWSYSLOG_LINE = (
+        pyparsing.Word(pyparsing.alphas, exact=3)
+        + _ONE_OR_TWO_DIGITS
+        + _TWO_DIGITS
+        + pyparsing.Suppress(":")
+        + _TWO_DIGITS
+        + pyparsing.Suppress(":")
+        + _TWO_DIGITS
+        + pyparsing.Word(pyparsing.alphanums + "-._")
+        + pyparsing.Literal("newsyslog[")
+        + pyparsing.Word(pyparsing.nums)
+        + pyparsing.Literal("]:")
+        + pyparsing.Literal("logfile turned over")
+        + pyparsing.restOfLine()
+        + _END_OF_LINE
+    )
+
     _LINE_STRUCTURES = [
         ("execution_line", _EXECUTION_LINE),
         ("file_system_event_line", _FILE_OPERATION_LINE),
         ("mount_line", _DISK_MOUNT_LINE),
+        ("newsyslog_line", _NEWSYSLOG_LINE),
         ("process_exit_line", _PROCESS_EXIT_LINE),
         ("quota_exceeded_line", _QUOTA_EXCEEDED_LINE),
         ("unmount_line", _DISK_UNMOUNT_LINE),
     ]
 
-    VERIFICATION_GRAMMAR = (
+    VERIFICATION_GRAMMAR = pyparsing.Optional(pyparsing.Suppress(_NEWSYSLOG_LINE)) + (
         _DISK_MOUNT_LINE
         ^ _DISK_UNMOUNT_LINE
         ^ _EXECUTION_LINE
@@ -454,7 +480,7 @@ class SantaTextPlugin(interface.TextPlugin):
         Raises:
           ParseError: if the structure cannot be parsed.
         """
-        if key == "quota_exceeded_line":
+        if key in ("newsyslog_line", "quota_exceeded_line"):
             # skip this line
             return
 

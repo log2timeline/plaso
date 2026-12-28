@@ -6,6 +6,7 @@ import collections
 import io
 import json
 import os
+import stat
 import textwrap
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -132,8 +133,11 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
     ):
         """Creates a sanitized path of both destination directory and filename.
 
-        This function replaces non-printable and other characters defined in
-         _DIRTY_CHARACTERS with an underscore "_".
+        Path segments are split on "/\" and "\\" since either can be a path
+        separator depending on the platform. Non-printable and other special
+        characters are replaced with an underscore "_", empty path segments, as
+        well as "." and ".." path segments are removed or replaced, since those
+        cannot be used to define a safe export destination.
 
         Args:
           source_file_entry (dfvfs.FileEntry): file entry of the source file.
@@ -144,39 +148,100 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
           destination_path (str): path of the destination directory.
 
         Returns:
-          tuple[str, str]: sanitized paths of both destination directory and
-              filename.
+          tuple[str, Optional[str]]: sanitized paths of both destination directory
+              and filename, where the filename can be None if a safe destination
+              path cannot be determined.
         """
         file_system = source_file_entry.GetFileSystem()
         path = getattr(file_system_path_spec, "location", None)
-        path_segments = file_system.SplitPath(path)
-
-        path_segments = path_helper.PathHelper.SanitizePathSegments(path_segments)
-
-        target_filename = path_segments.pop()
+        path_segments = self._SanitizeExportPathSegments(
+            file_system.SplitPath(path) if path else []
+        )
+        target_filename = None
+        if path_segments:
+            target_filename = path_segments.pop()
 
         parent_path_spec = getattr(source_file_entry.path_spec, "parent", None)
 
         while parent_path_spec:
+            parent_location = getattr(parent_path_spec, "location", None)
+            parent_path_segments = self._SanitizeExportPathSegments(
+                [(parent_location or "")[1:]]
+            )
             if parent_path_spec.type_indicator in (
                 dfvfs_definitions.FILE_SYSTEM_TYPE_INDICATORS
             ):
-                path_segments.insert(0, parent_path_spec.location[1:])
+                # Note that this statement inserts the parent_path_segment list at the
+                # front of path_segments.
+                path_segments[0:0] = parent_path_segments
                 break
 
             if parent_path_spec.type_indicator == (
                 dfvfs_definitions.TYPE_INDICATOR_VSHADOW
             ):
-                path_segments.insert(0, parent_path_spec.location[1:])
+                # Note that this statement inserts the parent_path_segment list at the
+                # front of path_segments.
+                path_segments[0:0] = parent_path_segments
 
             parent_path_spec = getattr(parent_path_spec, "parent", None)
 
         target_directory = os.path.join(destination_path, *path_segments)
 
-        if source_data_stream_name:
-            target_filename = "_".join([target_filename, source_data_stream_name])
+        if source_data_stream_name and target_filename:
+            # The data stream name is read from the source and must be sanitized
+            # like any other path segment. Both "/" and "\" are replaced since
+            # either can be a path separator depending on the host.
+            sanitized_data_stream_name = path_helper.PathHelper.SanitizePathSegments(
+                [source_data_stream_name.replace("/", "_").replace("\\", "_")]
+            )[0]
+            target_filename = "_".join([target_filename, sanitized_data_stream_name])
 
         return target_directory, target_filename
+
+    def _CreateDirectoryPath(self, destination_path, target_directory):
+        """Creates the missing directories in a path within the destination.
+
+        The path is traversed one component at a time, starting with the
+        destination directory. Existing components are verified, using lstat
+        which does not follow symbolic links, to be directories, such that no
+        directory is created through a symbolic link or outside of the
+        destination directory.
+
+        Args:
+          destination_path (str): path of the destination directory.
+          target_directory (str): path of the directory to create, within the
+              destination directory.
+
+        Raises:
+          OSError: if the target directory is outside of the destination
+              directory, if a path component is a symbolic link or a file, or
+              the directories cannot be created.
+        """
+        relative_path = os.path.relpath(target_directory, destination_path)
+        if os.path.isabs(relative_path) or ".." in relative_path.split(os.sep):
+            raise OSError(
+                f"Target directory: {target_directory:s} is outside of "
+                f"destination directory: {destination_path:s}"
+            )
+
+        directory_path = destination_path
+        for path_segment in relative_path.split(os.sep):
+            if path_segment == ".":
+                continue
+
+            directory_path = os.path.join(directory_path, path_segment)
+            try:
+                stat_result = os.lstat(directory_path)
+            except OSError:
+                # The component does not exist, create it in its parent
+                # directory, which was verified not to be a symbolic link.
+                os.mkdir(directory_path)
+                continue
+
+            if stat.S_ISLNK(stat_result.st_mode) or not stat.S_ISDIR(
+                stat_result.st_mode
+            ):
+                raise OSError(f"Path component: {directory_path:s} is not a directory")
 
     def _ExtractDataStream(
         self, file_entry, data_stream_name, destination_path, skip_duplicates=True
@@ -196,51 +261,103 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         display_name = path_helper.PathHelper.GetDisplayNameForPathSpec(
             file_entry.path_spec
         )
-        try:
-            digest = self._CalculateDigestHash(file_entry, data_stream_name)
-        except (OSError, dfvfs_errors.BackEndError) as exception:
-            logger.error(
-                f"[skipping] unable to read content of file entry: {display_name:s} "
-                f"with error: {exception!s}"
-            )
-            return
+        digest = None
+        if skip_duplicates or not self._no_hashes:
+            try:
+                digest = self._CalculateDigestHash(file_entry, data_stream_name)
+            except (OSError, dfvfs_errors.BackEndError) as exception:
+                logger.error(
+                    f"[skipping] unable to read content of file entry: "
+                    f"{display_name:s} with error: {exception!s}"
+                )
+                return
 
-        if not digest:
-            logger.error(
-                f"[skipping] unable to read content of file entry: {display_name:s}"
-            )
-            return
+            if not digest:
+                logger.error(
+                    f"[skipping] unable to read content of file entry: {display_name:s}"
+                )
+                return
 
         target_directory, target_filename = self._CreateSanitizedDestination(
             file_entry, file_entry.path_spec, data_stream_name, destination_path
         )
+        if not target_filename:
+            logger.error(
+                f"[skipping] unable to determine a safe export destination for "
+                f"file entry: {display_name:s}"
+            )
+            return
+
         path = path_helper.PathHelper.GetRelativePath(
             target_directory, target_filename, destination_path
         )
         target_path = os.path.join(target_directory, target_filename)
 
-        self._paths_by_hash[digest].append(path)
+        # Defense in depth: never write outside the destination directory.
+        real_destination_path = os.path.realpath(destination_path)
+        try:
+            within_destination_path = (
+                os.path.commonpath(
+                    [real_destination_path, os.path.realpath(target_path)]
+                )
+                == real_destination_path
+            )
+        except ValueError:
+            # For example a target path on another drive (Windows).
+            within_destination_path = False
+
+        if not within_destination_path:
+            logger.error(
+                f"[skipping] export path of file entry: {display_name:s} resolves "
+                f"outside of the destination directory."
+            )
+            return
 
         if skip_duplicates:
             duplicate_display_name = self._digests.get(digest)
             if duplicate_display_name:
+                if not self._no_hashes:
+                    self._paths_by_hash[digest].append(path)
                 logger.warning(
                     f"[skipping] file entry: {display_name:s} is a duplicate of: "
                     f"{duplicate_display_name:s} with digest: {digest:s}"
                 )
                 return
 
-            self._digests[digest] = display_name
+        try:
+            if not os.path.isdir(target_directory):
+                self._CreateDirectoryPath(destination_path, target_directory)
+        except OSError as exception:
+            logger.error(
+                f"[skipping] unable to create destination directory: "
+                f"{target_directory:s} with error: {exception!s}"
+            )
+            return
 
-        if not os.path.isdir(target_directory):
-            os.makedirs(target_directory)
-
-        if os.path.exists(target_path):
+        if os.path.lexists(target_path):
             logger.warning(
                 f"[skipping] unable to export contents of file entry: "
                 f"{display_name:s} because exported file: {target_path:s} already "
                 f"exists."
             )
+            return
+
+        try:
+            was_written = self._WriteFileEntry(
+                file_entry, data_stream_name, target_path
+            )
+        except (OSError, dfvfs_errors.BackEndError) as exception:
+            logger.error(
+                f"[skipping] unable to export contents of file entry: "
+                f"{display_name:s} with error: {exception!s}"
+            )
+            try:
+                os.remove(target_path)
+            except OSError:
+                pass
+            return
+
+        if not was_written:
             return
 
         # Generate a map between artifacts and extracted paths.
@@ -251,17 +368,11 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 path_list = self._artifacts_paths_map.setdefault(artifact_name, [])
                 path_list.append(path)
 
-        try:
-            self._WriteFileEntry(file_entry, data_stream_name, target_path)
-        except (OSError, dfvfs_errors.BackEndError) as exception:
-            logger.error(
-                f"[skipping] unable to export contents of file entry: "
-                f"{display_name:s} with error: {exception!s}"
-            )
-            try:
-                os.remove(target_path)
-            except OSError:
-                pass
+        if skip_duplicates and digest is not None:
+            self._digests[digest] = display_name
+
+        if not self._no_hashes and digest is not None:
+            self._paths_by_hash[digest].append(path)
 
     def _ExtractFileEntry(self, file_entry, destination_path, skip_duplicates=True):
         """Extracts a file entry.
@@ -329,9 +440,12 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         """
         extraction_engine = engine.BaseEngine()
 
-        extraction_engine.BuildArtifactsRegistry(
-            artifact_definitions_path, custom_artifacts_path
-        )
+        if self._artifacts_registry:
+            extraction_engine.SetArtifactsRegistry(self._artifacts_registry)
+        else:
+            extraction_engine.BuildArtifactsRegistry(
+                artifact_definitions_path, custom_artifacts_path
+            )
         storage_writer = fake_writer.FakeStorageWriter()
         storage_writer.Open()
 
@@ -552,6 +666,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                     # TODO: find another way to do this that doesn't use an undocumented
                     # API.
                     pattern = codecs.escape_decode(pattern)[0]
+
                 # ValueError is raised when the patterns contains invalid escaped
                 # characters, such as "\xg1".
                 except ValueError:
@@ -564,28 +679,84 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
 
         return specification_store
 
+    def _SanitizeExportPathSegments(self, path_segments):
+        """Sanitizes path segments for use in an export destination path.
+
+        Both "/" and "\\" are treated as path separators, since either can be
+        a path separator depending on the platform. Non-printable and other
+        special characters are replaced with an underscore "_", empty path
+        segments are removed, and "." and ".." path segments are replaced
+        with an underscore "_", since those cannot be used to define a safe
+        export destination path.
+
+        Args:
+          path_segments (list[str]): path segments.
+
+        Returns:
+          list[str]: sanitized path segments.
+        """
+        export_path_segments = []
+        for path_segment in path_segments:
+            # Treat both "/" and backslash as path separators, regardless of which one
+            # the platform uses as path separator.
+            for path_fragment in f"{path_segment:s}".replace("\\", "/").split("/"):
+                sanitized_path_fragment = path_helper.PathHelper.SanitizePathSegments(
+                    [path_fragment]
+                )[0]
+                if not sanitized_path_fragment:
+                    continue
+
+                if sanitized_path_fragment in (".", ".."):
+                    sanitized_path_fragment = "_"
+
+                export_path_segments.append(sanitized_path_fragment)
+
+        return export_path_segments
+
     def _WriteFileEntry(self, file_entry, data_stream_name, destination_file):
         """Writes the contents of the source file entry to a destination file.
 
-        Note that this function will overwrite an existing file.
+        The destination file is created exclusively and must not already exist,
+        so the contents are never written to an existing file, or through a
+        symbolic link at the destination path.
 
         Args:
           file_entry (dfvfs.FileEntry): file entry whose content is to be written.
           data_stream_name (str): name of the data stream whose content is to be
               written.
           destination_file (str): path of the destination file.
+
+        Returns:
+          bool: True if the file was written, False otherwise.
         """
         source_file_object = file_entry.GetFileObject(data_stream_name=data_stream_name)
         if not source_file_object:
-            return
+            return False
 
-        with open(destination_file, "wb") as destination_file_object:
+        try:
+            destination_file_descriptor = os.open(
+                destination_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644
+            )
+        except OSError as exception:
+            # The destination file cannot be created, for example because it
+            # already exists or it is a symbolic link. Do not raise, to prevent
+            # the caller from removing a file which this function has not
+            # created.
+            logger.error(
+                f"[skipping] unable to create destination file: "
+                f"{destination_file:s} with error: {exception!s}"
+            )
+            return False
+
+        with os.fdopen(destination_file_descriptor, "wb") as destination_file_object:
             source_file_object.seek(0, os.SEEK_SET)
 
             data = source_file_object.read(self._COPY_BUFFER_SIZE)
             while data:
                 destination_file_object.write(data)
                 data = source_file_object.read(self._COPY_BUFFER_SIZE)
+
+        return True
 
     def AddFilterOptions(self, argument_group):
         """Adds the filter options to the argument group.
@@ -606,7 +777,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             metavar="EXTENSIONS",
             help=(
                 "Filter on file name extensions. This option accepts multiple "
-                'multiple comma separated values e.g. "csv,docx,pst".'
+                'comma separated values e.g. "csv,docx,pst".'
             ),
         )
         argument_group.add_argument(
@@ -617,7 +788,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             metavar="NAMES",
             help=(
                 "Filter on file names.  This option accepts a comma separated "
-                "string denoting all file names, e.g. -x "
+                "string denoting all file names, e.g. --names "
                 '"NTUSER.DAT,UsrClass.dat".'
             ),
         )
@@ -718,7 +889,10 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             type=str,
             metavar="PATH",
             default="export",
-            help=("The directory in which extracted files should be stored."),
+            help=(
+                "The directory in which extracted files should be stored. The "
+                "destination directory must not be a symbolic link."
+            ),
         )
         argument_parser.add_argument(
             "--include_duplicates",
@@ -822,47 +996,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=argument_helper_names
         )
-        if self._vfs_back_end == "fsext":
-            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_EXT
-            )
-
-        elif self._vfs_back_end == "fsfat":
-            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_FAT
-            )
-
-        elif self._vfs_back_end == "fshfs":
-            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_HFS
-            )
-
-        elif self._vfs_back_end == "fsntfs":
-            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_NTFS
-            )
-
-        elif self._vfs_back_end == "tsk":
-            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION
-            )
-            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_TSK
-            )
-
-        elif self._vfs_back_end == "vsgpt":
-            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
-                dfvfs_definitions.TYPE_INDICATOR_GPT
-            )
+        engine.BaseEngine.SetPreferredVFSBackEnd(self._vfs_back_end)
 
         self._ParseFilterOptions(options)
 
@@ -883,10 +1017,22 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         """Processes the source.
 
         Raises:
+          BadConfigOption: if the destination directory is a symbolic link or
+              cannot be created.
           SourceScannerError: if the source scanner could not find a supported
               file system.
           UserAbort: if the user initiated an abort.
         """
+        normalized_destination = os.path.normpath(self._destination_path)
+        if os.path.islink(self._destination_path) or os.path.islink(
+            normalized_destination
+        ):
+            raise errors.BadConfigOption(
+                f"Destination directory: {self._destination_path:s} is a "
+                "symbolic link, choose a destination directory that is not a "
+                "symbolic link."
+            )
+
         try:
             self.ScanSource(self._source_path)
             if self._source_type not in self._SOURCE_TYPES_TO_PREPROCESS:
@@ -900,9 +1046,17 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             raise errors.UserAbort(exception)
 
         self._output_writer.Write("Export started.\n")
+        destination_path = os.path.realpath(self._destination_path)
+        self._output_writer.Write(f"Destination directory: {destination_path:s}\n")
 
-        if not os.path.isdir(self._destination_path):
-            os.makedirs(self._destination_path)
+        try:
+            if not os.path.isdir(self._destination_path):
+                os.makedirs(self._destination_path)
+        except OSError as exception:
+            raise errors.BadConfigOption(
+                f"Unable to create export directory: {self._destination_path:s} "
+                f"with error: {exception!s}"
+            )
 
         self._Extract(
             self._file_system_path_specs,
@@ -920,17 +1074,51 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             hashes_file_path = os.path.join(
                 self._destination_path, self._HASHES_FILENAME
             )
-            with open(hashes_file_path, "w", encoding="utf-8") as file_object:
-                for sha256, paths in self._paths_by_hash.items():
-                    json_data.append({"sha256": sha256, "paths": paths})
-                json.dump(json_data, file_object)
+            if os.path.islink(hashes_file_path):
+                logger.warning(
+                    f"[skipping] unable to write the {self._HASHES_FILENAME:s} "
+                    "file because it is a symbolic link."
+                )
+            elif os.path.isdir(hashes_file_path):
+                logger.warning(
+                    f"[skipping] unable to write the {self._HASHES_FILENAME:s} "
+                    "file because a directory with that name exists."
+                )
+            else:
+                try:
+                    with open(hashes_file_path, "w", encoding="utf-8") as file_object:
+                        for sha256, paths in self._paths_by_hash.items():
+                            json_data.append({"sha256": sha256, "paths": paths})
+                        json.dump(json_data, file_object)
+                except OSError as exception:
+                    logger.warning(
+                        f"[skipping] unable to write the {self._HASHES_FILENAME:s} "
+                        f"file with error: {exception!s}"
+                    )
 
         if self._enable_artifacts_map:
             artifacts_map_file = os.path.join(
                 self._destination_path, "artifacts_map.json"
             )
-            with open(artifacts_map_file, "w", encoding="utf-8") as file_object:
-                json.dump(self._artifacts_paths_map, file_object)
+            if os.path.islink(artifacts_map_file):
+                logger.warning(
+                    "[skipping] unable to write the artifacts_map.json file "
+                    "because it is a symbolic link."
+                )
+            elif os.path.isdir(artifacts_map_file):
+                logger.warning(
+                    "[skipping] unable to write the artifacts_map.json file "
+                    "because a directory with that name exists."
+                )
+            else:
+                try:
+                    with open(artifacts_map_file, "w", encoding="utf-8") as file_object:
+                        json.dump(self._artifacts_paths_map, file_object)
+                except OSError as exception:
+                    logger.warning(
+                        f"[skipping] unable to write the artifacts_map.json file "
+                        f"with error: {exception!s}"
+                    )
 
         self._output_writer.Write("Export completed.\n")
         self._output_writer.Write("\n")

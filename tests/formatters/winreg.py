@@ -37,7 +37,13 @@ class WindowsRegistryValuesFormatterHelperTest(test_lib.EventFormatterTestCase):
         formatter_helper.FormatEventValues(output_mediator, event_values)
         self.assertEqual(event_values["values"], "value1: [REG_SZ] (empty)")
 
-        # TODO: add test for data of type bytes
+        event_values = {"values": [("value1", "REG_BINARY", b"\x01\x02")]}
+        formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["values"], "value1: [REG_BINARY] (2 bytes)")
+
+        event_values = {"values": [("value1", "REG_BINARY", b"")]}
+        formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(event_values["values"], "value1: [REG_BINARY] (empty)")
 
         event_values = {"values": "value1, value2"}
         formatter_helper.FormatEventValues(output_mediator, event_values)
@@ -46,6 +52,19 @@ class WindowsRegistryValuesFormatterHelperTest(test_lib.EventFormatterTestCase):
         event_values = {"values": None}
         formatter_helper.FormatEventValues(output_mediator, event_values)
         self.assertEqual(event_values["values"], "(empty)")
+
+        # Duplicate value names with mixed None and bytes data must not crash.
+        event_values = {
+            "values": [
+                ("dup", "REG_BINARY", None),
+                ("dup", "REG_BINARY", b"\x01"),
+            ]
+        }
+        formatter_helper.FormatEventValues(output_mediator, event_values)
+        self.assertEqual(
+            event_values["values"],
+            "dup: [REG_BINARY] (empty), dup: [REG_BINARY] (1 bytes)",
+        )
 
 
 if __name__ == "__main__":

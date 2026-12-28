@@ -137,7 +137,30 @@ class PathArtifactTest(shared_test_lib.BaseTestCase):
 
         self.assertFalse(attribute_container == "/etc/issue")
 
-    # TODO: add tests for _SplitPath.
+    def testSplitPath(self):
+        """Tests the _SplitPath function."""
+        attribute_container = artifacts.PathArtifact()
+
+        # pylint: disable=protected-access
+        path_segments = attribute_container._SplitPath("etc/issue", "/")
+        self.assertEqual(path_segments, ["etc", "issue"])
+
+        # An absolute path keeps an empty leading segment.
+        path_segments = attribute_container._SplitPath("/etc/issue", "/")
+        self.assertEqual(path_segments, ["", "etc", "issue"])
+
+        # Empty segments after the first one are removed.
+        path_segments = attribute_container._SplitPath("/etc//issue/", "/")
+        self.assertEqual(path_segments, ["", "etc", "issue"])
+
+        path_segments = attribute_container._SplitPath("C:\\Windows\\System32", "\\")
+        self.assertEqual(path_segments, ["C:", "Windows", "System32"])
+
+        path_segments = attribute_container._SplitPath("", "/")
+        self.assertEqual(path_segments, [""])
+
+        path_segments = attribute_container._SplitPath(None, "/")
+        self.assertEqual(path_segments, [""])
 
     def testContainedIn(self):
         """Tests the ContainedIn function."""
@@ -202,6 +225,35 @@ class UserAccountArtifactTest(shared_test_lib.BaseTestCase):
         ]
         attribute_names = sorted(attribute_container.GetAttributeNames())
         self.assertEqual(attribute_names, expected_attribute_names)
+
+    def testGetUserDirectoryPathSegments(self):
+        """Tests GetUserDirectoryPathSegments including Windows storage roundtrip."""
+        # Simulates a Windows UserAccountArtifact reloaded from SQLite where
+        # _path_separator resets to the default "/".
+        user_account = artifacts.UserAccountArtifact(
+            identifier="S-1-5-21-1001",
+            user_directory="C:\\Users\\Alice",
+            username="Alice",
+        )
+        self.assertEqual(
+            user_account.GetUserDirectoryPathSegments(), ["C:", "Users", "Alice"]
+        )
+
+        posix_account = artifacts.UserAccountArtifact(
+            identifier="1000", user_directory="/home/alice", username="alice"
+        )
+        self.assertEqual(
+            posix_account.GetUserDirectoryPathSegments(), ["", "home", "alice"]
+        )
+
+        # Test a POSIX user directory that contains a backslash, such as the home
+        # directory of a domain user.
+        domain_account = artifacts.UserAccountArtifact(
+            identifier="1001", user_directory="/home/CORP\\alice", username="alice"
+        )
+        self.assertEqual(
+            domain_account.GetUserDirectoryPathSegments(), ["", "home", "CORP\\alice"]
+        )
 
 
 class WindowsEventLogMessageFileArtifactTest(shared_test_lib.BaseTestCase):

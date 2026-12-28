@@ -235,7 +235,6 @@ class AndroidLogcatTextPlugin(
             time_elements_structure = self._GetValueFromStructure(
                 structure, "date_time"
             )
-
             has_year = len(time_elements_structure) == 7
 
             if has_year:
@@ -327,7 +326,7 @@ class AndroidLogcatTextPlugin(
         time_elements_structure = self._GetValueFromStructure(structure, "date_time")
         if time_elements_structure:
             try:
-                self._ParseTimeElements(time_elements_structure)
+                self._ParseTimeElements(structure)
             except errors.ParseError:
                 return False
 

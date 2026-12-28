@@ -3,16 +3,16 @@
 
 import unittest
 
-from unittest.mock import MagicMock
-
 from dfvfs.path import fake_path_spec
 
+from plaso.containers import events
 from plaso.lib import definitions
 from plaso.output import opensearch
 from plaso.output import shared_opensearch
 
-from tests.output import test_lib
 from tests.containers import test_lib as containers_test_lib
+from tests.output import shared_opensearch as shared_opensearch_test
+from tests.output import test_lib
 
 
 class TestOpenSearchOutputModule(opensearch.OpenSearchOutputModule):
@@ -20,7 +20,7 @@ class TestOpenSearchOutputModule(opensearch.OpenSearchOutputModule):
 
     def _Connect(self):
         """Connects to an OpenSearch server."""
-        self._client = MagicMock()
+        self._client = shared_opensearch_test.FakeOpenSearchClient()
 
 
 class OpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
@@ -68,15 +68,26 @@ class OpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
             containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
         )
 
-        # TODO: add test for event_tag.
+        event_tag = events.EventTag()
+        event_tag.AddLabel("Test")
+
         field_values = output_module.GetFieldValues(
-            output_mediator, event, event_data, event_data_stream, None
+            output_mediator, event, event_data, event_data_stream, event_tag
         )
 
         output_module.WriteFieldValues(output_mediator, field_values)
 
         self.assertEqual(len(output_module._event_documents), 2)
         self.assertEqual(output_module._number_of_buffered_events, 1)
+        self.assertEqual(output_module._event_documents[1]["tag"], ["Test"])
+
+        # SetFlushInterval(1) flushes immediately on reaching 1 buffered event.
+        output_module._FlushEvents()
+        output_module._client.bulk_calls.clear()
+        output_module.SetFlushInterval(1)
+        output_module.WriteFieldValues(output_mediator, field_values)
+        self.assertEqual(output_module._number_of_buffered_events, 0)
+        self.assertEqual(len(output_module._client.bulk_calls), 1)
 
         output_module._FlushEvents()
 
@@ -109,15 +120,26 @@ class OpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
             containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
         )
 
-        # TODO: add test for event_tag.
+        event_tag = events.EventTag()
+        event_tag.AddLabel("Test")
+
         field_values = output_module.GetFieldValues(
-            output_mediator, event, event_data, event_data_stream, None
+            output_mediator, event, event_data, event_data_stream, event_tag
         )
 
         output_module.WriteFieldValues(output_mediator, field_values)
 
         self.assertEqual(len(output_module._event_documents), 2)
         self.assertEqual(output_module._number_of_buffered_events, 1)
+        self.assertEqual(output_module._event_documents[1]["tag"], ["Test"])
+
+        # SetFlushInterval(1) flushes immediately on reaching 1 buffered event.
+        output_module._FlushEvents()
+        output_module._client.bulk_calls.clear()
+        output_module.SetFlushInterval(1)
+        output_module.WriteFieldValues(output_mediator, field_values)
+        self.assertEqual(output_module._number_of_buffered_events, 0)
+        self.assertEqual(len(output_module._client.bulk_calls), 1)
 
     def testWriteHeader(self):
         """Tests the WriteHeader function.

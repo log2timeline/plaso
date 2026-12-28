@@ -37,8 +37,8 @@ class SELinuxLogEventData(events.EventData):
           account name, where user_identifier is the numeric user identifier of
           the process that caused the event, which is typically a different
           user, such as the user running "su".
-      architecture (str): CPU architecture (arch); the resolved name (e.g.
-          "x86_64") when the record is ENRICHED, otherwise the raw value.
+      architecture (str): CPU architecture (arch); the resolved name (for
+          example "x86_64") when the record is ENRICHED, otherwise the raw value.
       audit_login_identifier (str): audit login identifier (auid), the login
           user identifier that is retained across su and sudo, or None if unset.
       audit_rule_keys (list[str]): keys (key) of the audit rule that triggered
@@ -48,6 +48,8 @@ class SELinuxLogEventData(events.EventData):
       audit_session_identifier (str): audit session identifier (ses), or None
           if unset.
       audit_type (str): audit type.
+      command (str): command (cmd) that a user ran with sudo, as recorded by a
+          USER_CMD record. auditd hex-encodes the value when it contains a space.
       executable (str): path of the executable (exe).
       exit_code (int): exit status of the system call (exit), where a negative
           value represents an errno value.
@@ -107,6 +109,7 @@ class SELinuxLogEventData(events.EventData):
         self.audit_serial = None
         self.audit_session_identifier = None
         self.audit_type = None
+        self.command = None
         self.executable = None
         self.exit_code = None
         self.file_mode = None
@@ -420,6 +423,12 @@ class SELinuxTextPlugin(interface.TextPlugin):
 
         corrupted = False
         arguments = []
+        # A well-formed record stores argc alongside an argument field (a0 .. aN)
+        # per argument, so the number of fields present is always larger than
+        # argc. Bounding the loop by the number of fields present prevents a
+        # record whose argc does not match the argument fields present from
+        # causing a large number of argument field look-ups.
+        number_of_arguments = min(number_of_arguments, len(values))
         for index in range(number_of_arguments):
             argument, value_corrupted = self._GetEncodedStringValue(
                 parser_mediator, values, f"a{index:d}"
@@ -632,6 +641,7 @@ class SELinuxTextPlugin(interface.TextPlugin):
 
                 for attribute_name, field_name in (
                     ("account", "acct"),
+                    ("command", "cmd"),
                     ("executable", "exe"),
                     ("file_path", "name"),
                     ("process_name", "comm"),

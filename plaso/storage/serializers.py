@@ -20,7 +20,7 @@ class JSONDateTimeAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dfdatetime.DateTimeValues: runtime value.
         """
-        return dfdatetime_serializer.Serializer.ConvertDictToDateTimeValues(value)
+        return dfdatetime_serializer.Serializer.ConvertJSONToDateTimeValues(value)
 
     def SerializeValue(self, value):
         """Serializes a value.
@@ -31,7 +31,7 @@ class JSONDateTimeAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dict[str, object]: serialized value.
         """
-        return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict(value)
+        return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON(value)
 
 
 class JSONPathSpecAttributeSerializer(acstore_interface.AttributeSerializer):
@@ -46,22 +46,23 @@ class JSONPathSpecAttributeSerializer(acstore_interface.AttributeSerializer):
         Returns:
           dfvfs.PathSpec: runtime value.
         """
-        type_indicator = value.get("type_indicator")
-        if type_indicator:
-            del value["type_indicator"]
+        json_dict = dict(value)
+        type_indicator = json_dict.pop("type_indicator", None)
 
-        if "parent" in value:
-            value["parent"] = self.DeserializeValue(value["parent"])
+        if "parent" in json_dict:
+            json_dict["parent"] = self.DeserializeValue(json_dict["parent"])
 
         # Remove the class type from the JSON dictionary since we cannot pass it.
-        del value["__type__"]
+        json_dict.pop("__type__", None)
 
-        path_spec = dfvfs_path_spec_factory.Factory.NewPathSpec(type_indicator, **value)
+        path_spec = dfvfs_path_spec_factory.Factory.NewPathSpec(
+            type_indicator, **json_dict
+        )
 
         if type_indicator == dfvfs_definitions.TYPE_INDICATOR_OS:
             # dfvfs.OSPathSpec() will change the location to an absolute path
             # here we want to preserve the original location.
-            path_spec.location = value.get("location")
+            path_spec.location = json_dict.get("location")
 
         return path_spec
 
@@ -89,6 +90,42 @@ class JSONPathSpecAttributeSerializer(acstore_interface.AttributeSerializer):
             json_dict["location"] = location
 
         return json_dict
+
+
+class JSONPathSpecListAttributeSerializer(acstore_interface.AttributeSerializer):
+    """JSON path specification list attribute serializer."""
+
+    def __init__(self):
+        """Initializes a JSON path specification list attribute serializer."""
+        super().__init__()
+        self._path_spec_serializer = JSONPathSpecAttributeSerializer()
+
+    def DeserializeValue(self, value):
+        """Deserializes a value.
+
+        Args:
+          value (list[dict[str, object]]): serialized value.
+
+        Returns:
+          list[dfvfs.PathSpec]: runtime value.
+        """
+        return [
+            self._path_spec_serializer.DeserializeValue(path_spec_dict)
+            for path_spec_dict in value
+        ]
+
+    def SerializeValue(self, value):
+        """Serializes a value.
+
+        Args:
+          value (list[dfvfs.PathSpec]): runtime value.
+
+        Returns:
+          list[dict[str, object]]: serialized value.
+        """
+        return [
+            self._path_spec_serializer.SerializeValue(path_spec) for path_spec in value
+        ]
 
 
 class JSONValueListAttributeSerializer(acstore_interface.AttributeSerializer):
