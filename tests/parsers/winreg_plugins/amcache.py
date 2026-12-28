@@ -23,6 +23,19 @@ class _FakeErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
         raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
+class _FakeUnreadableWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value of which the data cannot be read."""
+
+    @property
+    def data(self):
+        """Raises WinRegistryValueError to simulate value data that cannot be read."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate value data that cannot be read."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
+
+
 class AMCachePluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the AMCache.hve Windows Registry plugin."""
 
@@ -385,9 +398,9 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
     def testProcessWindowsServer2025(self):
         """Tests the Process function on a Windows Server 2025 AMCache.hve file.
 
-        The test file is a copy of the AMCache.hve of a Windows Server 2025 lab
-        system of which keys that are not needed by the test were removed, such
-        as Root\\InventoryApplicationFile, to reduce its size.
+        The test file is a copy of the AMCache.hve of a Windows Server 2025 lab system
+        of which keys that are not needed by the test were removed, such as
+        Root\\InventoryApplicationFile, to reduce its size.
         """
         test_file_entry = self._GetTestFileEntry(["winreg", "win2025-Amcache.hve"])
 
@@ -606,6 +619,52 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = event_data_per_type["windows:registry:amcache:driver_package"][0]
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnreadableValues(self):
+        """Tests the Process function on values of which the data cannot be read."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Root", relative_key_path="Root"
+        )
+        inventory_key = dfwinreg_fake.FakeWinRegistryKey("InventoryDriverBinary")
+        registry_key.AddSubkey("InventoryDriverBinary", inventory_key)
+
+        sub_key = dfwinreg_fake.FakeWinRegistryKey("c:/test/entry")
+        inventory_key.AddSubkey("c:/test/entry", sub_key)
+
+        for value_name, data_type in (
+            ("DriverLastWriteTime", dfwinreg_definitions.REG_SZ),
+            ("DriverName", dfwinreg_definitions.REG_SZ),
+            ("ImageSize", dfwinreg_definitions.REG_DWORD),
+        ):
+            registry_value = _FakeUnreadableWinRegistryValue(
+                value_name, data_type=data_type
+            )
+            sub_key.AddValue(registry_value)
+
+        plugin = amcache.AMCachePlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        expected_event_values = {
+            "data_type": "windows:registry:amcache:driver_binary",
+            "file_modification_time": None,
+            "filename": None,
+            "image_size": None,
+            "path": "c:\\test\\entry",
+        }
+        event_data = [
+            event_data
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+            if event_data.data_type == "windows:registry:amcache:driver_binary"
+        ]
+        self.assertEqual(len(event_data), 1)
+        self.CheckEventData(event_data[0], expected_event_values)
+
+        # 3 warnings of the inventory values and 3 of the default Windows
+        # Registry event of the key.
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 6)
 
     def testHelperAndErrorPaths(self):
         """Tests value extraction, date parsing, and file reference edge cases."""

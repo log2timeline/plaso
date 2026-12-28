@@ -596,24 +596,25 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
               the value data is empty or not supported.
         """
         registry_value = registry_key.GetValueByName(value_name)
-        if not registry_value or not registry_value.data:
+        if not registry_value:
+            return None
+
+        data = self._GetValueData(parser_mediator, registry_key, registry_value)
+        if not data:
             return None
 
         value_data = None
         if registry_value.DataIsInteger() or registry_value.DataIsString():
-            try:
-                value_data = registry_value.GetDataAsObject()
-            except dfwinreg_errors.WinRegistryValueError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to retrieve {value_name:s} value data in key: "
-                    f"{registry_key.path:s} with error: {exception!s}"
-                )
+            value_data = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if value_data is None:
                 return None
 
         if isinstance(value_data, int):
             if value_data < 0:
                 # dfwinreg represents integer value data as a signed integer.
-                value_data += 1 << (8 * len(registry_value.data))
+                value_data += 1 << (8 * len(data))
 
         elif not isinstance(value_data, str):
             parser_mediator.ProduceWarning(
@@ -1348,15 +1349,9 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
 
         date_time_string = None
         if registry_value.DataIsMultiString() or registry_value.DataIsString():
-            try:
-                date_time_string = registry_value.GetDataAsObject()
-            except dfwinreg_errors.WinRegistryValueError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to retrieve {value_name:s} value data in key: "
-                    f"{registry_key.path:s} with error: {exception!s}"
-                )
-                return None, False
-
+            date_time_string = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
             if registry_value.DataIsMultiString():
                 # Older Windows versions store the date and time string in
                 # a multi-string value, of which the first string is used.
