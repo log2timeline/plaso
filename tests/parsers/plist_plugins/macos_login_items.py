@@ -48,6 +48,44 @@ class MacOSLoginItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParsePlistEdgeCases(self):
+        """Tests _ParsePlist on malformed SessionItems, CustomListItems, and Alias."""
+        # pylint: disable=protected-access
+        plugin = macos_login_items.MacOSLoginItemsPlistPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Non-dict SessionItems and non-list CustomListItems return cleanly.
+        plugin._ParsePlist(parser_mediator, top_level={"SessionItems": "bad"})
+        plugin._ParsePlist(
+            parser_mediator, top_level={"SessionItems": {"CustomListItems": "bad"}}
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # Non-dict item skipped; non-dict properties, non-bytes Alias, and bad
+        # Alias bytes produce warnings and corrupted events without aborting.
+        top_level = {
+            "SessionItems": {
+                "CustomListItems": [
+                    "not-a-dict",
+                    {
+                        "Name": "BadAliasType",
+                        "CustomItemProperties": "bad",
+                        "Alias": "not-bytes",
+                    },
+                    {
+                        "Name": "TruncatedAlias",
+                        "Alias": b"\x00\x01",
+                    },
+                ]
+            }
+        }
+        plugin._ParsePlist(parser_mediator, top_level=top_level)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,8 +45,13 @@ class SpotlightVolumeConfigurationPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        stores = match.get("Stores", {})
+        stores = match.get("Stores")
+        if not isinstance(stores, dict):
+            return
+
         for volume_identifier, plist_key in stores.items():
+            if not isinstance(plist_key, dict):
+                continue
             event_data = SpotlightVolumeConfigurationEventData()
             event_data.creation_time = self._GetDateTimeValueFromPlistKey(
                 plist_key, "CreationDate"

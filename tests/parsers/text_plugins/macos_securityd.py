@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests the MacOS security daemon (securityd) log file text parser plugin."""
 
+import io
 import unittest
 
 from dfvfs.helpers import fake_file_system_builder
@@ -105,6 +106,23 @@ class MacOSSecuritydLogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRepeatedPluralTimes(self):
+        """Tests parsing both singular 'time' and plural 'times' repeat lines."""
+        plugin = macos_securityd.MacOSSecuritydLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        data = (
+            b"Feb 26 19:11:56 secd[1] <Error> [user{} ]: first message\n"
+            b"Feb 26 19:11:57 --- last message repeated 1 time ---\n"
+            b"Feb 26 19:11:58 --- last message repeated 5 times ---\n"
+        )
+        plugin.Process(parser_mediator, file_object=io.BytesIO(data))
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
+        event_data_2 = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.assertEqual(event_data_2.message_body, "Repeated 5 times: first message")
 
 
 if __name__ == "__main__":
