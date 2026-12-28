@@ -26,9 +26,24 @@ from plaso.parsers.sqlite_plugins import interface
 if dfindexeddb_gecko:
 
     class FirefoxStructuredCloneDecoder(dfindexeddb_gecko.JSStructuredCloneDecoder):
-        """Decodes a serialized JavaScript value with signed 32-bit integers."""
+        """Decodes a serialized JavaScript value with signed integers."""
 
         # pylint: disable=abstract-method
+
+        def _DecodeBigInt(self, data):
+            """Decodes a BigInt.
+
+            Args:
+              data (int): sign, in the most significant bit, and number of 64-bit
+                  digits.
+
+            Returns:
+              int: decoded BigInt.
+            """
+            # Note that the digits contain the absolute value, but that dfindexeddb
+            # 20260210 decodes the digits of a negative BigInt as two's complement.
+            value = super()._DecodeBigInt(data & 0x7FFFFFFF)
+            return -value if data & 0x80000000 else value
 
         def _StartRead(self):
             """Reads the start of a serialized value.

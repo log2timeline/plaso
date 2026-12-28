@@ -148,8 +148,21 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             # The floating-point values 4294967295 and -1.5
             ([(0x41EFFFFF, 0xFFE00000)], "4294967295"),
             ([(0xBFF80000, 0)], "-1.5"),
-            # The BigInt value 4294967295
+            # BigInt values, of which the most significant bit of the data is the sign.
+            ([(0xFFFF001D, 0)], "0"),
             ([(0xFFFF001D, 1), (0, 0xFFFFFFFF)], "4294967295"),
+            ([(0xFFFF001D, 0x80000001), (0, 5)], "-5"),
+            (
+                [(0xFFFF001D, 0x80000001), (0xFFFFFFFF, 0xFFFFFFFF)],
+                "-18446744073709551615",
+            ),
+            (
+                [(0xFFFF001D, 0x80000002), (0, 0), (0, 1)],
+                "-18446744073709551616",
+            ),
+            # BigInt objects.
+            ([(0xFFFF001E, 1), (0, 5)], "5"),
+            ([(0xFFFF001E, 0x80000001), (0, 5)], "-5"),
         ):
             encoded_value = self._CreateEncodedValue(*pairs)
             storage_writer = self._ParseRecordRow("306c33", encoded_value)
