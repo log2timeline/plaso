@@ -1112,7 +1112,9 @@ Storage files are different.
             def _FailGetAttributeContainers(unused_container_type):
                 raise AssertionError("Should not iterate event_source containers")
 
-            storage_reader.GetAttributeContainers = _FailGetAttributeContainers
+            setattr(
+                storage_reader, "GetAttributeContainers", _FailGetAttributeContainers
+            )
             test_tool._PrintSourcesOverview(storage_reader)
         finally:
             storage_reader.Close()

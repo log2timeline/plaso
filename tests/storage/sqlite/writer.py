@@ -235,14 +235,18 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
                     index_calls.append((container_type, index))
                     return original_get_by_index(container_type, index)
 
-                storage_writer._store.GetAttributeContainerByIndex = (
-                    _RecordingGetByIndex
+                setattr(
+                    storage_writer._store,
+                    "GetAttributeContainerByIndex",
+                    _RecordingGetByIndex,
                 )
                 try:
                     self.assertIsNone(storage_writer.GetNextWrittenEventSource())
                 finally:
-                    storage_writer._store.GetAttributeContainerByIndex = (
-                        original_get_by_index
+                    setattr(
+                        storage_writer._store,
+                        "GetAttributeContainerByIndex",
+                        original_get_by_index,
                     )
                 self.assertEqual(index_calls, [])
 
