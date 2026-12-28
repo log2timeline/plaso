@@ -659,6 +659,15 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertIn("Parser presets (", output)
 
+        # Test ListParsersAndPlugins when _presets_file is outside source_path
+        # and longer than 63 characters (must not raise RuntimeError).
+        test_tool._presets_file = (
+            "/opt/forensics/environments/plaso-2026-long-path/share/plaso/presets.yaml"
+        )
+        test_tool.ListParsersAndPlugins()
+        output = output_writer.ReadOutput()
+        self.assertIn("Parser presets (presets.yaml)", output)
+
     def testCheckStorageFile(self):
         """Tests the _CheckStorageFile function."""
         test_tool = extraction_tool.ExtractionTool()
@@ -783,6 +792,50 @@ Test argument parser.
             )
         finally:
             storage_writer.Close()
+
+        # Test the processing settings if the operating system determines the presets.
+        sys_config.operating_system = definitions.OPERATING_SYSTEM_FAMILY_LINUX
+        test_engine = _TestExtractionEngine(
+            preprocess_result=[sys_config],
+            process_source_result=expected_status,
+        )
+
+        for quiet_mode in (False, True):
+            test_tool._parser_filter_expression = None
+            test_tool._quiet_mode = quiet_mode
+            test_tool._status_view.SetProcessingSettings([])
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+            try:
+                with (
+                    self.subTest(quiet_mode=quiet_mode),
+                    _AttributeOverride(
+                        test_tool,
+                        "_CreateExtractionEngine",
+                        lambda unused_single_process: test_engine,
+                    ),
+                    self.assertLogs("cli", level="INFO") as log_context,
+                ):
+                    test_tool._ProcessSource(sessions.Session(), storage_writer)
+
+                    self.assertIn(
+                        "INFO:cli:Processing setting: Parser filter expression: linux",
+                        log_context.output,
+                    )
+
+                    expected_settings = []
+                    if not quiet_mode:
+                        expected_settings = test_tool._GetProcessingSettings()
+                        self.assertIn(
+                            ("Parser filter expression", "linux"), expected_settings
+                        )
+
+                    self.assertEqual(
+                        test_tool._status_view._processing_settings, expected_settings
+                    )
+            finally:
+                storage_writer.Close()
 
         # Test PreprocessSource OSError and BuildCollectionFilters InvalidFilter.
         test_engine = _TestExtractionEngine(

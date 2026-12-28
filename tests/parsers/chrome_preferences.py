@@ -177,6 +177,13 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
                 parser_mediator, self._CreateFileObject("Preferences", b"[1, 2]")
             )
 
+        # Deeply nested JSON raises WrongParser instead of unhandled RecursionError.
+        deep_json = b'{"a":' + (b"[" * 1200) + (b"]" * 1200) + b"}"
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("Preferences", deep_json)
+            )
+
         # Non-numeric timestamps and non-dict extension/profile entries.
         bad_prefs = json.dumps(
             {

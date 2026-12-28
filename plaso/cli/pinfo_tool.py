@@ -148,6 +148,37 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                 )
             count_container.number_of_events += 1
 
+        preprocessing_warnings_by_path_spec = collections.Counter()
+        preprocessing_warnings_by_parser_chain = collections.Counter()
+
+        if storage_reader.HasAttributeContainers(
+            self._CONTAINER_TYPE_PREPROCESSING_WARNING
+        ):
+            for warning in storage_reader.GetAttributeContainers(
+                self._CONTAINER_TYPE_PREPROCESSING_WARNING
+            ):
+                path_spec_string = self._GetPathSpecificationString(warning.path_spec)
+
+                count_container = preprocessing_warnings_by_path_spec.get(
+                    path_spec_string
+                )
+                if not count_container:
+                    count_container = counts.WarningCount(number_of_events=0)
+                    preprocessing_warnings_by_path_spec[path_spec_string] = (
+                        count_container
+                    )
+                count_container.number_of_events += 1
+
+                count_container = preprocessing_warnings_by_parser_chain.get(
+                    warning.plugin_name
+                )
+                if not count_container:
+                    count_container = counts.WarningCount(number_of_events=0)
+                    preprocessing_warnings_by_parser_chain[warning.plugin_name] = (
+                        count_container
+                    )
+                count_container.number_of_events += 1
+
         recovery_warnings_by_path_spec = collections.Counter()
         recovery_warnings_by_parser_chain = collections.Counter()
 
@@ -214,6 +245,12 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         storage_counters["extraction_warnings_by_parser_chain"] = (
             extraction_warnings_by_parser_chain
+        )
+        storage_counters["preprocessing_warnings_by_path_spec"] = (
+            preprocessing_warnings_by_path_spec
+        )
+        storage_counters["preprocessing_warnings_by_parser_chain"] = (
+            preprocessing_warnings_by_parser_chain
         )
         storage_counters["recovery_warnings_by_path_spec"] = (
             recovery_warnings_by_path_spec
@@ -1472,11 +1509,17 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             table_view = views.ViewsFactory.GetTableView(
                 self._views_format_type, title="Event sources", title_level=2
             )
+            if not (self._verbose or (self._sections and "sources" in self._sections)):
+                number_of_event_sources = storage_reader.GetNumberOfAttributeContainers(
+                    self._CONTAINER_TYPE_EVENT_SOURCE
+                )
+                table_view.AddRow(["Total", f"{number_of_event_sources:d}"])
+                table_view.Write(self._output_writer)
+                return
 
         generator = storage_reader.GetAttributeContainers(
             self._CONTAINER_TYPE_EVENT_SOURCE
         )
-        number_of_event_sources = 0
         for source_index, source in enumerate(generator):
             if self._output_format == "json":
                 if source_index != 0:
@@ -1492,27 +1535,20 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                 self._output_writer.Write(f'"{identifier_string:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
-                if self._verbose or "sources" in self._sections:
-                    path_spec_string = self._GetPathSpecificationString(
-                        source.path_spec
-                    )
+                path_spec_string = self._GetPathSpecificationString(source.path_spec)
 
-                    for path_index, line in enumerate(path_spec_string.split("\n")):
-                        if not line:
-                            continue
+                for path_index, line in enumerate(path_spec_string.split("\n")):
+                    if not line:
+                        continue
 
-                        if path_index == 0:
-                            table_view.AddRow([f"{source_index:d}", line])
-                        else:
-                            table_view.AddRow(["", line])
-
-            number_of_event_sources += 1
+                    if path_index == 0:
+                        table_view.AddRow([f"{source_index:d}", line])
+                    else:
+                        table_view.AddRow(["", line])
 
         if self._output_format == "json":
             self._output_writer.Write("}")
         elif self._output_format in ("markdown", "text"):
-            if not (self._verbose or "sources" in self._sections):
-                table_view.AddRow(["Total", f"{number_of_event_sources:d}"])
             table_view.Write(self._output_writer)
 
     def _PrintStorageOverviewAsTable(self, storage_reader):
