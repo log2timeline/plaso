@@ -102,19 +102,19 @@ class BaseMRUListWindowsRegistryPlugin(
         Returns:
           mrulist_entries: MRUList entries or None if not available.
         """
-        mrulist_value = registry_key.GetValueByName("MRUList")
+        value_data = self._GetValueDataFromKey(registry_key, "MRUList")
 
         # The key exists but does not contain a value named "MRUList".
-        if not mrulist_value:
+        if not value_data:
             return None
 
         mrulist_entries_map = self._GetDataTypeMap("mrulist_entries")
 
         context = dtfabric_data_maps.DataTypeMapContext(
-            values={"data_size": len(mrulist_value.data)}
+            values={"data_size": len(value_data)}
         )
         return self._ReadStructureFromByteStream(
-            mrulist_value.data, 0, mrulist_entries_map, context=context
+            value_data, 0, mrulist_entries_map, context=context
         )
 
     def _ParseMRUListKey(self, parser_mediator, registry_key, codepage="cp1252"):
@@ -138,19 +138,10 @@ class BaseMRUListWindowsRegistryPlugin(
             return
 
         entries = []
-        found_terminator = False
         for entry_index, entry_letter in enumerate(mrulist):
             # The MRU list is terminated with '\0' (0x0000).
             if entry_letter == 0:
                 break
-
-            if found_terminator:
-                parser_mediator.ProduceWarning(
-                    f"found additional MRUList entries after terminator in key: "
-                    f"{registry_key.path:s}."
-                )
-                # Only create one parser error per terminator.
-                found_terminator = False
 
             entry_letter = chr(entry_letter)
 
@@ -208,26 +199,30 @@ class MRUListStringWindowsRegistryPlugin(BaseMRUListWindowsRegistryPlugin):
             )
 
         elif value.DataIsString():
-            value_string = value.GetDataAsObject()
+            value_string = (
+                self._GetValueAsObject(parser_mediator, registry_key, value) or ""
+            )
 
         elif value.DataIsBinaryData():
             logger.debug(
                 f"[{self.NAME:s}] Non-string MRUList entry value: {entry_letter:s} "
                 f"parsed as string in key: {registry_key.path:s}."
             )
-            utf16le_string_map = self._GetDataTypeMap("utf16le_string")
+            value_data = self._GetValueData(parser_mediator, registry_key, value)
+            if value_data:
+                utf16le_string_map = self._GetDataTypeMap("utf16le_string")
 
-            try:
-                value_string = self._ReadStructureFromByteStream(
-                    value.data, 0, utf16le_string_map
-                )
-            except (ValueError, errors.ParseError) as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to parse MRUList entry value: {entry_letter:s} with "
-                    f"error: {exception!s}"
-                )
+                try:
+                    value_string = self._ReadStructureFromByteStream(
+                        value_data, 0, utf16le_string_map
+                    )
+                except (ValueError, errors.ParseError) as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse MRUList entry value: {entry_letter:s} with "
+                        f"error: {exception!s}"
+                    )
 
-            value_string = value_string.rstrip("\x00")
+                value_string = value_string.rstrip("\x00")
 
         return value_string
 
@@ -295,13 +290,23 @@ class MRUListShellItemListWindowsRegistryPlugin(BaseMRUListWindowsRegistryPlugin
                 f"Non-binary MRUList entry value: {entry_letter:s} in key: "
                 f"{registry_key.path:s}"
             )
-        elif value.data:
-            shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
-            shell_items_parser.ParseByteStream(
-                parser_mediator, value.data, codepage=codepage
-            )
-            shell_item_path = shell_items_parser.CopyToPath() or "N/A"
-            value_string = f"Shell item path: {shell_item_path:s}"
+        else:
+            value_data = self._GetValueData(parser_mediator, registry_key, value)
+            if value_data:
+                shell_items_parser = shell_items.ShellItemsParser(registry_key.path)
+                try:
+                    shell_items_parser.ParseByteStream(
+                        parser_mediator, value_data, codepage=codepage
+                    )
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse shell item list for MRUList value: "
+                        f"{entry_letter:s} in key: {registry_key.path:s} with error: "
+                        f"{exception!s}"
+                    )
+                    return value_string
+                shell_item_path = shell_items_parser.CopyToPath() or "N/A"
+                value_string = f"Shell item path: {shell_item_path:s}"
 
         return value_string
 
