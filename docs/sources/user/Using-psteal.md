@@ -24,7 +24,7 @@ The intermediary Plaso storage file will be created in the local directory. In
 the previous example it will be named ``<TIMESTAMP>-registrar.dd.plaso``.
 This can be used for further processing with Psort or [Timesketch](https://github.com/google/timesketch).
 
-Before extracting events psteal shows the same processing settings as
+While extracting events psteal shows the same processing settings as
 [log2timeline](Using-log2timeline.md#basic-usage), such as the path of
 the storage file, the parser filter expression and the hashers. These are also
 written to the log file. They only apply to the extraction of events and do not

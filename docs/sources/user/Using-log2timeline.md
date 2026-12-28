@@ -64,11 +64,16 @@ Processing time : 00:00:00
 Processing started.
 ```
 
-Before processing starts, log2timeline shows the processing settings in use,
-which are also written to the log file. Use `--quiet` to hide them.
-
 ```bash
 plaso - log2timeline version 20210412
+
+***************************** Processing settings ******************************
+            Storage file : timeline.plaso
+          Storage format : sqlite
+         Processing mode : multi process
+Parser filter expression : N/A
+                 Hashers : sha256
+--------------------------------------------------------------------------------
 
 Source path     : /PATH/image.E01
 Source type     : storage media image
@@ -95,7 +100,8 @@ The status window includes information, such as:
 * how many workers were started up;
 * what the process identifier (PID) of the worker processes are;
 * how many events in total and each one of the workers has extracted;
-* what the last file entry was a worker was extracting events from.
+* what the last file entry was a worker was extracting events from;
+* the processing settings in use, which are also written to the log file. Use `--quiet` to hide them.
 
 The input in the previous example was a storage media image with a single
 partition, which was running a Windows XP system on it. The first thing the

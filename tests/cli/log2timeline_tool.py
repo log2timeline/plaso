@@ -382,11 +382,21 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
                 expected_words = " ".join(expected_output).split()
                 self.assertEqual(output_words[: len(expected_words)], expected_words)
 
-                # Progress updates do not include the processing settings.
+                # The window status view shows the settings in every update,
+                # above Source path.
                 _, _, output = output.partition("Processing started.\n")
-                self.assertNotIn(" Processing settings ", output)
+                self.assertEqual(
+                    output.count(" Processing settings "), output.count("plaso - ")
+                )
                 if status_view_mode == "window":
-                    self.assertIn("plaso - ", output)
+                    self.assertIn(" Processing settings ", output)
+                    before_settings, _, after_settings = output.partition(
+                        " Processing settings "
+                    )
+                    self.assertNotIn("Source path", before_settings)
+                    self.assertIn(
+                        f"Source path\t\t: {options.source:s}\n", after_settings
+                    )
 
                 self.assertIn(
                     f"INFO:cli:Processing setting: Storage file: "

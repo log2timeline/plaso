@@ -577,25 +577,6 @@ Test argument parser.
 
         test_tool._ParseProcessingOptions(options)
 
-    def testPrintProcessingSettings(self):
-        """Tests the _PrintProcessingSettings function."""
-        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-        test_tool = extraction_tool.ExtractionTool(output_writer=output_writer)
-
-        test_tool._PrintProcessingSettings([])
-        self.assertEqual(output_writer.ReadOutput(), "")
-
-        test_tool._PrintProcessingSettings(
-            [("Storage file", "timeline.plaso"), ("Hashers", "sha256")]
-        )
-        expected_output = (
-            f"\n{'*' * 29:s} Processing settings {'*' * 30:s}\n"
-            "Storage file : timeline.plaso\n"
-            "     Hashers : sha256\n"
-            f"{'-' * 80:s}\n"
-        )
-        self.assertEqual(output_writer.ReadOutput(), expected_output)
-
     def testReadParserPresetsFromFile(self):
         """Tests the _ReadParserPresetsFromFile function."""
         test_tool = extraction_tool.ExtractionTool()
@@ -849,27 +830,42 @@ Test argument parser.
             process_source_result=expected_status,
         )
 
-        test_tool._parser_filter_expression = None
+        for quiet_mode in (False, True):
+            test_tool._parser_filter_expression = None
+            test_tool._quiet_mode = quiet_mode
+            test_tool._status_view.SetProcessingSettings([])
 
-        storage_writer = fake_writer.FakeStorageWriter()
-        storage_writer.Open()
-        try:
-            with (
-                _AttributeOverride(
-                    test_tool,
-                    "_CreateExtractionEngine",
-                    lambda unused_single_process: test_engine,
-                ),
-                self.assertLogs("cli", level="INFO") as log_context,
-            ):
-                test_tool._ProcessSource(sessions.Session(), storage_writer)
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+            try:
+                with (
+                    self.subTest(quiet_mode=quiet_mode),
+                    _AttributeOverride(
+                        test_tool,
+                        "_CreateExtractionEngine",
+                        lambda unused_single_process: test_engine,
+                    ),
+                    self.assertLogs("cli", level="INFO") as log_context,
+                ):
+                    test_tool._ProcessSource(sessions.Session(), storage_writer)
 
-                self.assertIn(
-                    "INFO:cli:Processing setting: Parser filter expression: linux",
-                    log_context.output,
-                )
-        finally:
-            storage_writer.Close()
+                    self.assertIn(
+                        "INFO:cli:Processing setting: Parser filter expression: linux",
+                        log_context.output,
+                    )
+
+                    expected_settings = []
+                    if not quiet_mode:
+                        expected_settings = test_tool._GetProcessingSettings()
+                        self.assertIn(
+                            ("Parser filter expression", "linux"), expected_settings
+                        )
+
+                    self.assertEqual(
+                        test_tool._status_view._processing_settings, expected_settings
+                    )
+            finally:
+                storage_writer.Close()
 
         # Test PreprocessSource OSError and BuildCollectionFilters InvalidFilter.
         test_engine = _TestExtractionEngine(
