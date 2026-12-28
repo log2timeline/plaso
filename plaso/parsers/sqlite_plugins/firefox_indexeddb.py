@@ -5,7 +5,7 @@ import datetime
 import json
 import struct
 
-from dfdatetime import posix_time as dfdatetime_posix_time
+from dfdatetime import time_elements as dfdatetime_time_elements
 
 try:
     from dfindexeddb import errors as dfindexeddb_errors
@@ -28,7 +28,8 @@ class FirefoxIndexedDBRecordEventData(events.EventData):
       database_name (str): name of the IndexedDB database.
       javascript_dates (list[dfdatetime.DateTimeValues]): dates and times of
           the JavaScript Date objects stored in the value of the record.
-      key (str): key of the record.
+      key (str): key of the record or the hexadecimal representation of
+          the encoded key, such as "0x30806a", if it cannot be decoded.
       object_store_name (str): name of the object store that contains the
           record.
       origin (str): origin, such as the URL of a web site, that owns the
@@ -140,8 +141,6 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
     # Maximum number of characters of a formatted key or value.
     _MAXIMUM_STRING_LENGTH = 1024
 
-    _POSIX_EPOCH = datetime.datetime(1970, 1, 1)
-
     def _FormatJavaScriptValue(self, value, javascript_dates, visited, depth=0):
         """Formats a decoded JavaScript value as a string.
 
@@ -251,16 +250,11 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
           javascript_date (datetime.datetime): JavaScript Date value.
 
         Returns:
-          dfdatetime.PosixTimeInMicroseconds: date and time value.
+          dfdatetime.TimeElementsInMicroseconds: date and time value.
         """
-        if javascript_date.tzinfo:
-            javascript_date = javascript_date.astimezone(datetime.timezone.utc)
-            javascript_date = javascript_date.replace(tzinfo=None)
-
-        timestamp = (javascript_date - self._POSIX_EPOCH) // datetime.timedelta(
-            microseconds=1
-        )
-        return dfdatetime_posix_time.PosixTimeInMicroseconds(timestamp=timestamp)
+        date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
+        date_time.CopyFromDatetime(javascript_date)
+        return date_time
 
     def _TruncateString(self, string):
         """Truncates a string to the maximum string length.
@@ -317,7 +311,7 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
                 f"unable to decode key of record in object store: "
                 f"{object_store_name!s} with error: {exception!s}"
             )
-            return
+            key = f"0x{encoded_key.hex():s}"
 
         encoded_value = self._GetRowValue(query_hash, row, "data")
         if not isinstance(encoded_value, bytes):

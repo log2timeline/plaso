@@ -17,6 +17,40 @@ from tests.parsers.sqlite_plugins import test_lib
 class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Mozilla Firefox IndexedDB database plugin."""
 
+    def _ParseRecordRow(self, encoded_key, encoded_value):
+        """Parses a row of a record.
+
+        Args:
+          encoded_key (str): hexadecimal representation of the encoded key.
+          encoded_value (str): hexadecimal representation of the encoded value.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+        """
+        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+
+        parser_mediator = parsers_mediator.ParserMediator()
+        parser_mediator.SetStorageWriter(storage_writer)
+
+        query = (
+            f"SELECT 'testdb' AS database_name, 'http://127.0.0.1' AS origin, "
+            f"'notes' AS object_store_name, X'{encoded_key:s}' AS key, "
+            f"X'{encoded_value:s}' AS data"
+        )
+
+        database = sqlite3.connect(":memory:")
+        try:
+            database.row_factory = sqlite3.Row
+            row = database.execute(query).fetchone()
+
+            plugin.ParseRecordRow(parser_mediator, query, row)
+        finally:
+            database.close()
+
+        return storage_writer
+
     def testCheckRequiredTablesAndColumns(self):
         """Tests the CheckRequiredTablesAndColumns function."""
         plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
@@ -44,28 +78,58 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             finally:
                 database.Close()
 
-    def testParseRecordRowWithInvalidValue(self):
-        """Tests the ParseRecordRow function with a value that cannot be decoded."""
-        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+    def testParseRecordRowWithInvalidKey(self):
+        """Tests the ParseRecordRow function with a key that cannot be decoded."""
+        test_file_path = self._GetTestFilePath(["firefox", "indexeddb.sqlite"])
+        self._SkipIfPathNotExists(test_file_path)
 
-        storage_writer = self._CreateStorageWriter()
-
-        parser_mediator = parsers_mediator.ParserMediator()
-        parser_mediator.SetStorageWriter(storage_writer)
-
-        query = (
-            "SELECT 'testdb' AS database_name, 'http://127.0.0.1' AS origin, "
-            "'notes' AS object_store_name, X'306c33' AS key, X'00' AS data"
-        )
-
-        database = sqlite3.connect(":memory:")
+        # Use the value of the record that contains a JavaScript Date.
+        database = sqlite3.connect(test_file_path)
         try:
-            database.row_factory = sqlite3.Row
-            row = database.execute(query).fetchone()
-
-            plugin.ParseRecordRow(parser_mediator, query, row)
+            query = "SELECT hex(data) FROM object_data ORDER BY key"
+            (encoded_value,) = database.execute(query).fetchone()
         finally:
             database.close()
+
+        # The string key "\u00e9", which is stored as 2 bytes, and a value that cannot
+        # be decoded.
+        for value, expected_date_times, expected_value, expected_warnings in (
+            (
+                encoded_value,
+                ["2026-11-26T10:00:00.000000+00:00"],
+                '{"id": 1, "title": "hello", "created": 2026-11-26T10:00:00.000Z}',
+                1,
+            ),
+            ("00", None, None, 2),
+        ):
+            storage_writer = self._ParseRecordRow("30806a", value)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 1)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, expected_warnings)
+
+            expected_event_values = {
+                "data_type": "firefox:indexeddb:record",
+                "database_name": "testdb",
+                "javascript_dates": expected_date_times,
+                "key": "0x30806a",
+                "object_store_name": "notes",
+                "origin": "http://127.0.0.1",
+                "value": expected_value,
+            }
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRecordRowWithInvalidValue(self):
+        """Tests the ParseRecordRow function with a value that cannot be decoded."""
+        storage_writer = self._ParseRecordRow("306c33", "00")
 
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
