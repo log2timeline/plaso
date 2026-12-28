@@ -71,7 +71,9 @@ class BootVerificationPlugin(interface.WindowsRegistryPlugin):
         image_path = None
         registry_value = registry_key.GetValueByName("ImagePath")
         if registry_value:
-            image_path = registry_value.GetDataAsObject()
+            image_path = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
 
         if image_path:
             event_data = WindowsBootVerificationEventData()
@@ -114,9 +116,13 @@ class BootExecutePlugin(interface.WindowsRegistryPlugin):
             # MSDN: claims that the data type of this value is REG_BINARY although
             # REG_MULTI_SZ is known to be used.
             if registry_value.DataIsString():
-                boot_execute = registry_value.GetDataAsObject()
+                boot_execute = self._GetValueAsObject(
+                    parser_mediator, registry_key, registry_value
+                )
             elif registry_value.DataIsMultiString():
-                value_object = registry_value.GetDataAsObject()
+                value_object = self._GetValueAsObject(
+                    parser_mediator, registry_key, registry_value
+                )
                 boot_execute = ", ".join(value_object or [])
             else:
                 boot_execute = None

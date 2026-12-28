@@ -41,7 +41,16 @@ class StorageReaderTest(test_lib.StorageTestCase):
         with self.assertRaises(OSError):
             test_store.Close()
 
-    # TODO: add tests for Close
+    def testClose(self):
+        """Tests the Close function including repeated calls."""
+        test_reader = reader.StorageReader()
+        test_reader._store = fake_store.FakeStore()
+        test_reader._store.Open()
+
+        test_reader.Close()
+        self.assertIsNone(test_reader._store)
+        # Calling Close a second time must be a safe no-op.
+        test_reader.Close()
 
     def testGetAttributeContainerByIdentifier(self):
         """Tests the GetAttributeContainerByIdentifier function."""

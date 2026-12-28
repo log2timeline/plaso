@@ -12,9 +12,9 @@ class WindowsDistributedLinkTrackingEventData(events.EventData):
       creation_time (dfdatetime.DateTimeValues): file entry creation date
           and time.
       mac_address (str): MAC address stored in the UUID.
-      origin (str): origin of the event (event source).
-          E.g. the path of the corresponding LNK file or file reference
-          MFT entry with the corresponding NTFS $OBJECT_ID attribute.
+      origin (str): origin of the event (event source), for example the path of
+          the corresponding LNK file or file reference MFT entry with the
+          corresponding NTFS $OBJECT_ID attribute.
       uuid (str): UUID.
     """
 
@@ -35,9 +35,9 @@ class WindowsDistributedLinkTrackingEventData(events.EventData):
 
         Args:
           uuid_object (uuid.UUID): UUID of the distributed link tracking identifier.
-          origin (str): origin of the event (event source).
-              E.g. the path of the corresponding LNK file or file reference
-              MFT entry with the corresponding NTFS $OBJECT_ID attribute.
+          origin (str): origin of the event (event source), for example the path
+              of the corresponding LNK file or file reference MFT entry with the
+              corresponding NTFS $OBJECT_ID attribute.
 
         Returns:
           WindowsDistributedLinkTrackingEventData: event data.

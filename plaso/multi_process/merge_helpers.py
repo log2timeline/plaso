@@ -45,12 +45,13 @@ class BaseTaskMergeHelper:
           tuple[AttributeContainer, object]: attribute container and its stored
               data or None if not available.
         """
-        for container_type in self._CONTAINER_TYPES:
-            yield from task_storage_reader.GetAttributeContainersWithStoredData(
-                container_type
-            )
-
-        self.fully_merged = True
+        try:
+            for container_type in self._CONTAINER_TYPES:
+                yield from task_storage_reader.GetAttributeContainersWithStoredData(
+                    container_type
+                )
+        finally:
+            self.fully_merged = True
 
     def Close(self):
         """Closes the task storage reader."""
@@ -76,6 +77,7 @@ class BaseTaskMergeHelper:
         try:
             return next(self._generator)
         except StopIteration:
+            self.fully_merged = True
             return None, None
 
     def GetAttributeContainerIdentifier(self, lookup_key):
@@ -136,6 +138,7 @@ class ExtractionTaskMergeHelper(BaseTaskMergeHelper):
         warnings.ExtractionWarning.CONTAINER_TYPE,
         warnings.RecoveryWarning.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageFileArtifact.CONTAINER_TYPE,
+        artifacts.WindowsEventLogMessageTableArtifact.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageStringArtifact.CONTAINER_TYPE,
         artifacts.WindowsWevtTemplateEvent.CONTAINER_TYPE,
     )
