@@ -773,25 +773,6 @@ class StatusViewTest(test_lib.CLIToolTestCase):
         output = output_writer.ReadOutput()
         self._CheckOutput(output, expected_output)
 
-        # Processing settings are part of every update.
-        test_view.SetProcessingSettings(
-            [("Storage file", "timeline.plaso"), ("Hashers", "sha256")]
-        )
-        for _ in range(2):
-            test_view._PrintExtractionStatusUpdateWindow(process_status)
-
-            output = output_writer.ReadOutput()
-            _, _, output = output.partition(" Processing settings ")
-            output, _, _ = output.partition("Identifier")
-            self.assertIn("Storage file : timeline.plaso\n", output)
-            self.assertIn("     Hashers : sha256\n", output)
-
-        test_view.SetStorageFileInformation("/test/storage.plaso")
-        test_view._PrintAnalysisStatusUpdateWindow(process_status)
-
-        output = output_writer.ReadOutput()
-        self.assertNotIn("Processing settings", output)
-
     def testFormatProcessingTime(self):
         """Tests the _FormatProcessingTime function."""
         output_writer = test_lib.TestOutputWriter()
@@ -986,16 +967,6 @@ class StatusViewTest(test_lib.CLIToolTestCase):
 
         test_view.SetMode(status_view.StatusView.MODE_LINEAR)
         self.assertEqual(test_view._mode, status_view.StatusView.MODE_LINEAR)
-
-    def testSetProcessingSettings(self):
-        """Tests the SetProcessingSettings function."""
-        output_writer = test_lib.TestOutputWriter()
-
-        test_view = status_view.StatusView(output_writer, "test_tool")
-        self.assertIsNone(test_view._processing_settings)
-
-        test_view.SetProcessingSettings([("Hashers", "sha256")])
-        self.assertEqual(test_view._processing_settings, [("Hashers", "sha256")])
 
     def testSetSourceInformation(self):
         """Tests the SetSourceInformation function."""

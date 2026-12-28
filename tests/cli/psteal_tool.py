@@ -386,9 +386,16 @@ class PstealToolTest(test_lib.CLIToolTestCase):
             test_tool.ExtractEventsFromSources()
 
             output = output_writer.ReadOutput()
-            _, _, output = output.partition("Processing started.\n")
-            self.assertIn(" Processing settings ", output)
-            self.assertIn("Processing mode : single process\n", output)
+            startup_output, _, progress_output = output.partition(
+                "Processing started.\n"
+            )
+            header, _, after_settings = startup_output.partition(
+                " Processing settings "
+            )
+            self.assertNotIn("Source path", header)
+            self.assertIn("Processing mode : single process\n", after_settings)
+            self.assertIn(f"Source path\t\t: {options.source:s}\n", after_settings)
+            self.assertNotIn(" Processing settings ", progress_output)
 
     def testExtractEventsFromSourceBDEImage(self):
         """Tests the ExtractEventsFromSources function on an image with BDE."""

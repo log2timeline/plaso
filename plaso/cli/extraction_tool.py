@@ -432,6 +432,20 @@ class ExtractionTool(
 
         engine.BaseEngine.SetPreferredVFSBackEnd(self._vfs_back_end)
 
+    def _PrintProcessingSettings(self, processing_settings):
+        """Prints the processing settings.
+
+        Args:
+          processing_settings (list[tuple[str, str]]): names and values of the
+              processing settings.
+        """
+        if processing_settings:
+            table_view = views.CLITableView(title="Processing settings")
+            for name, value in processing_settings:
+                table_view.AddRow([name, value])
+
+            table_view.Write(self._output_writer)
+
     def _ProcessSource(self, session, storage_writer):
         """Processes the source and extract events.
 
@@ -506,8 +520,6 @@ class ExtractionTool(
                 f"Processing setting: Parser filter expression: "
                 f"{self._parser_filter_expression:s}"
             )
-            if not self._quiet_mode:
-                self._status_view.SetProcessingSettings(self._GetProcessingSettings())
 
         enabled_parser_names = self._expanded_parser_filter_expression.split(",")
 
@@ -837,7 +849,7 @@ class ExtractionTool(
             logger.info(f"Processing setting: {name:s}: {value:s}")
 
         if not self._quiet_mode:
-            self._status_view.SetProcessingSettings(processing_settings)
+            self._PrintProcessingSettings(processing_settings)
 
         self._output_writer.Write("\n")
         self._status_view.PrintExtractionStatusHeader(None)
