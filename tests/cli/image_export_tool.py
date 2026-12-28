@@ -1448,6 +1448,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             (["/a_directory"], ["/a_directory"], []),
             (None, ["/a_directory"], ["passwords.txt"]),
             (["/a_directory"], ["/a_directory/a_file"], ["a_directory/another_file"]),
+            (["/a_directory", "/a_directory/.*"], ["/a_directory"], []),
+            (["/.*", "/a_directory/a_file"], ["/a_directory"], ["passwords.txt"]),
         ):
             with self.subTest(include=include, exclude=exclude):
                 exported_paths = self._ExportWithFilter(
@@ -1485,6 +1487,15 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 (["/a_directory"], ["/a_directory"], []),
                 (["/a_directory"], ["/a_directory/sub"], ["a_file"]),
                 (None, ["/a_directory/sub"], ["a_file"]),
+                (["/a_directory", "/a_directory/.*"], ["/a_directory"], []),
+                (["/a_directory/sub", "/a_directory/sub/.*"], ["/a_directory"], []),
+                (
+                    ["/a_directory/a_file", "/a_directory/sub/.*"],
+                    ["/a_directory/sub"],
+                    ["a_file"],
+                ),
+                # The directories above the source directory are not checked.
+                (["/a_directory/a_file"], ["/source"], ["a_file"]),
                 (
                     ["/a_directory"],
                     ["/a_directory/sub/a_file"],

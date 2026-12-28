@@ -3,6 +3,7 @@
 import argparse
 import codecs
 import collections
+import copy
 import io
 import json
 import os
@@ -411,6 +412,29 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 for find_spec in excluded_find_specs or []
             )
 
+        excluded_directories = {}
+
+        def _CheckParentExcluded(path_spec, file_system):
+            location = file_system.DirnamePath(path_spec.location)
+            if not location or location == mount_point.location:
+                return False
+
+            # Cache the result, given that a directory can contain many matches.
+            is_excluded = excluded_directories.get(location)
+            if is_excluded is None:
+                parent_path_spec = copy.copy(path_spec)
+                parent_path_spec.location = location
+
+                is_excluded = any(
+                    find_spec.ComparePathSpecLocation(
+                        parent_path_spec, file_system, mount_point=mount_point
+                    )
+                    for find_spec in excluded_find_specs
+                ) or _CheckParentExcluded(parent_path_spec, file_system)
+                excluded_directories[location] = is_excluded
+
+            return is_excluded
+
         if included_find_specs and processed_path_specs is None:
             processed_path_specs = set()
 
@@ -443,7 +467,12 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 )
                 continue
 
-            if _CheckExcluded(file_entry):
+            # The inclusion filters can match a path inside an excluded directory.
+            if _CheckExcluded(file_entry) or (
+                included_find_specs
+                and excluded_find_specs
+                and _CheckParentExcluded(sub_path_spec, file_entry.GetFileSystem())
+            ):
                 logger.info(
                     f"Skipped: {file_entry.path_spec.location:s} because of "
                     f"exclusion filter."
