@@ -192,6 +192,18 @@ class TestProcess(base_process.MultiProcessBaseProcess):
         self.abort_signaled = True
 
 
+class FailingTestProcess(TestProcess):
+    """Implementation of the multi-processing base process that fails."""
+
+    def _Main(self):
+        """The process main loop.
+
+        Raises:
+          RuntimeError: always.
+        """
+        raise RuntimeError("Main loop failed for testing.")
+
+
 class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
     """Tests the multi-processing base process."""
 
@@ -204,12 +216,31 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         test_process = TestProcess(configuration, name="TestBase")
         self.assertIsNotNone(test_process)
 
+    def testRunWithFailingMain(self):
+        """Tests that the process exits when the main loop raises."""
+        configuration = configurations.ProcessingConfiguration()
+
+        test_process = FailingTestProcess(configuration, name="TestFailing")
+        test_process.start()
+        try:
+            test_process.join(timeout=60)
+            self.assertFalse(test_process.is_alive())
+            self.assertEqual(test_process.exitcode, 1)
+
+        finally:
+            if test_process.is_alive():
+                test_process.kill()
+                test_process.join()
+
     def testName(self):
-        """Tests the name property."""
+        """Tests the name attribute provided by multiprocessing.Process."""
         configuration = configurations.ProcessingConfiguration()
 
         test_process = TestProcess(configuration, name="TestBase")
         self.assertEqual(test_process.name, "TestBase")
+
+        test_process.name = "TestRenamed"
+        self.assertEqual(test_process.name, "TestRenamed")
 
     def testOnCriticalError(self):
         """Tests the _OnCriticalError function."""
@@ -370,20 +401,15 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         test_process._StopProcessStatusRPCServer()
         self.assertIsNone(test_process._rpc_server)
 
-        # Calling when RPC server is running waits, stops, and resets state.
+        # Calling when RPC server is running stops and resets state without waiting.
         fake_server = TestRPCServer()
         test_process._rpc_server = fake_server
         test_process.rpc_port.value = 12345
 
-        wait_calls = []
+        start_time = time.monotonic()
+        test_process._StopProcessStatusRPCServer()
 
-        def _RecordWait():
-            wait_calls.append(True)
-
-        with _AttributePatch(test_process, "_WaitForStatusNotRunning", _RecordWait):
-            test_process._StopProcessStatusRPCServer()
-
-        self.assertEqual(len(wait_calls), 1)
+        self.assertLess(time.monotonic() - start_time, 1.0)
         self.assertTrue(fake_server.stopped)
         self.assertIsNone(test_process._rpc_server)
         self.assertEqual(test_process.rpc_port.value, 0)
@@ -425,28 +451,6 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
             self.assertIsNone(test_process._serializers_profiler)
             self.assertIsNone(test_process._storage_profiler)
             self.assertIsNone(test_process._tasks_profiler)
-
-    def testWaitForStatusNotRunning(self):
-        """Tests the _WaitForStatusNotRunning function."""
-        configuration = configurations.ProcessingConfiguration()
-        test_process = TestProcess(configuration, name="TestBase")
-
-        sleep_calls = []
-
-        def _RecordSleep(seconds):
-            sleep_calls.append(seconds)
-
-        with _AttributePatch(time, "sleep", _RecordSleep):
-            test_process._status_is_running = False
-            test_process._WaitForStatusNotRunning()
-            self.assertEqual(sleep_calls, [2.0])
-
-        sleep_calls = []
-        with _AttributePatch(time, "sleep", _RecordSleep):
-            test_process._status_is_running = True
-            test_process._WaitForStatusNotRunning()
-            # 2.0 + 6 * 0.5 = 5.0 == _PROCESS_JOIN_TIMEOUT
-            self.assertGreater(len(sleep_calls), 1)
 
     def testRunAndRunProcess(self):
         """Tests the run and _RunProcess functions."""
@@ -500,7 +504,6 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(main_calls), 1)
         self.assertEqual(len(stop_rpc_calls), 1)
         self.assertEqual(len(shutdown_calls), 1)
-        self.assertFalse(test_process._status_is_running)
 
         # Test run() when _lsprof is in sys.modules (cProfile path).
         fake_profile = TestProfile()

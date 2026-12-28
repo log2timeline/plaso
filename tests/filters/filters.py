@@ -551,6 +551,30 @@ class InSetOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(10, ["first", "second"])
         self.assertFalse(result)
 
+        # Test a list event value with a string filter value.
+        result = filter_object._CompareValue(["a", "b"], "abc")
+        self.assertTrue(result)
+
+        result = filter_object._CompareValue(["a", "d"], "abc")
+        self.assertFalse(result)
+
+        # Test non-string event values with a string filter value.
+        result = filter_object._CompareValue([1, 2], "abc")
+        self.assertFalse(result)
+
+        result = filter_object._CompareValue(1, "abc")
+        self.assertFalse(result)
+
+        # Test an empty list event value.
+        result = filter_object._CompareValue([], "abc")
+        self.assertFalse(result)
+
+        result = filter_object._CompareValue([], 123)
+        self.assertFalse(result)
+
+        result = filter_object._CompareValue([], ["first", "second"])
+        self.assertFalse(result)
+
 
 class RegexpOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the regular expression operator."""

@@ -81,6 +81,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
     _SUPPORTED_OUTPUT_FORMATS = ("json", "markdown", "text")
 
     _CONTAINER_TYPE_ANALYSIS_REPORT = reports.AnalysisReport.CONTAINER_TYPE
+    _CONTAINER_TYPE_ANALYSIS_WARNING = warnings.AnalysisWarning.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA_STREAM = events.EventDataStream.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_SOURCE = event_sources.EventSource.CONTAINER_TYPE
     _CONTAINER_TYPE_EXTRACTION_WARNING = warnings.ExtractionWarning.CONTAINER_TYPE
@@ -780,6 +781,46 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
         if self._output_format in ("markdown", "text"):
             self._PrintAnalysisReportsDetails(storage_reader)
+
+    def _PrintAnalysisWarningCountersTable(self, storage_reader):
+        """Prints a table containing the number of analysis warnings per plugin.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+        """
+        warnings_by_plugin = collections.Counter(
+            warning.plugin_name
+            for warning in storage_reader.GetAttributeContainers(
+                self._CONTAINER_TYPE_ANALYSIS_WARNING
+            )
+        )
+        table_view = views.ViewsFactory.GetTableView(
+            self._views_format_type,
+            column_names=["Plugin name", "Number of warnings"],
+            title="Analysis warnings generated per plugin",
+        )
+        for plugin_name, number_of_warnings in warnings_by_plugin.items():
+            table_view.AddRow([plugin_name or "<No plugin>", f"{number_of_warnings:d}"])
+
+        table_view.Write(self._output_writer)
+
+    def _PrintAnalysisWarningsDetails(self, storage_reader):
+        """Prints the details of the analysis warnings.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+        """
+        generator = storage_reader.GetAttributeContainers(
+            self._CONTAINER_TYPE_ANALYSIS_WARNING
+        )
+        for index, warning in enumerate(generator):
+            table_view = views.ViewsFactory.GetTableView(
+                self._views_format_type, title=f"Analysis warning: {index:d}"
+            )
+            table_view.AddRow(["Message", warning.message])
+            table_view.AddRow(["Plugin name", warning.plugin_name])
+
+            table_view.Write(self._output_writer)
 
     def _PrintCounterDifferences(
         self, differences, column_names=None, reverse=False, title=None
@@ -1597,6 +1638,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
           storage_reader (StorageReader): storage reader.
           storage_counters (dict[str, collections.Counter]): storage counters.
         """
+        has_analysis_warnings = storage_reader.HasAttributeContainers(
+            self._CONTAINER_TYPE_ANALYSIS_WARNING
+        )
         has_extraction_warnings = storage_reader.HasAttributeContainers(
             self._CONTAINER_TYPE_EXTRACTION_WARNING
         )
@@ -1611,6 +1655,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         if (
             self._output_format == "text"
+            and not has_analysis_warnings
             and not has_extraction_warnings
             and not has_preprocessing_warnings
             and not has_recovery_warnings
@@ -1692,6 +1737,13 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         self._CONTAINER_TYPE_TIMELINING_WARNING,
                         "Timelining",
                     )
+
+            # TODO: print analysis warnings as part of JSON output format.
+
+            if has_analysis_warnings and self._output_format in ("markdown", "text"):
+                self._PrintAnalysisWarningCountersTable(storage_reader)
+                if self._verbose or "warnings" in self._sections:
+                    self._PrintAnalysisWarningsDetails(storage_reader)
 
     def CompareStores(self):
         """Compares the contents of two stores.
@@ -1965,8 +2017,6 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         """
         self._ParseInformationalOptions(options)
 
-        self._ParseLogFileOptions(options)
-
         self._verbose = getattr(options, "verbose", False)
 
         self._report_type = getattr(options, "report", self._DEFAULT_REPORT_TYPE)
@@ -1978,6 +2028,8 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         self.show_troubleshooting = getattr(options, "show_troubleshooting", False)
         if self.list_reports or self.list_sections or self.show_troubleshooting:
             return
+
+        self._ParseLogFileOptions(options)
 
         if self._report_type != "none":
             if self._report_type not in self._REPORTS:
