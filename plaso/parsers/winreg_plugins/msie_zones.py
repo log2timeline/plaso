@@ -82,10 +82,8 @@ class MSIEZoneSettingsPlugin(interface.WindowsRegistryPlugin):
             return
 
         for zone_key in registry_key.GetSubkeys():
-            # TODO: these values are stored in the Description value of the
-            # zone key. This solution will break on zone values that are larger
-            # than 5.
-            path = "\\".join([registry_key.path, self._ZONE_NAMES[zone_key.name]])
+            zone_name = self._ZONE_NAMES.get(zone_key.name, zone_key.name)
+            path = "\\".join([registry_key.path, zone_name])
 
             corrupted = False
             settings = []
@@ -100,11 +98,13 @@ class MSIEZoneSettingsPlugin(interface.WindowsRegistryPlugin):
                 ):
                     continue
 
-                if value.DataIsString():
-                    value_object = value.GetDataAsObject()
-
-                elif value.DataIsInteger():
-                    value_object = value.GetDataAsObject()
+                if value.DataIsString() or value.DataIsInteger():
+                    value_object = self._GetValueAsObject(
+                        parser_mediator, zone_key, value
+                    )
+                    if value_object is None:
+                        corrupted = True
+                        continue
 
                 else:
                     parser_mediator.ProduceWarning(

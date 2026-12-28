@@ -68,15 +68,15 @@ class NTFSUSNChangeEventData(events.EventData):
 
     Attributes:
       file_attribute_flags (int): NTFS file attribute flags.
-      filename (str): name of the file associated with the event.
       file_reference (int): NTFS file reference. Note that the 128-bit file
           identifier of an USN record version 3 is stored as an integer, which
           for NTFS is the same value as the 64-bit file reference. The MFT entry
           and sequence number are only meaningful for a 64-bit file reference.
-      parent_file_reference (int): NTFS file reference of the parent, which is
-          stored in the same way as the file reference.
+      filename (str): name of the file associated with the event.
       offset (int): offset of the USN record relative to the start of the $J data
           stream, from which the event data was extracted.
+      parent_file_reference (int): NTFS file reference of the parent, which is
+          stored in the same way as the file reference.
       update_reason_flags (int): update reason flags.
       update_sequence_number (int): update sequence number.
       update_source_flags (int): update source flags.
@@ -363,22 +363,23 @@ class NTFSMFTParser(interface.FileObjectParser):
             )
             return
 
-        for entry_index in range(0, mft_metadata_file.number_of_file_entries):
-            try:
-                mft_entry = mft_metadata_file.get_file_entry(entry_index)
-                if (
-                    not mft_entry.is_empty()
-                    and mft_entry.base_record_file_reference == 0
-                ):
-                    self._ParseMFTEntry(parser_mediator, mft_entry)
+        try:
+            for entry_index in range(0, mft_metadata_file.number_of_file_entries):
+                try:
+                    mft_entry = mft_metadata_file.get_file_entry(entry_index)
+                    if (
+                        not mft_entry.is_empty()
+                        and mft_entry.base_record_file_reference == 0
+                    ):
+                        self._ParseMFTEntry(parser_mediator, mft_entry)
 
-            except OSError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to parse MFT entry: {entry_index:d} with error: "
-                    f"{exception!s}"
-                )
-
-        mft_metadata_file.close()
+                except OSError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse MFT entry: {entry_index:d} with error: "
+                        f"{exception!s}"
+                    )
+        finally:
+            mft_metadata_file.close()
 
 
 class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
@@ -409,8 +410,8 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
         4: _USN_RECORD_V4_HEADER_SIZE,
     }
 
-    # Note that USN records of a NTFS volume are read using pyfsntfs and are
-    # parsed as USN_RECORD_V2.
+    # Note that USN records of a NTFS volume are read using pyfsntfs, for which
+    # only USN_RECORD_V2 is supported.
 
     def _GetDateTime(self, filetime):
         """Retrieves the date and time from a FILETIME timestamp.
@@ -571,17 +572,40 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
         usn_record_data = usn_change_journal.read_usn_record()
         while usn_record_data:
-            current_offset = usn_change_journal.get_offset()
+            if parser_mediator.abort:
+                break
+
+            current_offset = max(
+                0, usn_change_journal.get_offset() - len(usn_record_data)
+            )
 
             try:
                 usn_record = self._ReadStructureFromByteStream(
                     usn_record_data, current_offset, usn_record_map
                 )
             except (ValueError, errors.ParseError) as exception:
-                raise errors.ParseError(
-                    f"Unable to parse USN record at offset: 0x{current_offset:08x} "
+                parser_mediator.ProduceWarning(
+                    f"unable to parse USN record at offset: 0x{current_offset:08x} "
                     f"with error: {exception!s}"
                 )
+                usn_record_data = usn_change_journal.read_usn_record()
+                continue
+
+            if usn_record.major_version != 2:
+                parser_mediator.ProduceWarning(
+                    f"unsupported USN record version: {usn_record.major_version:d}."
+                    f"{usn_record.minor_version:d} at offset: 0x{current_offset:08x}"
+                )
+                usn_record_data = usn_change_journal.read_usn_record()
+                continue
+
+            if usn_record.name_offset < self._USN_RECORD_V2_HEADER_SIZE:
+                parser_mediator.ProduceWarning(
+                    f"invalid USN record name offset: {usn_record.name_offset:d} at "
+                    f"offset: 0x{current_offset:08x}"
+                )
+                usn_record_data = usn_change_journal.read_usn_record()
+                continue
 
             self._ProduceUSNChangeEventData(
                 parser_mediator,
@@ -640,8 +664,8 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
         The file-like object is either that of a NTFS volume or that of
         an exported $UsnJrnl:$J data stream. The USN records of a NTFS volume
-        are read using pyfsntfs and parsed as USN_RECORD_V2. The format version
-        of the USN records of an exported data stream is read from every record.
+        are read using pyfsntfs, for which only USN_RECORD_V2 is supported. An
+        exported data stream can contain different versions of USN records.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers
@@ -677,6 +701,10 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
         try:
             usn_change_journal = fsntfs_volume.get_usn_change_journal()
             self._ParseUSNChangeJournal(parser_mediator, usn_change_journal)
+        except (OSError, errors.ParseError) as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to parse USN change journal with error: {exception!s}"
+            )
         finally:
             fsntfs_volume.close()
 

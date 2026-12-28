@@ -100,8 +100,6 @@ class ParsersManagerTest(shared_test_lib.BaseTestCase):
 
         return identifiers
 
-    # TODO: add tests for CreateSignatureScanner.
-
     def testCreateSignatureScanner(self):
         """Tests the CreateSignatureScanner function."""
         specification_store = specification.FormatSpecificationStore()
@@ -131,6 +129,29 @@ class ParsersManagerTest(shared_test_lib.BaseTestCase):
         test_data = b"".join([b"\x00", b"STRT", b"\x00" * 32, b"TEND", b"\x00"])
         identifiers = self._ScanData(scanner_object, specification_store, test_data)
         self.assertEqual(identifiers, set())
+
+    def testCreateSignatureScannerWithoutOffset(self):
+        """Tests the CreateSignatureScanner function with an unbound signature."""
+        specification_store = specification.FormatSpecificationStore()
+
+        format_specification = specification.FormatSpecification("no_offset")
+        format_specification.AddNewSignature(b"ANYW")
+        specification_store.AddSpecification(format_specification)
+
+        scanner_object = manager.ParsersManager.CreateSignatureScanner(
+            specification_store
+        )
+        self.assertIsNotNone(scanner_object)
+
+        # A signature without an offset matches anywhere in the data.
+        scan_state = pysigscan.scan_state()
+        scanner_object.scan_file_object(scan_state, io.BytesIO(b"0123456789ANYW"))
+        scan_results = [result.identifier for result in iter(scan_state.scan_results)]
+        self.assertEqual(scan_results, ["no_offset:0"])
+
+        scan_state = pysigscan.scan_state()
+        scanner_object.scan_file_object(scan_state, io.BytesIO(b"0123456789ANYX"))
+        self.assertEqual(scan_state.number_of_scan_results, 0)
 
     def testParserRegistration(self):
         """Tests the RegisterParser and DeregisterParser functions."""
@@ -395,6 +416,61 @@ class ParsersManagerTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(plugin)
 
         TestParserWithPlugins.DeregisterPlugin(TestPlugin)
+
+    def testPluginExclusionsAndCombinedFilters(self):
+        """Tests plugin exclusions and combined include/exclude filter expressions."""
+
+        class _OtherTestPlugin(TestPlugin):
+            """Second test plugin."""
+
+            NAME = "other_test_plugin"
+
+        TestParserWithPlugins.RegisterPlugins([TestPlugin, _OtherTestPlugin])
+        manager.ParsersManager.RegisterParser(TestParserWithPlugins)
+        manager.ParsersManager.RegisterParser(TestParser)
+        try:
+            # Include parser while excluding one of its plugins.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser_with_plugins,!test_parser_with_plugins/test_plugin"
+                )
+            )
+            self.assertEqual(list(parsers.keys()), ["test_parser_with_plugins"])
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertNotIn("test_plugin", enabled)
+            self.assertIn("other_test_plugin", enabled)
+
+            # Combined include and whole-parser exclusion.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser,test_parser_with_plugins,!test_parser_with_plugins"
+                )
+            )
+            self.assertEqual(list(parsers.keys()), ["test_parser"])
+
+            # Standalone plugin exclusion keeps the parser with remaining plugins.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression="!test_parser_with_plugins/test_plugin"
+            )
+            self.assertIn("test_parser_with_plugins", parsers)
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertNotIn("test_plugin", enabled)
+            self.assertIn("other_test_plugin", enabled)
+
+            # Including both parser and one specific plugin keeps all plugins.
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser_with_plugins,test_parser_with_plugins/test_plugin"
+                )
+            )
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertIn("test_plugin", enabled)
+            self.assertIn("other_test_plugin", enabled)
+        finally:
+            TestParserWithPlugins.DeregisterPlugin(_OtherTestPlugin)
+            TestParserWithPlugins.DeregisterPlugin(TestPlugin)
+            manager.ParsersManager.DeregisterParser(TestParserWithPlugins)
+            manager.ParsersManager.DeregisterParser(TestParser)
 
 
 if __name__ == "__main__":

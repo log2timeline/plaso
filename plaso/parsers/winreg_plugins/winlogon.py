@@ -61,13 +61,15 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
         ]
     )
 
+    # Note that SmartCardLogonNotify is not included since it is a REG_DWORD value
+    # that indicates if smart card logon notifications are enabled, not the name of
+    # an event handler function.
     _TRIGGER_VALUE_NAMES = sorted(
         [
             "Lock",
             "Logoff",
             "Logon",
             "Shutdown",
-            "SmartCardLogonNotify",
             "StartScreenSaver",
             "StartShell",
             "Startup",
@@ -85,18 +87,38 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
           notify_subkey (dfwinreg.WinRegistryKey): Notify Windows Registry subkey.
         """
         for subkey in notify_subkey.GetSubkeys():
+            command = None
+            dll_name_value = subkey.GetValueByName("DllName")
+            if dll_name_value:
+                if not dll_name_value.DataIsString():
+                    parser_mediator.ProduceWarning(
+                        f"unsupported DllName value data type: "
+                        f"{dll_name_value.data_type_string:s} in key: {subkey.path:s}"
+                    )
+                else:
+                    command = self._GetValueAsObject(
+                        parser_mediator, subkey, dll_name_value
+                    )
+
             for value_name in self._TRIGGER_VALUE_NAMES:
                 handler_value = subkey.GetValueByName(value_name)
                 if not handler_value:
                     # TODO: generate extraction warning.
                     continue
 
-                # TODO: check data type handler.
+                if not handler_value.DataIsString():
+                    parser_mediator.ProduceWarning(
+                        f"unsupported {value_name:s} value data type: "
+                        f"{handler_value.data_type_string:s} in key: {subkey.path:s}"
+                    )
+                    continue
 
                 event_data = WinlogonEventData()
                 event_data.application = subkey.name
-                event_data.command = self._GetValueFromKey(subkey, "DllName")
-                event_data.handler = handler_value.GetDataAsObject()
+                event_data.command = command
+                event_data.handler = self._GetValueAsObject(
+                    parser_mediator, subkey, handler_value
+                )
                 event_data.key_path = subkey.path
                 event_data.last_written_time = subkey.last_written_time
                 # TODO: refactor make trigger a list of value names.
@@ -118,10 +140,19 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
                 # TODO: generate extraction warning.
                 continue
 
+            if not command_value.DataIsString():
+                parser_mediator.ProduceWarning(
+                    f"unsupported {application:s} value data type: "
+                    f"{command_value.data_type_string:s} in key: {registry_key.path:s}"
+                )
+                continue
+
             event_data = WinlogonEventData()
             event_data.application = application
             # TODO: refactor make command a list of command values.
-            event_data.command = command_value.GetDataAsObject()
+            event_data.command = self._GetValueAsObject(
+                parser_mediator, registry_key, command_value
+            )
             event_data.key_path = registry_key.path
             event_data.last_written_time = registry_key.last_written_time
             event_data.trigger = "Logon"

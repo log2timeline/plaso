@@ -139,61 +139,27 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         return configuration
 
-    def _GetAnalysisPlugins(self, analysis_plugins_string):
-        """Retrieves analysis plugins.
+    def _GetStorageReader(self):
+        """Retrieves a storage reader.
 
-        Args:
-          analysis_plugins_string (str): comma separated names of analysis plugins to
-              enable.
+        The output module is closed if the storage reader cannot be created.
 
         Returns:
-          list[AnalysisPlugin]: analysis plugins.
-        """
-        if not analysis_plugins_string:
-            return []
-
-        analysis_plugins_list = [
-            name.strip() for name in analysis_plugins_string.split(",")
-        ]
-        analysis_plugins = self._analysis_manager.GetPluginObjects(
-            analysis_plugins_list
-        )
-        return analysis_plugins.values()
-
-    def _ParseAnalysisPluginOptions(self, options):
-        """Parses the analysis plugin options.
-
-        Args:
-          options (argparse.Namespace): command line arguments.
+          StorageReader: storage reader.
 
         Raises:
-          BadConfigOption: if the options are invalid.
+          BadConfigOption: if the storage file format is not supported.
         """
-        # Get a list of all available plugins.
-        analysis_plugin_info = self._analysis_manager.GetAllPluginInformation()
-        # Use set-comprehension to create a set of the analysis plugin names.
-        analysis_plugin_names = {name.lower() for name, _, _ in analysis_plugin_info}
-
-        analysis_plugins = self.ParseStringOption(options, "analysis_plugins")
-        if not analysis_plugins:
-            return
-
-        # Use set-comprehension to create a set of the requested plugin names.
-        requested_plugin_names = {
-            name.strip().lower() for name in analysis_plugins.split(",")
-        }
-        # Check to see if we are trying to load plugins that do not exist.
-        difference = requested_plugin_names.difference(analysis_plugin_names)
-        if difference:
-            difference_string = " ".join(difference)
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            self._storage_file_path
+        )
+        if not storage_reader:
+            self.Close()
             raise errors.BadConfigOption(
-                f"Non-existent analysis plugins specified: {difference_string:s}"
+                f"Format of storage file: {self._storage_file_path:s} not supported"
             )
 
-        self._analysis_plugins = self._GetAnalysisPlugins(analysis_plugins)
-
-        for analysis_plugin in self._analysis_plugins:
-            helpers_manager.ArgumentHelperManager.ParseOptions(options, analysis_plugin)
+        return storage_reader
 
     def _ParseInformationalOptions(self, options):
         """Parses the informational options.
@@ -221,7 +187,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         Raises:
           BadConfigOption: if the options are invalid.
         """
-        argument_helper_names = ["process_resources", "temporary_directory", "zeromq"]
+        argument_helper_names = ["process_resources", "temporary_directory"]
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=argument_helper_names
         )
@@ -250,7 +216,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         Args:
           argument_group (argparse._ArgumentGroup): argparse argument group.
         """
-        argument_helper_names = ["temporary_directory", "zeromq"]
+        argument_helper_names = ["temporary_directory"]
         if self._CanEnforceProcessMemoryLimit():
             argument_helper_names.append("process_resources")
         helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
@@ -490,12 +456,19 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         self._EnforceProcessMemoryLimit(self._process_memory_limit)
 
         self._analysis_plugins = self._CreateAnalysisPlugins(options)
-        self._output_module = self._CreateOutputModule(options)
 
         check_readable_only = not self._analysis_plugins
         self._CheckStorageFile(
             self._storage_file_path, check_readable_only=check_readable_only
         )
+
+        self._output_module = self._CreateOutputModule(options)
+
+    def Close(self):
+        """Closes any output module opened by the tool."""
+        if self._output_module:
+            self._output_module.Close()
+            self._output_module = None
 
     def ProcessStorage(self):
         """Processes a Plaso storage file.
@@ -511,11 +484,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         status_update_callback = self._status_view.GetAnalysisStatusUpdateCallback()
 
-        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-            self._storage_file_path
-        )
-        if not storage_reader:
-            raise RuntimeError("Unable to create storage reader.")
+        storage_reader = self._GetStorageReader()
 
         try:
             self._number_of_stored_analysis_reports = (
@@ -540,33 +509,37 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         # TODO: abort if session.aborted is True
 
         if self._output_format != "null":
-            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-                self._storage_file_path
-            )
+            storage_reader = self._GetStorageReader()
+
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
             output_engine.SetStatusUpdateInterval(self._status_view_interval)
 
-            output_engine.ExportEvents(
-                storage_reader,
-                self._output_module,
-                configuration,
-                deduplicate_events=self._deduplicate_events,
-                event_filter=self._event_filter,
-                status_update_callback=status_update_callback,
-                time_slice=self._time_slice,
-                use_time_slicer=self._use_time_slicer,
-            )
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                output_engine.ExportEvents(
+                    storage_reader,
+                    self._output_module,
+                    configuration,
+                    deduplicate_events=self._deduplicate_events,
+                    event_filter=self._event_filter,
+                    status_update_callback=status_update_callback,
+                    time_slice=self._time_slice,
+                    use_time_slicer=self._use_time_slicer,
+                )
+            finally:
+                storage_reader.Close()
+                self.Close()
+        else:
+            self.Close()
 
         if self._quiet_mode:
             return
 
         self._output_writer.Write("Processing completed.\n")
 
-        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-            self._storage_file_path
-        )
-        self._PrintAnalysisReportsDetails(storage_reader)
+        storage_reader = self._GetStorageReader()
+        try:
+            self._PrintAnalysisReportsDetails(storage_reader)
+        finally:
+            storage_reader.Close()
