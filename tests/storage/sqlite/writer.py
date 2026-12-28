@@ -11,8 +11,8 @@ from plaso.storage import time_range as storage_time_range
 from plaso.storage.sqlite import writer as sqlite_writer
 
 from tests import test_lib as shared_test_lib
-from tests.storage import test_lib
 from tests.containers import test_lib as containers_test_lib
+from tests.storage import test_lib
 
 
 class SQLiteStorageWriterTest(test_lib.StorageTestCase):
@@ -46,6 +46,16 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
             test_events.append(event)
 
         return test_events
+
+    def testInitialize(self):
+        """Tests the __init__ function."""
+        storage_writer = sqlite_writer.SQLiteStorageWriter()
+        self.assertEqual(storage_writer._storage_type, definitions.STORAGE_TYPE_SESSION)
+
+        storage_writer = sqlite_writer.SQLiteStorageWriter(
+            storage_type=definitions.STORAGE_TYPE_TASK
+        )
+        self.assertEqual(storage_writer._storage_type, definitions.STORAGE_TYPE_TASK)
 
     def testAddAttributeContainer(self):
         """Tests the AddAttributeContainer function."""

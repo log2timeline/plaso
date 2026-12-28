@@ -1,6 +1,7 @@
 """Plist parser plugin for Mac OS login items plist files."""
 
 import os
+import posixpath
 
 from dfdatetime import hfs_time as dfdatetime_hfs_time
 
@@ -79,6 +80,11 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
         if record_header.record_size != len(alias_data):
             raise errors.ParseError("Unsupported alias record size")
 
+        if record_header.format_version != 3:
+            raise errors.ParseError(
+                f"Unsupported alias format version: {record_header.format_version:d}"
+            )
+
         # TODO: add format version 2 support, but need test data.
         data_type_map = self._GetDataTypeMap("alias_data_record_v3")
 
@@ -100,6 +106,7 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
         )
 
         relative_target_path = None
+        volume_mount_point = None
 
         while data_offset < record_header.record_size:
             data_type_map = self._GetDataTypeMap("alias_data_tagged_value")
@@ -122,15 +129,15 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
 
             elif tagged_value.value_tag == 0x0013:
                 volume_mount_point = tagged_value.string
-                if relative_target_path:
-                    relative_target_path = "".join(
-                        [volume_mount_point, relative_target_path]
-                    )
-
                 event_data.volume_mount_point = volume_mount_point
 
         if relative_target_path:
-            event_data.target_path = relative_target_path
+            if volume_mount_point:
+                event_data.target_path = posixpath.join(
+                    volume_mount_point, relative_target_path.lstrip("/")
+                )
+            else:
+                event_data.target_path = relative_target_path
 
     # pylint: disable=arguments-differ
     def _ParsePlist(self, parser_mediator, top_level=None, **unused_kwargs):
@@ -142,13 +149,23 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
         session_items = top_level.get("SessionItems")
-        if not session_items:
+        if not isinstance(session_items, dict):
             return
 
-        for custom_list_item in session_items.get("CustomListItems"):
-            alias_data = custom_list_item.get("Alias")
-            properties = custom_list_item.get("CustomItemProperties", {})
+        custom_list_items = session_items.get("CustomListItems")
+        if not isinstance(custom_list_items, list):
+            return
 
+        for custom_list_item in custom_list_items:
+            if not isinstance(custom_list_item, dict):
+                continue
+
+            alias_data = custom_list_item.get("Alias")
+            properties = custom_list_item.get("CustomItemProperties")
+            if not isinstance(properties, dict):
+                properties = {}
+
+            corrupted = False
             event_data = MacOSLoginItemEventData()
             event_data.name = custom_list_item.get("Name")
             event_data.hidden = properties.get(
@@ -156,9 +173,22 @@ class MacOSLoginItemsPlistPlugin(interface.PlistPlugin, dtfabric_helper.DtFabric
             )
 
             if alias_data is not None:
-                self._ParseAliasData(alias_data, event_data)
+                if not isinstance(alias_data, bytes):
+                    alias_data_type = type(alias_data).__name__
+                    parser_mediator.ProduceWarning(
+                        f"unsupported alias data type: {alias_data_type:s}"
+                    )
+                    corrupted = True
+                else:
+                    try:
+                        self._ParseAliasData(alias_data, event_data)
+                    except (ValueError, errors.ParseError) as exception:
+                        parser_mediator.ProduceWarning(
+                            f"unable to parse alias data with error: {exception!s}"
+                        )
+                        corrupted = True
 
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 plist.PlistParser.RegisterPlugin(MacOSLoginItemsPlistPlugin)

@@ -13,30 +13,30 @@ class DtFabricHelper:
     """dtFabric format definition helper mix-in.
 
     dtFabric defines its data format structures in dtFabric definition file,
-    for example "dtfabric.yaml":
+    for example "dtfabric.yaml"::
 
-    name: int32
-    type: integer
-    description: 32-bit signed integer type
-    attributes:
-      format: signed
-      size: 4
-      units: bytes
-    ---
-    name: point3d
-    aliases: [POINT]
-    type: structure
-    description: Point in 3 dimensional space.
-    attributes:
-      byte_order: little-endian
-    members:
-    - name: x
-      aliases: [XCOORD]
-      data_type: int32
-    - name: y
-      data_type: int32
-    - name: z
-      data_type: int32
+      name: int32
+      type: integer
+      description: 32-bit signed integer type
+      attributes:
+        format: signed
+        size: 4
+        units: bytes
+      ---
+      name: point3d
+      aliases: [POINT]
+      type: structure
+      description: Point in 3 dimensional space.
+      attributes:
+        byte_order: little-endian
+      members:
+      - name: x
+        aliases: [XCOORD]
+        data_type: int32
+      - name: y
+        data_type: int32
+      - name: z
+        data_type: int32
 
     The path to the definition file is defined in the class constant
     "_DEFINITION_FILE" and will be read on class instantiation. The definition
@@ -148,11 +148,15 @@ class DtFabricHelper:
         if not file_object:
             raise ValueError("Missing file-like object.")
 
-        file_object.seek(file_offset, os.SEEK_SET)
+        if file_offset < 0 or data_size < 0:
+            raise errors.ParseError(
+                f"Invalid offset: {file_offset:d} or data size: {data_size:d}"
+            )
 
         read_error = ""
 
         try:
+            file_object.seek(file_offset, os.SEEK_SET)
             data = file_object.read(data_size)
 
             if len(data) != data_size:
@@ -212,7 +216,7 @@ class DtFabricHelper:
           ParseError: if the structure cannot be read.
           ValueError: if file-like object or data type map is missing.
         """
-        if not byte_stream:
+        if byte_stream is None:
             raise ValueError("Missing byte stream.")
 
         if not data_type_map:
@@ -252,23 +256,29 @@ class DtFabricHelper:
           ParseError: if the structure cannot be read.
           ValueError: if file-like object or data type map is missing.
         """
+        if not file_object:
+            raise ValueError("Missing file-like object.")
+
+        if not data_type_map:
+            raise ValueError("Missing data type map.")
+
         context = None
-        data = b""
+        data = bytearray()
         last_data_size = 0
 
         data_size = data_type_map.GetSizeHint()
 
-        while data_size != last_data_size:
+        while data_size is not None and data_size > last_data_size:
             read_offset = file_offset + last_data_size
             read_size = data_size - last_data_size
             data_segment = self._ReadData(file_object, read_offset, read_size)
 
-            data = b"".join([data, data_segment])
+            data.extend(data_segment)
 
             try:
                 context = dtfabric_data_maps.DataTypeMapContext()
                 structure_values_object = data_type_map.MapByteStream(
-                    data, context=context
+                    bytes(data), context=context
                 )
                 return structure_values_object, data_size
 

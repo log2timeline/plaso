@@ -41,7 +41,16 @@ class StorageReaderTest(test_lib.StorageTestCase):
         with self.assertRaises(OSError):
             test_store.Close()
 
-    # TODO: add tests for Close
+    def testClose(self):
+        """Tests the Close function including repeated calls."""
+        test_reader = reader.StorageReader()
+        test_reader._store = fake_store.FakeStore()
+        test_reader._store.Open()
+
+        test_reader.Close()
+        self.assertIsNone(test_reader._store)
+        # Calling Close a second time must be a safe no-op.
+        test_reader.Close()
 
     def testGetAttributeContainerByIdentifier(self):
         """Tests the GetAttributeContainerByIdentifier function."""
@@ -219,6 +228,18 @@ class StorageReaderTest(test_lib.StorageTestCase):
 
         finally:
             test_reader._store.Close()
+
+    def testPrefetchAttributeContainers(self):
+        """Tests the PrefetchAttributeContainers function."""
+        test_reader = reader.StorageReader()
+        test_reader._store = fake_store.FakeStore()
+
+        test_identifier = containers_interface.AttributeContainerIdentifier(
+            name=event_sources.EventSource.CONTAINER_TYPE, sequence_number=1
+        )
+        test_reader.PrefetchAttributeContainers(
+            event_sources.EventSource.CONTAINER_TYPE, [test_identifier]
+        )
 
     def testSetSerializersProfiler(self):
         """Tests the SetSerializersProfiler function."""

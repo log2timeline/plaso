@@ -11,9 +11,9 @@ class DropboxSyncHistoryEventData(events.EventData):
     """Dropbox Sync History Database event data.
 
     Attributes:
+      direction (str): the source of the synchronization event
       event_type (str): the event type
       file_event_type (str): the file event type
-      direction (str): the source of the synchronization event
       file_identifier (str): the Dropbox identifier of the file.
       local_path (str): the local path of the file.
       recorded_time (dfdatetime.DateTimeValues): date and time the log entry
@@ -90,7 +90,7 @@ class DropboxSyncDatabasePlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
