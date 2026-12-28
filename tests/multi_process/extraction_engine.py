@@ -5,6 +5,7 @@ import collections
 import contextlib
 import multiprocessing
 import os
+import sqlite3
 import time
 import traceback
 import types
@@ -691,6 +692,106 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
                 test_engine._task_queue.Close(abort=True)
 
+    def testInternalMergeTaskStorageWithUnreadableTaskStorage(self):
+        """Tests the _MergeTaskStorage function with an unreadable task storage."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            task = test_engine._task_manager.CreateTask(session.identifier)
+            test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(
+                task.identifier
+            )
+
+            # A SQLite database without plaso metadata cannot be opened for merging.
+            task_storage_path = test_engine._GetProcessedStorageFilePath(task)
+            database_connection = sqlite3.connect(task_storage_path)
+            database_connection.execute("CREATE TABLE test (value TEXT)")
+            database_connection.commit()
+            database_connection.close()
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                test_engine._MergeTaskStorage(storage_writer, session.identifier)
+            finally:
+                storage_writer.Close()
+
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
+            self.assertFalse(test_engine._task_manager.HasPendingTasks())
+
+            merge_task_storage_path = test_engine._GetMergeTaskStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            self.assertFalse(os.path.exists(merge_task_storage_path))
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
+    def testInternalMergeTaskStorageWithMissingTaskStorage(self):
+        """Tests the _MergeTaskStorage function with a missing task storage."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            task = test_engine._task_manager.CreateTask(session.identifier)
+            test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(
+                task.identifier
+            )
+
+            # The task storage is removed after it was prepared for merging.
+            task_storage_path = test_engine._GetProcessedStorageFilePath(task)
+            with open(task_storage_path, "wb") as file_object:
+                file_object.write(b"task storage")
+
+            test_engine._PrepareMergeTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            test_engine._task_manager.UpdateTaskAsPendingMerge(task)
+
+            os.remove(
+                test_engine._GetMergeTaskStorageFilePath(
+                    definitions.STORAGE_FORMAT_SQLITE, task
+                )
+            )
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+
+            try:
+                test_engine._MergeTaskStorage(storage_writer, session.identifier)
+            finally:
+                storage_writer.Close()
+
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
+            self.assertFalse(test_engine._task_manager.HasPendingTasks())
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
     def testInternalMergeAttributeContainers(self):
         """Tests the _MergeAttributeContainers function."""
         # pylint: disable=protected-access
@@ -796,6 +897,69 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
             finally:
                 storage_writer.Close()
+
+    def _MergeTaskStorageWithInvalidTaskStorage(self, task_storage_data):
+        """Merges an invalid task storage with the _MergeTaskStorage function.
+
+        Args:
+          task_storage_data (bytes): data of the invalid task storage file.
+        """
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            task = test_engine._task_manager.CreateTask(session.identifier)
+            test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(
+                task.identifier
+            )
+
+            task_storage_path = test_engine._GetProcessedStorageFilePath(task)
+            with open(task_storage_path, "wb") as file_object:
+                file_object.write(task_storage_data)
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                test_engine._MergeTaskStorage(storage_writer, session.identifier)
+            finally:
+                storage_writer.Close()
+
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
+            self.assertFalse(test_engine._task_manager.HasPendingTasks())
+
+            self.assertFalse(os.path.exists(task_storage_path))
+
+            merge_task_storage_path = test_engine._GetMergeTaskStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            self.assertFalse(os.path.exists(merge_task_storage_path))
+
+            # Stopping the task storage without abort fails if a task storage file
+            # was left behind.
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
+    def testInternalMergeTaskStorageWithEmptyTaskStorage(self):
+        """Tests the _MergeTaskStorage function with an empty task storage."""
+        self._MergeTaskStorageWithInvalidTaskStorage(b"")
+
+    def testInternalMergeTaskStorageWithNonSQLiteTaskStorage(self):
+        """Tests the _MergeTaskStorage function with a non-SQLite task storage."""
+        self._MergeTaskStorageWithInvalidTaskStorage(
+            b"This is not a SQLite database file.\n" * 4
+        )
 
     def testInternalProcessEventSourcesWithFailedTask(self):
         """Tests the _ProcessEventSources function with a failed task."""
@@ -926,6 +1090,52 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             test_engine._processing_status.error_path_specs, [failed_path_spec]
         )
+
+    def testInternalProcessEventSourcesWithoutPathSpecification(self):
+        """Tests the _ProcessEventSources function without a path specification."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                # An event source without a path specification causes the creation
+                # of the task to fail, which is handled by the catch all.
+                event_source = event_sources.EventSource()
+                storage_writer.AddAttributeContainer(event_source)
+
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                extraction_warnings = list(
+                    storage_writer.GetAttributeContainers("extraction_warning")
+                )
+
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
+        self.assertEqual(len(extraction_warnings), 1)
+        self.assertIsNone(extraction_warnings[0].path_spec)
+        self.assertTrue(
+            extraction_warnings[0].message.startswith(
+                "unable to process path specification with error: "
+            )
+        )
+        self.assertEqual(test_engine._processing_status.error_path_specs, [])
 
     def testInternalUpdateProcessingStatus(self):
         """Tests the _UpdateProcessingStatus function."""
@@ -1992,6 +2202,72 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             },
             0,
         )
+
+    def testProcessSourceMultiWithUnexpectedError(self):
+        """Tests the ProcessSourceMulti function with an unexpected error."""
+        # pylint: disable=protected-access
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        session = sessions.Session()
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.artifact_definitions_path = test_artifacts_path
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            number_of_worker_processes=1
+        )
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        stop_calls = []
+        stop_extraction_processes = test_engine._StopExtractionProcesses
+
+        def _StopExtractionProcesses(abort=False):
+            stop_calls.append(abort)
+            stop_extraction_processes(abort=abort)
+
+        def _RaiseRuntimeError(*unused_args, **unused_kwargs):
+            raise RuntimeError("Unable to process source.")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+
+            try:
+                with (
+                    _PatchAttribute(
+                        test_engine, "_StartWorkerProcess", lambda unused_name: None
+                    ),
+                    _PatchAttribute(test_engine, "_ProcessSource", _RaiseRuntimeError),
+                    _PatchAttribute(
+                        test_engine,
+                        "_StopExtractionProcesses",
+                        _StopExtractionProcesses,
+                    ),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        test_engine.ProcessSourceMulti(
+                            storage_writer,
+                            session.identifier,
+                            configuration,
+                            [],
+                            [],
+                            storage_file_path=os.path.join(
+                                temp_directory, "storage.plaso"
+                            ),
+                        )
+
+            finally:
+                storage_writer.Close()
+                # Make sure the task queue thread stops if the test fails.
+                test_engine._task_queue.Close(abort=True)
+
+            # The task storage was removed.
+            self.assertEqual(os.listdir(temp_directory), [])
+
+        self.assertEqual(stop_calls, [True])
 
     def testProcessSourceMultiEdgeCases(self):
         """Tests ProcessSourceMulti config errors, profilers, and abort paths."""
