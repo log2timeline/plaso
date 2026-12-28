@@ -5,8 +5,8 @@ import codecs
 import datetime
 import locale
 import sys
-import time
 import textwrap
+import time
 
 import pytz
 
@@ -370,36 +370,6 @@ class CLITool:
 
         table_view.Write(self._output_writer)
 
-    def ParseNumericOption(self, options, name, base=10, default_value=None):
-        """Parses a numeric option.
-
-        If the option is not set the default value is returned.
-
-        Args:
-          options (argparse.Namespace): command line arguments.
-          name (str): name of the numeric option.
-          base (Optional[int]): base of the numeric value.
-          default_value (Optional[object]): default value.
-
-        Returns:
-          int: numeric value.
-
-        Raises:
-          BadConfigOption: if the options are invalid.
-        """
-        numeric_value = getattr(options, name, None)
-        if not numeric_value:
-            return default_value
-
-        try:
-            return int(numeric_value, base)
-
-        except (TypeError, ValueError):
-            name = name.replace("_", " ")
-            raise errors.BadConfigOption(
-                f"Unsupported numeric value {name:s}: {numeric_value!s}."
-            )
-
     def ParseStringOption(self, options, argument_name, default_value=None):
         """Parses a string command line argument.
 
@@ -485,6 +455,10 @@ class CLIOutputWriter:
         super().__init__()
         self._encoding = encoding
 
+    def Flush(self):
+        """Flushes buffered data to the output."""
+        return
+
     @abc.abstractmethod
     def Write(self, string):
         """Writes a string to the output.
@@ -565,7 +539,7 @@ class StdinInputReader(FileObjectInputReader):
 class FileObjectOutputWriter(CLIOutputWriter):
     """File object command line interface output writer.
 
-    This output writer relies on the file-like object having a write method.
+    This output writer relies on the file-like object having flush and write methods.
     """
 
     def __init__(self, file_object, encoding="utf-8"):
@@ -578,6 +552,10 @@ class FileObjectOutputWriter(CLIOutputWriter):
         super().__init__(encoding=encoding)
         self._errors = "strict"
         self._file_object = file_object
+
+    def Flush(self):
+        """Flushes buffered data to the output."""
+        self._file_object.flush()
 
     def Write(self, string):
         """Writes a string to the output.
@@ -613,6 +591,10 @@ class StdoutOutputWriter(FileObjectOutputWriter):
           encoding (Optional[str]): output encoding.
         """
         super().__init__(sys.stdout, encoding=encoding)
+
+    def Flush(self):
+        """Flushes buffered data to the output."""
+        sys.stdout.flush()
 
     def Write(self, string):
         """Writes a string to the output.

@@ -1,5 +1,7 @@
 """Text parser plugin for bash history files."""
 
+import re
+
 import pyparsing
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -39,7 +41,9 @@ class BashHistoryTextPlugin(interface.TextPluginWithLineContinuation):
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
-    _TIMESTAMP_LINE = pyparsing.Regex(r"#(?P<timestamp>[1-9][0-9]{8,9})\n")
+    _TIMESTAMP_LINE = pyparsing.Regex(
+        r"^#(?P<timestamp>[1-9][0-9]{8,9})\n", flags=re.MULTILINE
+    )
 
     _COMMAND_LINE = pyparsing.restOfLine().set_results_name("command") + _END_OF_LINE
 
@@ -54,7 +58,7 @@ class BashHistoryTextPlugin(interface.TextPluginWithLineContinuation):
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
-        self._command_lines = None
+        self._command_lines = []
         self._event_data = None
 
     def _ParseFinalize(self, parser_mediator):
