@@ -27,7 +27,6 @@ from plaso.containers import events
 from plaso.lib import dtfabric_helper
 from plaso.lib import errors
 from plaso.parsers import interface
-from plaso.parsers import logger
 from plaso.parsers import manager
 
 # TODO: RFC pending types: resolution, dateTime, rangeOfInteger.
@@ -169,11 +168,15 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         if not values:
             return default_value
 
-        for index, value in enumerate(values):
+        formatted_values = []
+        for value in values:
+            if not isinstance(value, str):
+                value = str(value)
             if "," in value:
-                values[index] = f'"{value:s}"'
+                value = f'"{value:s}"'
+            formatted_values.append(value)
 
-        return ", ".join(values)
+        return ", ".join(formatted_values)
 
     def _ParseAttribute(self, file_object):
         """Parses a CUPS IPP attribute from a file-like object.
@@ -214,10 +217,21 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             value = self._ParseDateTimeValue(attribute.value_data, file_offset)
 
         elif attribute.tag_value in self._STRING_WITHOUT_LANGUAGE_VALUES:
-            value = attribute.value_data.decode(self._last_charset_attribute)
+            try:
+                value = attribute.value_data.decode(self._last_charset_attribute)
+            except (LookupError, UnicodeDecodeError) as exception:
+                raise errors.ParseError(
+                    f"Unable to decode attribute value with charset: "
+                    f"{self._last_charset_attribute:s} with error: {exception!s}"
+                )
 
         elif attribute.tag_value in self._ASCII_STRING_VALUES:
-            value = attribute.value_data.decode("ascii")
+            try:
+                value = attribute.value_data.decode("ascii")
+            except UnicodeDecodeError as exception:
+                raise errors.ParseError(
+                    f"Unable to decode ASCII attribute value with error: {exception!s}"
+                )
 
             if attribute.tag_value == self._TAG_VALUE_CHARSET:
                 self._last_charset_attribute = value
@@ -352,13 +366,14 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                 f"Unable to parse integer value with error: {exception!s}"
             )
 
-    def _ParseHeader(self, parser_mediator, file_object):
+    def _ParseHeader(self, file_object):
         """Parses a CUPS IPP header from a file-like object.
 
         Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers
-              and other components, such as storage and dfVFS.
           file_object (dfvfs.FileIO): file-like object.
+
+        Returns:
+          cups_ipp_header: header.
 
         Raises:
           WrongParser: when the header cannot be parsed.
@@ -378,14 +393,7 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                 f"[{self.NAME:s}] Unsupported format version {format_version:s}."
             )
 
-        if header.operation_identifier != 5:
-            # TODO: generate ExtractionWarning instead of printing debug output.
-            display_name = parser_mediator.GetDisplayName()
-            logger.debug(
-                f"[{self.NAME:s}] Non-standard operation identifier: "
-                f"0x{header.operation_identifier:08x} in file header "
-                f"of: {display_name:s}."
-            )
+        return header
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a CUPS IPP file-like object.
@@ -400,10 +408,11 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         """
         self._last_charset_attribute = "ascii"
 
-        self._ParseHeader(parser_mediator, file_object)
+        header = self._ParseHeader(file_object)
 
         cupp_ipp_values = {}
         is_first_attribute_group = True
+        warning_message = None
 
         try:
             for name, value in self._ParseAttributesGroup(file_object):
@@ -423,6 +432,15 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             if is_first_attribute_group:
                 raise errors.WrongParser(warning_message)
 
+        # The operation identifier is checked after the attribute group has been
+        # parsed to prevent warnings for files that are not CUPS IPP files.
+        if header.operation_identifier != 5:
+            parser_mediator.ProduceWarning(
+                f"non-standard operation identifier: "
+                f"0x{header.operation_identifier:08x} in file header"
+            )
+
+        if warning_message:
             parser_mediator.ProduceWarning(warning_message)
             return
 
@@ -444,29 +462,43 @@ class CupsIppParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
         # CUPS IPP version 1.1 date and time values
 
-        event_data.creation_time = cupp_ipp_values.get("date-time-at-creation", None)
-        event_data.end_time = cupp_ipp_values.get("date-time-at-completed")
-        event_data.start_time = cupp_ipp_values.get("date-time-at-processing")
+        creation_times = cupp_ipp_values.get("date-time-at-creation")
+        if creation_times and isinstance(
+            creation_times[0], dfdatetime_rfc2579_date_time.RFC2579DateTime
+        ):
+            event_data.creation_time = creation_times[0]
+
+        end_times = cupp_ipp_values.get("date-time-at-completed")
+        if end_times and isinstance(
+            end_times[0], dfdatetime_rfc2579_date_time.RFC2579DateTime
+        ):
+            event_data.end_time = end_times[0]
+
+        start_times = cupp_ipp_values.get("date-time-at-processing")
+        if start_times and isinstance(
+            start_times[0], dfdatetime_rfc2579_date_time.RFC2579DateTime
+        ):
+            event_data.start_time = start_times[0]
 
         # CUPS IPP version 1.0 date and time values
 
         if not event_data.creation_time:
             timestamp = cupp_ipp_values.get("time-at-creation", [])
-            if timestamp:
+            if timestamp and isinstance(timestamp[0], int):
                 event_data.creation_time = dfdatetime_posix_time.PosixTime(
                     timestamp=timestamp[0]
                 )
 
         if not event_data.end_time:
             timestamp = cupp_ipp_values.get("time-at-completed", [])
-            if timestamp:
+            if timestamp and isinstance(timestamp[0], int):
                 event_data.end_time = dfdatetime_posix_time.PosixTime(
                     timestamp=timestamp[0]
                 )
 
         if not event_data.start_time:
             timestamp = cupp_ipp_values.get("time-at-processing", [])
-            if timestamp:
+            if timestamp and isinstance(timestamp[0], int):
                 event_data.start_time = dfdatetime_posix_time.PosixTime(
                     timestamp=timestamp[0]
                 )

@@ -35,6 +35,41 @@ class WindowsResourceFileHelperTest(shared_test_lib.BaseTestCase):
         expected_message_string = "User {0:s} logged in from host {1:s}"
         self.assertEqual(message_string, expected_message_string)
 
+        # Verify trailing '!', 's', and escaped parameter placeholders '%%1053'.
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("Alert %1!"),
+            "Alert {0:s}!",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("%1s remaining"),
+            "{0:s}s remaining",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("Reason: %%1053 for %1"),
+            r"Reason: \%1053 for {0:s}",
+        )
+        # Escaped percent before whitespace, text, and end-of-string specifiers.
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%% of %1"),
+            r"100\% of {0:s}",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%. Done"),
+            r"100\%. Done",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%n"),
+            r"100\%n",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%b"),
+            r"100\%b",
+        )
+        self.assertEqual(
+            test_helper.FormatMessageStringInPEP3101("100%%0 remaining"),
+            r"100\%0 remaining",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
