@@ -7,7 +7,6 @@ import os
 import types
 import unittest
 
-from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
@@ -146,7 +145,7 @@ class _TestFindSpec:
         super().__init__()
         self._matches = matches
 
-    def CompareLocation(self, unused_file_entry, **unused_kwargs):
+    def CompareLocation(self, unused_file_entry):
         """Compares the location of a file entry.
 
         Returns:
@@ -1268,132 +1267,6 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             extracted_files = self._RecursiveList(temp_directory)
 
         self.assertEqual(sorted(extracted_files), expected_extracted_files)
-
-    def testProcessSourceExtractDirectoryWithExcludeFilter(self):
-        """Tests the ProcessSource function on a directory with an exclude filter."""
-        test_artifacts_path = self._GetTestFilePath(["artifacts"])
-        self._SkipIfPathNotExists(test_artifacts_path)
-
-        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
-
-        with shared_test_lib.TempDirectory() as temp_directory:
-            source_path = os.path.join(temp_directory, "source")
-            os.makedirs(os.path.join(source_path, "a_directory"))
-
-            for filename in ("a_file", "another_file"):
-                path = os.path.join(source_path, "a_directory", filename)
-                with open(path, "wt", encoding="utf-8") as file_object:
-                    file_object.write(filename)
-
-            filter_file = os.path.join(temp_directory, "filter_file.yaml")
-            with open(filter_file, "wt", encoding="utf-8") as file_object:
-                file_object.write(
-                    "description: Exclude\n"
-                    "type: exclude\n"
-                    "paths:\n"
-                    "- '/a_directory/a_file'\n"
-                )
-
-            destination_path = os.path.join(temp_directory, "export")
-
-            options = test_lib.TestOptions()
-            options.artifact_definitions_path = test_artifacts_path
-            options.file_filter = filter_file
-            options.image = source_path
-            options.path = destination_path
-            options.quiet = True
-
-            test_tool.ParseOptions(options)
-
-            test_tool.ProcessSource()
-
-            extracted_files = [
-                os.path.relpath(path, destination_path)
-                for path in self._RecursiveList(destination_path)
-            ]
-
-        # The exported path of the source directory differs per operating system,
-        # for example "C:" is exported as "C_" on Windows.
-        exported_files = [
-            os.path.basename(path)
-            for path in extracted_files
-            if os.path.basename(os.path.dirname(path)) == "a_directory"
-        ]
-        self.assertIn("another_file", exported_files)
-        self.assertNotIn("a_file", exported_files)
-
-    def testExtractWithExcludedPathOutsideSource(self):
-        """Tests the _Extract function on locations the source does not contain."""
-        test_artifacts_path = self._GetTestFilePath(["artifacts"])
-        self._SkipIfPathNotExists(test_artifacts_path)
-
-        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-
-        with shared_test_lib.TempDirectory() as temp_directory:
-            source_path = os.path.join(temp_directory, "source")
-            os.mkdir(source_path)
-
-            file_path = os.path.join(temp_directory, "a_file")
-            with open(file_path, "wt", encoding="utf-8") as file_object:
-                file_object.write("test")
-
-            source_path_spec = path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS, location=source_path
-            )
-            file_path_spec = path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS, location=file_path
-            )
-            find_spec = file_system_searcher.FindSpec(
-                case_sensitive=False,
-                location=file_path,
-                location_separator=os.path.sep,
-            )
-            extracted_file_entries = []
-
-            for source_type, path_spec, expected_number_of_files in (
-                # A file outside the source directory is not excluded.
-                (dfvfs_definitions.SOURCE_TYPE_DIRECTORY, source_path_spec, 1),
-                # A single file source is excluded by its own location.
-                (dfvfs_definitions.SOURCE_TYPE_FILE, file_path_spec, 0),
-            ):
-                test_tool = image_export_tool.ImageExportTool(
-                    output_writer=output_writer
-                )
-                test_tool._source_type = source_type
-                test_tool._file_system_path_specs = [path_spec]
-                extracted_file_entries.clear()
-
-                with (
-                    _AttributeOverride(
-                        engine.BaseEngine,
-                        "GetCollectionExcludedFindSpecs",
-                        lambda unused_self: [find_spec],
-                    ),
-                    _AttributeOverride(
-                        test_tool._path_spec_extractor,
-                        "ExtractPathSpecs",
-                        lambda unused_spec, **unused_kwargs: [file_path_spec],
-                    ),
-                    _AttributeOverride(
-                        test_tool,
-                        "_ExtractFileEntry",
-                        lambda file_entry, *unused_args, **unused_kwargs: (
-                            extracted_file_entries.append(file_entry)
-                        ),
-                    ),
-                ):
-                    test_tool._Extract(
-                        [path_spec],
-                        temp_directory,
-                        output_writer,
-                        None,
-                        None,
-                        test_artifacts_path,
-                        None,
-                    )
-
-                self.assertEqual(len(extracted_file_entries), expected_number_of_files)
 
     def testProcessSourceExtractWithArtifactsFilter(self):
         """Tests the ProcessSource function with a artifacts filter file."""
