@@ -456,6 +456,9 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             test_process._ProcessTask(task)
 
             self.assertEqual(test_process._number_of_consumed_sources, 2)
+            self.assertEqual(test_process._number_of_local_sources, 1)
+            self.assertEqual(task.number_of_local_sources, 1)
+            self.assertEqual(test_process._GetStatus()["number_of_produced_sources"], 6)
             self.assertIsNone(
                 test_process._extraction_worker.PopLocalDirectoryPathSpec()
             )
@@ -467,6 +470,9 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
                 storage_file_path
             )
             try:
+                stored_task = storage_reader.GetAttributeContainerByIndex("task", 0)
+                self.assertEqual(stored_task.number_of_local_sources, 1)
+
                 event_source_locations = sorted(
                     event_source.path_spec.location
                     for event_source in storage_reader.GetAttributeContainers(

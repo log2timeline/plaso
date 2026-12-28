@@ -61,6 +61,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         self._extraction_worker = None
         self._file_system_cache = []
         self._number_of_consumed_sources = 0
+        self._number_of_local_sources = 0
         self._parser_mediator = None
         self._registry_find_specs = registry_find_specs
         self._resolver_context = None
@@ -147,6 +148,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             )
             number_of_produced_sources = (
                 self._parser_mediator.number_of_produced_event_sources
+                + self._number_of_local_sources
             )
         else:
             number_of_produced_event_data = None
@@ -397,6 +399,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             task_identifier=task.identifier,
         )
         try:
+            number_of_local_directories = 0
             try:
                 task_storage_writer.AddAttributeContainer(task)
 
@@ -414,7 +417,6 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 # requiring a separate task. This is not done when a task is retried, so
                 # that a sub directory that causes the worker to fail does not cause the
                 # other sub directories to fail as well.
-                number_of_local_directories = 0
                 while (
                     not self._abort
                     and not task.number_of_retries
@@ -439,6 +441,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                         continue
 
                     self._number_of_consumed_sources += 1
+                    self._number_of_local_sources += 1
                     number_of_local_directories += 1
 
                 # Sub directories that were not processed are produced as event
@@ -449,6 +452,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
             finally:
                 task.aborted = self._abort
+                task.number_of_local_sources = number_of_local_directories
                 try:
                     task_identifier = task.GetIdentifier()
                     if (

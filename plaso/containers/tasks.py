@@ -28,6 +28,9 @@ class Task(interface.AttributeContainer):
           processed as number of milliseconds since January 1, 1970, 00:00:00 UTC.
       merge_priority (int): priority used for the task storage file merge, where
           a lower value indicates a higher priority to merge.
+      number_of_local_sources (int): number of event sources that were processed
+          locally by the worker as part of the task without being produced as
+          event source containers.
       number_of_retries (int): number of retry tasks that were created for the original
           task before this one, where 0 indicates the original task.
       path_specs (list[dfvfs.PathSpec]): path specifications to process.
@@ -48,6 +51,7 @@ class Task(interface.AttributeContainer):
         "identifier": "str",
         "last_processing_time": "int",
         "merge_priority": "int",
+        "number_of_local_sources": "int",
         "number_of_retries": "int",
         "path_specs": "List[dfvfs.PathSpec]",
         "session_identifier": "str",
@@ -71,6 +75,7 @@ class Task(interface.AttributeContainer):
         self.identifier = uuid.uuid4().hex
         self.last_processing_time = None
         self.merge_priority = None
+        self.number_of_local_sources = 0
         self.number_of_retries = 0
         self.path_specs = []
         self.session_identifier = session_identifier
