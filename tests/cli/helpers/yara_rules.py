@@ -4,13 +4,19 @@
 import sys
 import unittest
 
+try:
+    import yara
+    from plaso.cli.helpers import yara_rules
+except ModuleNotFoundError:
+    yara = None
+
 from plaso.cli import tools
-from plaso.cli.helpers import yara_rules
 from plaso.lib import errors
 
 from tests.cli import test_lib as cli_test_lib
 
 
+@unittest.skipIf(yara is None, "missing yara support")
 class YaraRulesArgumentsHelperTest(cli_test_lib.CLIToolTestCase):
     """Tests for the YARA rules CLI arguments helper."""
 
