@@ -11,8 +11,8 @@ See additional details here:
   https://plaso.readthedocs.io/en/latest/sources/user/Creating-a-timeline.html#using-psteal
 """
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 import sys
 
@@ -100,9 +100,19 @@ def Main():
         logging.warning("Aborted by user.")
         return 1
 
-    except errors.SourceScannerError as exception:
+    except (
+        OSError,
+        RuntimeError,
+        errors.BadConfigOption,
+        errors.SourceScannerError,
+    ) as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
+
+    finally:
+        tool.Close()
 
     return 0
 

@@ -46,6 +46,7 @@ class ArtifactFiltersArgumentsHelper(interface.ArgumentsHelper):
 
         argument_group.add_argument(
             "--artifact_filters_file",
+            "--artifact-filters-file",
             "--artifact-filters_file",
             dest="artifact_filters_file",
             type=str,
@@ -96,7 +97,12 @@ class ArtifactFiltersArgumentsHelper(interface.ArgumentsHelper):
                 "Please do not specify both artifact definitions and legacy filters."
             )
 
-        if artifact_filters_file and os.path.isfile(artifact_filters_file):
+        if artifact_filters_file:
+            if not os.path.isfile(artifact_filters_file):
+                raise errors.BadConfigOption(
+                    f"No such artifact filters file: {artifact_filters_file:s}"
+                )
+
             with open(artifact_filters_file, "r", encoding="utf-8") as file_object:
                 file_content = file_object.read()
                 artifact_filters = file_content.splitlines()

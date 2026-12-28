@@ -19,7 +19,7 @@ from plaso.serializer import json_serializer
 from plaso.storage import logger
 
 
-class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithReadCache):
+class BaseRedisAttributeContainerStore(interface.AttributeContainerStore):
     """Redis-based attribute container store.
 
     Attribute containers are stored as Redis hashes. All keys are prefixed with
@@ -41,12 +41,30 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         self._json_serializer = (
             containers_json_serializer.AttributeContainerJSONSerializer
         )
+        self._owns_redis_client = False
+        self._read_only = False
         self._redis_client = None
         self._session_identifier = None
         self._task_identifier = None
 
         self.format_version = self._FORMAT_VERSION
         self.serialization_format = definitions.SERIALIZER_FORMAT_JSON
+
+    def _GetAttributeContainerNextSequenceNumber(self, container_type):
+        """Retrieves the next sequence number of an attribute container.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          int: next sequence number.
+        """
+        lookup_type = container_type.lower()
+        if lookup_type not in self._attribute_container_sequence_numbers:
+            self._attribute_container_sequence_numbers[lookup_type] = (
+                self.GetNumberOfAttributeContainers(container_type)
+            )
+        return super()._GetAttributeContainerNextSequenceNumber(container_type)
 
     def _GetRedisHashName(self, container_type):
         """Retrieves the Redis hash name of the attribute container type.
@@ -79,6 +97,9 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         """
         if not self._redis_client:
             raise OSError("Unable to write, client not connected.")
+
+        if self._read_only:
+            raise OSError("Unable to write, store is read-only.")
 
     @classmethod
     def _SetClientName(cls, redis_client, name):
@@ -175,8 +196,6 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
 
         self._redis_client.hsetnx(redis_hash_name, redis_key, json_string)
 
-        self._CacheAttributeContainerByIndex(container, next_sequence_number - 1)
-
     def _WriteStorageMetadata(self):
         """Writes the storage metadata."""
         metadata = {
@@ -197,7 +216,18 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         if not self._redis_client:
             raise OSError("Store already closed.")
 
+        if self._owns_redis_client:
+            close_method = getattr(self._redis_client, "close", None)
+            if close_method:
+                close_method()
+            connection_pool = getattr(self._redis_client, "connection_pool", None)
+            if connection_pool:
+                connection_pool.disconnect()
+
+        self._owns_redis_client = False
+        self._read_only = False
         self._redis_client = None
+        self._attribute_container_sequence_numbers.clear()
 
     def GetAttributeContainerByIdentifier(self, container_type, identifier):
         """Retrieves a specific type of container with a specific identifier.
@@ -209,6 +239,8 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         Returns:
           AttributeContainer: attribute container or None if not available.
         """
+        self._RaiseIfNotReadable()
+
         redis_hash_name = self._GetRedisHashName(container_type)
         redis_key = identifier.CopyToString()
 
@@ -232,6 +264,8 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         Returns:
           AttributeContainer: attribute container or None if not available.
         """
+        self._RaiseIfNotReadable()
+
         identifier = containers_interface.AttributeContainerIdentifier(
             name=container_type, sequence_number=index + 1
         )
@@ -260,19 +294,28 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         Yields:
           AttributeContainer: attribute container.
         """
+        self._RaiseIfNotReadable()
+
         redis_hash_name = self._GetRedisHashName(container_type)
 
+        filter_ast = None
         if filter_expression:
-            expression_ast = ast.parse(filter_expression, mode="eval")
-            filter_expression = compile(expression_ast, "<string>", mode="eval")
+            filter_ast = ast.parse(filter_expression, mode="eval").body
 
+        seen_keys = set()
         for redis_key, json_string in self._redis_client.hscan_iter(redis_hash_name):
+            key = (
+                redis_key.decode("utf-8") if isinstance(redis_key, bytes) else redis_key
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+
             json_dict = json.loads(json_string)
 
             container = self._json_serializer.ConvertJSONToAttributeContainer(json_dict)
             # TODO: map filter expression to Redis native filter.
-            if container.MatchesExpression(filter_expression):
-                key = redis_key.decode("utf8")
+            if container.MatchesExpression(filter_ast):
                 identifier = containers_interface.AttributeContainerIdentifier()
                 identifier.CopyFromString(key)
 
@@ -288,6 +331,8 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         Returns:
           int: the number of containers of a specified type.
         """
+        self._RaiseIfNotReadable()
+
         redis_hash_name = self._GetRedisHashName(container_type)
         return self._redis_client.hlen(redis_hash_name)
 
@@ -301,11 +346,12 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
           bool: True if the store contains the specified type of attribute
               containers.
         """
-        return self._attribute_container_sequence_numbers[container_type] > 0
+        return self.GetNumberOfAttributeContainers(container_type) > 0
 
     # pylint: disable=arguments-differ
     def Open(
         self,
+        read_only=False,
         redis_client=None,
         session_identifier=None,
         task_identifier=None,
@@ -315,6 +361,8 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         """Opens the store.
 
         Args:
+          read_only (Optional[bool]): True if the store should be opened in
+              read-only mode.
           redis_client (Optional[Redis]): Redis client to query. If specified, no
               new client will be created. If no client is specified a new client
               will be opened connected to the Redis instance specified by 'url'.
@@ -331,12 +379,16 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         if self._redis_client:
             raise OSError("Redis client already connected")
 
+        owns_redis_client = False
         if not redis_client:
             if not url:
                 url = self.DEFAULT_REDIS_URL
 
             redis_client = redis.from_url(url=url, socket_timeout=60)
+            owns_redis_client = True
 
+        self._owns_redis_client = owns_redis_client
+        self._read_only = read_only
         self._redis_client = redis_client
 
         self._session_identifier = session_identifier or str(uuid.uuid4())
@@ -345,9 +397,10 @@ class BaseRedisAttributeContainerStore(interface.AttributeContainerStoreWithRead
         client_name = self._GetRedisHashName("")
         self._SetClientName(self._redis_client, client_name)
 
-        metadata_key = self._GetRedisHashName("metadata")
-        if not self._redis_client.exists(metadata_key):
-            self._WriteStorageMetadata()
+        if not self._read_only:
+            metadata_key = self._GetRedisHashName("metadata")
+            if not self._redis_client.exists(metadata_key):
+                self._WriteStorageMetadata()
 
 
 class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
@@ -390,7 +443,11 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
             self._serializers_profiler.StartTiming(container_type)
 
         try:
-            serialized_string = serialized_data.decode("utf-8")
+            serialized_string = (
+                serialized_data.decode("utf-8")
+                if isinstance(serialized_data, bytes)
+                else serialized_data
+            )
             attribute_container = self._serializer.ReadSerialized(serialized_string)
 
         except UnicodeDecodeError as exception:
@@ -441,6 +498,39 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
 
         return attribute_container_data
 
+    def _WriteExistingAttributeContainer(self, container):
+        """Writes an existing attribute container to the store.
+
+        Args:
+          container (AttributeContainer): attribute container.
+        """
+        schema = self._GetAttributeContainerSchema(container.CONTAINER_TYPE)
+        if schema and container.CONTAINER_TYPE != self._CONTAINER_TYPE_EVENT_DATA:
+            super()._WriteExistingAttributeContainer(container)
+            return
+
+        identifier = container.GetIdentifier()
+        redis_hash_name = self._GetRedisHashName(container.CONTAINER_TYPE)
+        redis_key = identifier.CopyToString()
+
+        event_data_stream_identifier = None
+        if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA:
+            event_data_stream_identifier = container.GetEventDataStreamIdentifier()
+            if event_data_stream_identifier:
+                setattr(
+                    container,
+                    "_event_data_stream_identifier",
+                    event_data_stream_identifier.sequence_number,
+                )
+
+        try:
+            serialized_data = self._SerializeAttributeContainer(container)
+        finally:
+            if event_data_stream_identifier is not None:
+                container.SetEventDataStreamIdentifier(event_data_stream_identifier)
+
+        self._redis_client.hset(redis_hash_name, key=redis_key, value=serialized_data)
+
     def _WriteNewAttributeContainer(self, container):
         """Writes a new attribute container to the store.
 
@@ -448,21 +538,10 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
           container (AttributeContainer): attribute container.
         """
         schema = self._GetAttributeContainerSchema(container.CONTAINER_TYPE)
-        if schema:
+        if schema and container.CONTAINER_TYPE != self._CONTAINER_TYPE_EVENT_DATA:
             super()._WriteNewAttributeContainer(container)
         else:
-            next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
-                container.CONTAINER_TYPE
-            )
-
-            identifier = containers_interface.AttributeContainerIdentifier(
-                name=container.CONTAINER_TYPE, sequence_number=next_sequence_number
-            )
-            container.SetIdentifier(identifier)
-
-            redis_hash_name = self._GetRedisHashName(container.CONTAINER_TYPE)
-            redis_key = identifier.CopyToString()
-
+            event_data_stream_identifier = None
             if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA:
                 event_data_stream_identifier = container.GetEventDataStreamIdentifier()
                 if event_data_stream_identifier:
@@ -472,7 +551,22 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
                         event_data_stream_identifier.sequence_number,
                     )
 
-            serialized_data = self._SerializeAttributeContainer(container)
+            try:
+                serialized_data = self._SerializeAttributeContainer(container)
+            finally:
+                if event_data_stream_identifier is not None:
+                    container.SetEventDataStreamIdentifier(event_data_stream_identifier)
+
+            next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
+                container.CONTAINER_TYPE
+            )
+            identifier = containers_interface.AttributeContainerIdentifier(
+                name=container.CONTAINER_TYPE, sequence_number=next_sequence_number
+            )
+            container.SetIdentifier(identifier)
+
+            redis_hash_name = self._GetRedisHashName(container.CONTAINER_TYPE)
+            redis_key = identifier.CopyToString()
             self._redis_client.hsetnx(redis_hash_name, redis_key, serialized_data)
 
         if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT:
@@ -481,25 +575,23 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
             identifier = container.GetIdentifier()
             redis_key = identifier.CopyToString()
 
-            self._redis_client.zincrby(index_name, container.timestamp, redis_key)
+            self._redis_client.zadd(index_name, {redis_key: container.timestamp})
 
-    def GetAttributeContainerByIndex(self, container_type, index):
-        """Retrieves a specific attribute container.
+    def GetAttributeContainerByIdentifier(self, container_type, identifier):
+        """Retrieves a specific type of container with a specific identifier.
 
         Args:
-          container_type (str): attribute container type.
-          index (int): attribute container index.
+          container_type (str): container type.
+          identifier (AttributeContainerIdentifier): attribute container identifier.
 
         Returns:
           AttributeContainer: attribute container or None if not available.
         """
-        schema = self._GetAttributeContainerSchema(container_type)
-        if schema:
-            return super().GetAttributeContainerByIndex(container_type, index)
+        self._RaiseIfNotReadable()
 
-        identifier = containers_interface.AttributeContainerIdentifier(
-            name=container_type, sequence_number=index + 1
-        )
+        schema = self._GetAttributeContainerSchema(container_type)
+        if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
+            return super().GetAttributeContainerByIdentifier(container_type, identifier)
 
         redis_hash_name = self._GetRedisHashName(container_type)
         redis_key = identifier.CopyToString()
@@ -512,17 +604,40 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
         container.SetIdentifier(identifier)
 
         if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA:
-            identifier = getattr(container, "_event_data_stream_identifier", None)
-            if identifier:
+            stream_sequence_number = getattr(
+                container, "_event_data_stream_identifier", None
+            )
+            if stream_sequence_number:
                 event_data_stream_identifier = (
                     containers_interface.AttributeContainerIdentifier(
                         name=self._CONTAINER_TYPE_EVENT_DATA_STREAM,
-                        sequence_number=identifier,
+                        sequence_number=stream_sequence_number,
                     )
                 )
                 container.SetEventDataStreamIdentifier(event_data_stream_identifier)
 
         return container
+
+    def GetAttributeContainerByIndex(self, container_type, index):
+        """Retrieves a specific attribute container.
+
+        Args:
+          container_type (str): attribute container type.
+          index (int): attribute container index.
+
+        Returns:
+          AttributeContainer: attribute container or None if not available.
+        """
+        self._RaiseIfNotReadable()
+
+        schema = self._GetAttributeContainerSchema(container_type)
+        if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
+            return super().GetAttributeContainerByIndex(container_type, index)
+
+        identifier = containers_interface.AttributeContainerIdentifier(
+            name=container_type, sequence_number=index + 1
+        )
+        return self.GetAttributeContainerByIdentifier(container_type, identifier)
 
     def GetAttributeContainers(self, container_type, filter_expression=None):
         """Retrieves a specific type of attribute containers.
@@ -535,33 +650,49 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
         Yields:
           AttributeContainer: attribute container.
         """
+        self._RaiseIfNotReadable()
+
         schema = self._GetAttributeContainerSchema(container_type)
-        if schema:
+        if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
             yield from super().GetAttributeContainers(
                 container_type, filter_expression=filter_expression
             )
         else:
+            filter_ast = None
+            if filter_expression:
+                filter_ast = ast.parse(filter_expression, mode="eval").body
+
             redis_hash_name = self._GetRedisHashName(container_type)
+            seen_keys = set()
             for redis_key, serialized_data in self._redis_client.hscan_iter(
                 redis_hash_name
             ):
+                decoded_key = (
+                    redis_key.decode("utf-8")
+                    if isinstance(redis_key, bytes)
+                    else redis_key
+                )
+                if decoded_key in seen_keys:
+                    continue
+                seen_keys.add(decoded_key)
+
                 container = self._DeserializeAttributeContainer(
                     container_type, serialized_data
                 )
 
-                redis_key = redis_key.decode("utf-8")
                 identifier = containers_interface.AttributeContainerIdentifier()
-                identifier.CopyFromString(redis_key)
+                identifier.CopyFromString(decoded_key)
+                container.SetIdentifier(identifier)
 
                 if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA:
-                    identifier = getattr(
+                    stream_sequence_number = getattr(
                         container, "_event_data_stream_identifier", None
                     )
-                    if identifier:
+                    if stream_sequence_number:
                         event_data_stream_identifier = (
                             containers_interface.AttributeContainerIdentifier(
                                 name=self._CONTAINER_TYPE_EVENT_DATA_STREAM,
-                                sequence_number=identifier,
+                                sequence_number=stream_sequence_number,
                             )
                         )
                         container.SetEventDataStreamIdentifier(
@@ -569,7 +700,7 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
                         )
 
                 # TODO: map filter expression to Redis native filter.
-                if container.MatchesExpression(filter_expression):
+                if container.MatchesExpression(filter_ast):
                     yield container
 
     def GetSortedEvents(self, time_range=None):
@@ -585,18 +716,45 @@ class RedisAttributeContainerStore(BaseRedisAttributeContainerStore):
         Raises:
           RuntimeError: if a time_range argument is specified.
         """
+        self._RaiseIfNotReadable()
+
         event_index_name = self._GetRedisHashName(self._EVENT_INDEX_NAME)
         if time_range:
             raise RuntimeError("Not supported")
 
-        for redis_key, _ in self._redis_client.zscan_iter(event_index_name):
-            redis_key = redis_key.decode("utf-8")
-            identifier = containers_interface.AttributeContainerIdentifier()
-            identifier.CopyFromString(redis_key)
+        event_hash_name = self._GetRedisHashName(self._CONTAINER_TYPE_EVENT)
+        batch_size = 1024
+        offset = 0
 
-            yield self.GetAttributeContainerByIdentifier(
-                self._CONTAINER_TYPE_EVENT, identifier
+        while True:
+            redis_keys = self._redis_client.zrange(
+                event_index_name, offset, offset + batch_size - 1
             )
+            if not redis_keys:
+                break
+
+            decoded_keys = [
+                key.decode("utf-8") if isinstance(key, bytes) else key
+                for key in redis_keys
+            ]
+            json_strings = self._redis_client.hmget(event_hash_name, decoded_keys)
+
+            for redis_key, json_string in zip(decoded_keys, json_strings):
+                if not json_string:
+                    continue
+
+                json_dict = json.loads(json_string)
+                container = self._json_serializer.ConvertJSONToAttributeContainer(
+                    json_dict
+                )
+                identifier = containers_interface.AttributeContainerIdentifier()
+                identifier.CopyFromString(redis_key)
+                container.SetIdentifier(identifier)
+                yield container
+
+            if len(redis_keys) < batch_size:
+                break
+            offset += batch_size
 
     def SetSerializersProfiler(self, serializers_profiler):
         """Sets the serializers profiler.
