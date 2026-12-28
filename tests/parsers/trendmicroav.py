@@ -3,9 +3,28 @@
 
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import trendmicroav
 
 from tests.parsers import test_lib
+
+
+class _TestOfficeScanVirusDetectionParser(trendmicroav.OfficeScanVirusDetectionParser):
+    """Test virus detection parser whose _ConvertToTimestamp returns None."""
+
+    # pylint: disable=unused-argument
+    def _ConvertToTimestamp(self, date, time):
+        """Returns None to exercise missing-timestamp verification handling."""
+        return None
+
+
+class _TestOfficeScanWebReputationParser(trendmicroav.OfficeScanWebReputationParser):
+    """Test web reputation parser whose _ConvertToTimestamp returns None."""
+
+    # pylint: disable=unused-argument
+    def _ConvertToTimestamp(self, date, time):
+        """Returns None to exercise missing-timestamp verification handling."""
+        return None
 
 
 class TrendMicroUnitTest(test_lib.ParserTestCase):
@@ -95,6 +114,121 @@ class TrendMicroUnitTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testBaseParserValidationAndErrors(self):
+        """Tests _CreateDictReader, _ConvertToTimestamp, and _ParseDateTimeValue."""
+        # pylint: disable=protected-access
+        parser = trendmicroav.OfficeScanVirusDetectionParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Too many columns in _CreateDictReader.
+        too_many_columns = "<;>".join(["v"] * 15) + "\n"
+        with self.assertRaises(errors.WrongParser):
+            list(parser._CreateDictReader([too_many_columns]))
+
+        # Invalid date and time strings in _ConvertToTimestamp.
+        with self.assertRaises(ValueError):
+            parser._ConvertToTimestamp("2018", "1200")
+        with self.assertRaises(ValueError):
+            parser._ConvertToTimestamp("20180130", "12")
+        with self.assertRaises(ValueError):
+            parser._ConvertToTimestamp("201801XX", "1200")
+        with self.assertRaises(ValueError):
+            parser._ConvertToTimestamp("20180130", "12XX")
+
+        # Invalid POSIX timestamp and invalid local date/time in _ParseDateTimeValue.
+        date_time, corrupted = parser._ParseDateTimeValue(
+            parser_mediator, {"timestamp": "not_an_int"}
+        )
+        self.assertIsNone(date_time)
+        self.assertTrue(corrupted)
+
+        date_time, corrupted = parser._ParseDateTimeValue(
+            parser_mediator, {"date": "bad", "time": "bad"}
+        )
+        self.assertIsNone(date_time)
+        self.assertTrue(corrupted)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
+
+    def testVirusDetectionParseRowAndVerifyRowErrors(self):
+        """Tests error handling in OfficeScanVirusDetectionParser."""
+        parser = trendmicroav.OfficeScanVirusDetectionParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Invalid action and scan_type in ParseRow.
+        row = {
+            "date": "20180130",
+            "time": "1445",
+            "threat": "Eicar",
+            "action": "bad",
+            "scan_type": "bad",
+            "path": "C:\\",
+            "filename": "a.exe",
+        }
+        parser.ParseRow(parser_mediator, 0, row)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
+
+        # VerifyRow error branches.
+        self.assertFalse(parser.VerifyRow(parser_mediator, {"date": "20180130"}))
+
+        invalid_date_row = dict(row, date="bad", action="10", unused1="0")
+        self.assertFalse(parser.VerifyRow(parser_mediator, invalid_date_row))
+
+        valid_date_bad_action = dict(row, unused1="0")
+        self.assertFalse(parser.VerifyRow(parser_mediator, valid_date_bad_action))
+
+        valid_row = dict(valid_date_bad_action, action="10")
+        null_timestamp_parser = _TestOfficeScanVirusDetectionParser()
+        self.assertFalse(null_timestamp_parser.VerifyRow(parser_mediator, valid_row))
+
+    def testWebReputationParseRowAndVerifyRowErrors(self):
+        """Tests error handling in OfficeScanWebReputationParser."""
+        parser = trendmicroav.OfficeScanWebReputationParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        row = {
+            "date": "20180123",
+            "time": "1317",
+            "block_mode": "bad",
+            "url": "http://example.com",
+            "group_code": "4E",
+            "group_name": "Test",
+            "credibility_rating": "1",
+            "policy_identifier": "1",
+            "application_name": "app.exe",
+            "credibility_score": "50",
+            "ip": "127.0.0.1",
+            "threshold": "0",
+        }
+        parser.ParseRow(parser_mediator, 0, row)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        # VerifyRow error branches.
+        self.assertFalse(parser.VerifyRow(parser_mediator, {"date": "20180123"}))
+
+        invalid_date_row = dict(row, date="bad", block_mode="1")
+        self.assertFalse(parser.VerifyRow(parser_mediator, invalid_date_row))
+
+        self.assertFalse(parser.VerifyRow(parser_mediator, row))
+
+        valid_row = dict(row, block_mode="1")
+        null_timestamp_parser = _TestOfficeScanWebReputationParser()
+        self.assertFalse(null_timestamp_parser.VerifyRow(parser_mediator, valid_row))
 
 
 if __name__ == "__main__":

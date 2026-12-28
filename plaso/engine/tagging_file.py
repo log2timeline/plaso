@@ -1,7 +1,6 @@
 """Tagging file."""
 
 import io
-import re
 
 from plaso.containers import events
 from plaso.filters import event_filter
@@ -10,17 +9,6 @@ from plaso.lib import errors
 
 class TaggingFile:
     """Tagging file that defines one or more event tagging rules."""
-
-    # A line with no indent is a tag name.
-    _TAG_LABEL_LINE = re.compile(r"^(\w+)")
-
-    # A line with leading indent is one of the rules for the preceding tag.
-    _TAG_RULE_LINE = re.compile(r"^\s+(.+)")
-
-    # If any of these words are in the query then it's probably objectfilter.
-    _OBJECTFILTER_WORDS = re.compile(
-        r"\s(is|isnot|equals|notequals|inset|notinset|contains|notcontains)\s"
-    )
 
     def __init__(self, path):
         """Initializes a tagging file.
@@ -39,13 +27,15 @@ class TaggingFile:
               filter objects per label.
 
         Raises:
-          TaggingFileError: if a filter expression cannot be compiled.
+          TaggingFileError: if a rule is not attached to a label, a label is
+              invalid or has no rules, or a filter expression cannot be
+              compiled.
         """
         rules_per_label = {}
 
         label_name = None
         with io.open(self._path, "r", encoding="utf-8") as tagging_file:
-            for line in tagging_file.readlines():
+            for line_number, line in enumerate(tagging_file.readlines(), start=1):
                 line = line.rstrip()
 
                 stripped_line = line.lstrip()
@@ -58,20 +48,35 @@ class TaggingFile:
 
                 if not line[0].isspace():
                     label_name = line
-                    rules_per_label[label_name] = []
+                    rules_per_label.setdefault(label_name, [])
 
                 elif label_name:
                     rules_per_label[label_name].append(stripped_line)
 
+                else:
+                    raise errors.TaggingFileError(
+                        f"Rule on line: {line_number:d} not attached to a label: "
+                        f"{stripped_line:s}"
+                    )
+
+        event_tag = events.EventTag()
         filter_objects_per_label = {}
 
         for label_name, rules in rules_per_label.items():
+            if not rules:
+                raise errors.TaggingFileError(f"Label without rules: {label_name:s}")
+
+            try:
+                event_tag.AddLabel(label_name)
+            except ValueError as exception:
+                raise errors.TaggingFileError(str(exception))
+
             filter_object = event_filter.EventObjectFilter()
 
             try:
                 filter_rule = " OR ".join([f"({rule:s})" for rule in rules])
                 filter_object.CompileFilter(filter_rule)
-            except errors.ParseError as exception:
+            except (errors.ParseError, ValueError) as exception:
                 raise errors.TaggingFileError(
                     f"Unable to compile filter for label: {label_name:s} with error: "
                     f"{exception!s}"
@@ -151,7 +156,7 @@ class TaggingFile:
                 filter_object = event_filter.EventObjectFilter()
                 try:
                     filter_object.CompileFilter(stripped_line)
-                except errors.ParseError as exception:
+                except (errors.ParseError, ValueError) as exception:
                     findings.append(
                         (
                             line_number,

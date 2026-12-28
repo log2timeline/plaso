@@ -58,12 +58,14 @@ attributes:
 name: float32
 type: floating-point
 attributes:
+  byte_order: little-endian
   size: 4
   units: bytes
 ---
 name: float64
 type: floating-point
 attributes:
+  byte_order: little-endian
   size: 8
   units: bytes
 ---

@@ -14,7 +14,7 @@
 /__pycache__
 /build/
 /dist/
-/MANIFEST.test_data
+/MANIFEST
 /plaso.egg-info
 
 # Auto-generated Sphinx documentation files
@@ -38,9 +38,12 @@
 # Visual Studio Code files
 /.vscode
 
-# Test files
+# Test cache files
 /.pytest_cache
+
+# Test coverage files
 .coverage
+coverage.xml
 tests-coverage.txt
 
 # Python Virtual Environments
