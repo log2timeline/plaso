@@ -31,9 +31,10 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         value_data = b"".join(
             [struct.pack("<II", data, tag) for tag, data in ((0xFFF10000, 0), *pairs)]
         )
-        # Snappy data that consists of the uncompressed size and a single literal.
+        # Snappy data that consists of the uncompressed size, of up to 127 bytes, and
+        # a single literal.
         value_data_size = len(value_data)
-        return (bytes([value_data_size, (value_data_size - 1) << 2]) + value_data).hex()
+        return (bytes([value_data_size, 0xF0, value_data_size - 1]) + value_data).hex()
 
     def _ParseRecordRow(self, encoded_key, encoded_value):
         """Parses a row of a record.
@@ -126,6 +127,58 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
             self.CheckEventData(event_data, expected_event_values)
 
+    def testParseRecordRowWithKeys(self):
+        """Tests the ParseRecordRow function with different types of keys."""
+        for encoded_key, expected_key in (
+            ("104008", "-1.5"),
+            ("1080", "0"),
+            ("100010", "-Infinity"),
+            ("20c27a2174c357b0", "2026-11-26T10:00:00.123Z"),
+            ("203d33be76e994", "0001-01-01T00:00:00.000Z"),
+            ("20c2e9388cf9208f60", "9000-01-01T00:00:00.123Z"),
+            ("30", '""'),
+            ("3062800063", '"a\x7fb"'),
+            ("30806a", '"\xe9"'),
+            ("308082", '"\u0101"'),
+            ("3083bb83bc83cf83c8", '"\u043a\u043b\u044e\u0447"'),
+            ("30bfffd01fc0", '"\u407e\u407f"'),
+            ("30d97940d9cb00e2a780", '"\u65e5\u672c\u8a9e"'),
+            ("30ffffc0", '"\uffff"'),
+            ("3062f60f40f7800063", '"a\U0001f600b"'),
+            ("3062f60f40", '"a\\ud83d"'),
+            ("30f7800063", '"\\ude00b"'),
+            ("30e0", '"\u8000"'),
+            ("4080", "<1 bytes>"),
+            ("4001010101", "<4 bytes>"),
+            ("50", "[]"),
+            ("800030", '["", ""]'),
+            (
+                "80806a0010bff00000000000003083bb83bc83cf83c80040808001",
+                '["\xe9", 1, "\u043a\u043b\u044e\u0447", <2 bytes>]',
+            ),
+            ("a030677070", '[[], "foo"]'),
+            ("f0", "[[[]]]"),
+            ("f030677070", '[[["foo"]]]'),
+            (
+                "f030806a0010bff00000000000000010c0000000000000000010c008",
+                '[[["\xe9", 1], 2], 3]',
+            ),
+            ("f08062000010bff0", '[[[["a"], 1]]]'),
+        ):
+            encoded_value = self._CreateEncodedValue((0xFFFF0000, 0))
+            storage_writer = self._ParseRecordRow(encoded_key, encoded_value)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, {"key": expected_key})
+
+            # Ensure the key can be written as UTF-8.
+            event_data.key.encode("utf-8")
+
     def testParseRecordRowWithNumbers(self):
         """Tests the ParseRecordRow function with number values."""
         for pairs, expected_value in (
@@ -188,7 +241,7 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         finally:
             database.close()
 
-        # The string key "\u00e9", which is stored as 2 bytes, and a value that cannot
+        # A Date key of the year 275760, which is not supported, and a value that cannot
         # be decoded.
         for value, expected_date_times, expected_value, expected_warnings in (
             (
@@ -199,7 +252,7 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             ),
             ("00", None, None, 2),
         ):
-            storage_writer = self._ParseRecordRow("30806a", value)
+            storage_writer = self._ParseRecordRow("20c33eb208c2dc", value)
 
             number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
                 "event_data"
@@ -215,7 +268,7 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
                 "data_type": "firefox:indexeddb:record",
                 "database_name": "testdb",
                 "javascript_dates": expected_date_times,
-                "key": "0x30806a",
+                "key": "0x20c33eb208c2dc",
                 "object_store_name": "notes",
                 "origin": "http://127.0.0.1",
                 "value": expected_value,
@@ -250,6 +303,320 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRecordRowWithUnsupportedValues(self):
+        """Tests the ParseRecordRow function with values that are not supported."""
+        for pairs in (
+            # A typed array in the version 1 format.
+            [(0xFFFF0101, 0x8), (0, 0)],
+            # A typed array of 16 bytes in the version 1 format.
+            [(0xFFFF0101, 0x10), (0x40000000, 0x0), (0, 0)],
+            # A DataView.
+            [
+                (0xFFFF0021, 0x0),
+                (0, 3),
+                (0xFFFF001F, 0x0),
+                (0, 3),
+                (0x0, 0x636261),
+                (0, 0),
+            ],
+            # An Error.
+            [
+                (0xFFFF0022, 0x0),
+                (0xFFFF0004, 0x80000001),
+                (0x0, 0x6D),
+                (0xFFFF0002, 0x0),
+                (0xFFFF0004, 0x80000001),
+                (0x0, 0x66),
+                (0xFFFF0003, 0x1),
+                (0xFFFF0003, 0x1),
+                (0xFFFF0000, 0x0),
+                (0xFFFF0000, 0x0),
+                (0xFFFF0000, 0x0),
+                (0xFFFF0013, 0x0),
+            ],
+            # A DOMRect.
+            [
+                (0xFFFF8010, 0x0),
+                (0x3FF00000, 0x0),
+                (0x40000000, 0x0),
+                (0x40080000, 0x0),
+                (0x40100000, 0x0),
+            ],
+            # A number followed by other data.
+            [(0xFFFF0003, 0x1), (0xFFFF0003, 0x2)],
+        ):
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, {"key": '"k2"', "value": None})
+
+    def testParseRecordRowWithValues(self):
+        """Tests the ParseRecordRow function with different types of values."""
+        for pairs, expected_value in (
+            # The number NaN.
+            ([(0x7FF80000, 0x0)], "NaN"),
+            # The number Infinity.
+            ([(0x7FF00000, 0x0)], "Infinity"),
+            # The number -Infinity.
+            ([(0xFFF00000, 0x0)], "-Infinity"),
+            # A Date of the year 999.
+            ([(0xFFFF0005, 0x0), (0xC2BBDE57, 0x38580000)], "0999-01-01T00:00:00.000Z"),
+            # A Date of the year 9000.
+            ([(0xFFFF0005, 0x0), (0x42E9388C, 0xF9208F60)], "9000-01-01T00:00:00.123Z"),
+            # The regular expression /a+/gi.
+            (
+                [(0xFFFF0006, 0x3), (0xFFFF0004, 0x80000002), (0x0, 0x2B61)],
+                'RegExp(pattern: "a+", flags: "gi")',
+            ),
+            # An array of which the first element has no value.
+            (
+                [
+                    (0xFFFF0007, 0x2),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0003, 0x7),
+                    (0xFFFF0013, 0x0),
+                ],
+                "[<empty>, 7]",
+            ),
+            # A Map with null as a key.
+            (
+                [
+                    (0xFFFF0011, 0x0),
+                    (0xFFFF0000, 0x0),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0004, 0x80000001),
+                    (0x0, 0x62),
+                    (0xFFFF0003, 0x2),
+                    (0xFFFF0013, 0x0),
+                ],
+                '{null: 1, "b": 2}',
+            ),
+            # A Map with 1 and true as keys.
+            (
+                [
+                    (0xFFFF0011, 0x0),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0004, 0x80000001),
+                    (0x0, 0x61),
+                    (0xFFFF0002, 0x1),
+                    (0xFFFF0004, 0x80000001),
+                    (0x0, 0x62),
+                    (0xFFFF0013, 0x0),
+                ],
+                '{1: "a", true: "b"}',
+            ),
+            # A Map with an object as key.
+            (
+                [
+                    (0xFFFF0011, 0x0),
+                    (0xFFFF0008, 0x0),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0004, 0x80000001),
+                    (0x0, 0x61),
+                    (0xFFFF0003, 0x2),
+                    (0xFFFF0013, 0x0),
+                    (0xFFFF0013, 0x0),
+                ],
+                '{{"a": 2}: 1}',
+            ),
+            # A Set of strings.
+            (
+                [
+                    (0xFFFF0012, 0x0),
+                    (0xFFFF0004, 0x80000001),
+                    (0x0, 0x62),
+                    (0xFFFF0004, 0x80000001),
+                    (0x0, 0x61),
+                    (0xFFFF0013, 0x0),
+                ],
+                '["b", "a"]',
+            ),
+            # A Set with 0, false, the BigInt 5 and 5.
+            (
+                [
+                    (0xFFFF0012, 0x0),
+                    (0xFFFF0003, 0x0),
+                    (0xFFFF0002, 0x0),
+                    (0xFFFF001D, 0x1),
+                    (0, 5),
+                    (0xFFFF0003, 0x5),
+                    (0xFFFF0013, 0x0),
+                ],
+                "[0, false, 5, 5]",
+            ),
+            # A Set with null.
+            (
+                [
+                    (0xFFFF0012, 0x0),
+                    (0xFFFF0000, 0x0),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0013, 0x0),
+                ],
+                "[null, 1]",
+            ),
+            # A Uint8Array of 2 bytes of a buffer.
+            (
+                [
+                    (0xFFFF0020, 0x1),
+                    (0, 2),
+                    (0xFFFF001F, 0x0),
+                    (0, 8),
+                    (0x68676665, 0x64636261),
+                    (0, 4),
+                ],
+                "<2 bytes>",
+            ),
+            # A Uint8Array of which the length depends on the buffer.
+            (
+                [
+                    (0xFFFF0020, 0x1),
+                    (0xFFFFFFFF, 0xFFFFFFFF),
+                    (0xFFFF001F, 0x0),
+                    (0, 8),
+                    (0x68676665, 0x64636261),
+                    (0, 2),
+                ],
+                "<6 bytes>",
+            ),
+            # A typed array in the version 2 format.
+            (
+                [(0xFFFF0010, 0x3), (0, 1), (0xFFFF0009, 0x3), (0x0, 0x636261), (0, 0)],
+                "<3 bytes>",
+            ),
+            # Two typed arrays with the same buffer.
+            (
+                [
+                    (0xFFFF0007, 0x2),
+                    (0xFFFF0003, 0x0),
+                    (0xFFFF0020, 0x1),
+                    (0, 8),
+                    (0xFFFF001F, 0x0),
+                    (0, 8),
+                    (0, 0),
+                    (0, 0),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0020, 0x1),
+                    (0, 2),
+                    (0xFFFF000D, 0x2),
+                    (0, 0),
+                    (0xFFFF0013, 0x0),
+                ],
+                "[<8 bytes>, <2 bytes>]",
+            ),
+            # An array with a Blob and 2 references to the same Date.
+            (
+                [
+                    (0xFFFF0007, 0x3),
+                    (0xFFFF0003, 0x0),
+                    (0xFFFF8001, 0x0),
+                    (0, 3),
+                    (0, 0),
+                    (0xFFFF0003, 0x1),
+                    (0xFFFF0005, 0x0),
+                    (0, 0),
+                    (0xFFFF0003, 0x2),
+                    (0xFFFF000D, 0x2),
+                    (0xFFFF0013, 0x0),
+                ],
+                (
+                    '[Blob(index: 0, size: 3, type: ""), '
+                    "1970-01-01T00:00:00.000Z, 1970-01-01T00:00:00.000Z]"
+                ),
+            ),
+            # A File.
+            (
+                [
+                    (0xFFFF8005, 0x0),
+                    (0, 3),
+                    (0x0, 0xA),
+                    (0x616C702F, 0x74786574),
+                    (0x0, 0x6E69),
+                    (0x1A2, 0x174C357B),
+                    (0, 5),
+                    (0x74, 0x78742E61),
+                ],
+                (
+                    'File(index: 0, size: 3, type: "text/plain", name: "a.txt", '
+                    "last_modified: 1795687200123)"
+                ),
+            ),
+            # A File last modified before 1970.
+            (
+                [
+                    (0xFFFF8005, 0x0),
+                    (0, 3),
+                    (0, 0),
+                    (0xFFFFFFFF, 0xFFFFFFFB),
+                    (0, 1),
+                    (0x0, 0x61),
+                ],
+                'File(index: 0, size: 3, type: "", name: "a", last_modified: -5)',
+            ),
+            # A File without a last modified date.
+            (
+                [(0xFFFF8002, 0x0), (0, 3), (0, 0), (0, 1), (0x0, 0x61)],
+                'File(index: 0, size: 3, type: "", name: "a", last_modified: null)',
+            ),
+            # A FileList.
+            (
+                [
+                    (0xFFFF8003, 0x1),
+                    (0xFFFF8005, 0x0),
+                    (0, 3),
+                    (0, 3),
+                    (0x0, 0x622F61),
+                    (0, 5),
+                    (0, 1),
+                    (0x0, 0x61),
+                ],
+                (
+                    'FileList(files: [File(index: 0, size: 3, type: "a/b", name: '
+                    '"a", last_modified: 5)])'
+                ),
+            ),
+            # A MutableFile.
+            (
+                [(0xFFFF8004, 0x0), (0, 3), (0x0, 0x622F61), (0, 1), (0x0, 0x6E)],
+                'MutableFile(name: "n", type: "a/b")',
+            ),
+            # A WebAssembly module.
+            ([(0xFFFF8006, 0x0), (1, 2)], "WasmModule(unused1: 1, unused2: 2)"),
+            # URL search parameters.
+            (
+                [
+                    (0xFFFF8014, 0x0),
+                    (2, 0),
+                    (1, 0),
+                    (0x0, 0x61),
+                    (4, 0),
+                    (0x447044E, 0x43B043A),
+                    (2, 0),
+                    (0x0, 0x630062),
+                    (0, 0),
+                ],
+                (
+                    'URLSearchParams(params: [["a", "\u043a\u043b\u044e\u0447"], '
+                    '["bc", ""]])'
+                ),
+            ),
+        ):
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, {"value": expected_value})
 
     def testPluginRegistration(self):
         """Tests that the plugin is registered with the SQLite parser."""

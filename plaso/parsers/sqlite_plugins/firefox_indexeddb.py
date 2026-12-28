@@ -2,7 +2,9 @@
 
 import dataclasses
 import datetime
+import io
 import json
+import math
 import struct
 
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -23,12 +25,182 @@ from plaso.lib import errors
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
 
+
+class FirefoxJavaScriptMap:
+    """JavaScript Map, of which the keys can be of any type.
+
+    Attributes:
+      items (list[tuple[object, object]]): keys and values.
+    """
+
+    def __init__(self):
+        """Initializes a JavaScript Map."""
+        super().__init__()
+        self.items = []
+
+    def __setitem__(self, key, value):
+        """Adds a key and value.
+
+        Args:
+          key (object): key.
+          value (object): value.
+        """
+        self.items.append((key, value))
+
+
+class FirefoxJavaScriptSetValues(list):
+    """Values of a JavaScript Set, which can be of any type."""
+
+    def add(self, value):  # pylint: disable=invalid-name
+        """Adds a value.
+
+        Args:
+          value (object): value.
+        """
+        self.append(value)
+
+
 if dfindexeddb_gecko:
 
+    # The classes below correct values that dfindexeddb 20260210 decodes differently
+    # than Firefox, see dom/indexedDB/Key.cpp, dom/indexedDB/IndexedDatabase.cpp and
+    # js/src/vm/StructuredClone.cpp in the Firefox source code.
+
+    class FirefoxKeyDecoder(dfindexeddb_gecko.KeyDecoder):
+        """Decodes an encoded key."""
+
+        _MAXIMUM_TYPE_OFFSET = (
+            dfindexeddb_definitions.IndexedDBKeyType.ARRAY
+            * dfindexeddb_definitions.MAX_ARRAY_COLLAPSE
+        )
+
+        @classmethod
+        def FromBytes(cls, encoded_data):
+            """Decodes a key.
+
+            Args:
+              encoded_data (bytes): encoded key.
+
+            Returns:
+              object: decoded key.
+            """
+            _, _, value = cls(io.BytesIO(encoded_data)).DecodeKey()
+            return value
+
+        def _DecodeJSValInternal(self, key_type, type_offset=0, recursion_depth=0):
+            """Decodes a key or an element of an array key.
+
+            Args:
+              key_type (int): key type, which includes the type offset.
+              type_offset (Optional[int]): offset that was added to the key type for
+                  the arrays that start at the same position.
+              recursion_depth (Optional[int]): current recursion depth.
+
+            Returns:
+              object: decoded key.
+
+            Raises:
+              ParserError: if the key cannot be decoded.
+            """
+            element_type = key_type - type_offset
+            if element_type == dfindexeddb_definitions.IndexedDBKeyType.STRING:
+                code_units = self._DecodeCodeUnits()
+                encoded_string = struct.pack(f"<{len(code_units):d}H", *code_units)
+                return encoded_string.decode("utf-16-le", "surrogatepass")
+
+            if element_type == dfindexeddb_definitions.IndexedDBKeyType.BINARY:
+                return bytes(self._DecodeCodeUnits(is_binary=True))
+
+            type_offset += dfindexeddb_definitions.IndexedDBKeyType.ARRAY
+            if key_type < type_offset or type_offset != self._MAXIMUM_TYPE_OFFSET:
+                type_offset -= dfindexeddb_definitions.IndexedDBKeyType.ARRAY
+                return super()._DecodeJSValInternal(
+                    key_type, type_offset, recursion_depth
+                )
+
+            # The type of the third nested array is not combined with the type of its
+            # first element.
+            if recursion_depth >= dfindexeddb_definitions.MAX_RECURSION_DEPTH:
+                raise dfindexeddb_errors.ParserError("Reached maximum recursion depth")
+
+            self.DecodeUint8()
+
+            values = []
+            while self.NumRemainingBytes():
+                _, key_type_data = self.PeekBytes(1)
+                if not key_type_data[0]:
+                    self.DecodeUint8()
+                    break
+
+                values.append(
+                    self._DecodeJSValInternal(key_type_data[0], 0, recursion_depth + 1)
+                )
+
+            return values
+
+        def _DecodeCodeUnits(self, is_binary=False):
+            """Decodes the UTF-16 code units of a string or the bytes of binary data.
+
+            Args:
+              is_binary (Optional[bool]): True if the data is binary, which has no
+                  values that are stored as 3 bytes.
+
+            Returns:
+              list[int]: UTF-16 code units or bytes.
+            """
+            self.DecodeUint8()
+
+            values = []
+            while self.NumRemainingBytes():
+                _, value = self.DecodeUint8()
+                if not value:
+                    break
+
+                # A value less than 0x7f is stored as 1 byte with 1 added, a value less
+                # than 0x407f as 2 bytes with 0x7f81 added and other values as 3 bytes.
+                if not value & 0x80:
+                    value -= 1
+                elif is_binary or not value & 0x40:
+                    value = ((value << 8) | self._DecodeOptionalUint8()) - 0x7F81
+                else:
+                    value = (value << 8) | self._DecodeOptionalUint8()
+                    value = (value << 8) | self._DecodeOptionalUint8()
+                    value = (value >> 6) & 0xFFFF
+
+                values.append(value)
+
+            return values
+
+        def _DecodeOptionalUint8(self):
+            """Decodes a byte, where trailing 0 bytes of the key are not stored.
+
+            Returns:
+              int: value of the byte or 0 if at the end of the data.
+            """
+            if not self.NumRemainingBytes():
+                return 0
+
+            _, value = self.DecodeUint8()
+            return value
+
     class FirefoxStructuredCloneDecoder(dfindexeddb_gecko.JSStructuredCloneDecoder):
-        """Decodes a serialized JavaScript value with signed integers."""
+        """Decodes a serialized JavaScript value."""
 
         # pylint: disable=abstract-method
+
+        _REGULAR_EXPRESSION_FLAGS = (
+            (0x40, "d"),
+            (0x02, "g"),
+            (0x01, "i"),
+            (0x04, "m"),
+            (0x20, "s"),
+            (0x10, "u"),
+            (0x80, "v"),
+            (0x08, "y"),
+        )
+
+        # Size of an element per type of typed array.
+        _TYPED_ARRAY_ELEMENT_SIZES = (1, 1, 2, 2, 4, 4, 4, 8, 1, 8, 8, 2)
 
         def _DecodeBigInt(self, data):
             """Decodes a BigInt.
@@ -40,10 +212,166 @@ if dfindexeddb_gecko:
             Returns:
               int: decoded BigInt.
             """
-            # Note that the digits contain the absolute value, but that dfindexeddb
-            # 20260210 decodes the digits of a negative BigInt as two's complement.
+            # The digits contain the absolute value.
             value = super()._DecodeBigInt(data & 0x7FFFFFFF)
             return -value if data & 0x80000000 else value
+
+        def _DecodeBlobOrFile(self, tag, index):
+            """Decodes a Blob or File.
+
+            Args:
+              tag (int): tag.
+              index (int): index of the file.
+
+            Returns:
+              Blob: decoded Blob or File.
+            """
+            clone_tags = dfindexeddb_definitions.StructuredCloneTags
+
+            value = super()._DecodeBlobOrFile(tag, index)
+
+            if tag == clone_tags.FILE_WITHOUT_LASTMODIFIEDDATE:
+                value.last_modified = None
+            elif tag == clone_tags.FILE and value.last_modified > 0x7FFFFFFFFFFFFFFF:
+                value.last_modified -= 0x10000000000000000
+
+            return value
+
+        def _DecodeRegexp(self, flags):
+            """Decodes a regular expression.
+
+            Args:
+              flags (int): flags.
+
+            Returns:
+              RegExp: decoded regular expression.
+            """
+            value = super()._DecodeRegexp(flags)
+            value.flags = "".join(
+                [
+                    character
+                    for flag, character in self._REGULAR_EXPRESSION_FLAGS
+                    if flags & flag
+                ]
+            )
+            return value
+
+        def _DecodeStructuredCloneTypes(self, tag, data):
+            """Decodes an object that is not a JavaScript built-in object.
+
+            Args:
+              tag (int): tag.
+              data (int): data of the tag.
+
+            Returns:
+              object: decoded object.
+
+            Raises:
+              ParserError: if the object cannot be decoded.
+            """
+            number_of_objects = len(self.all_objects)
+
+            if tag == dfindexeddb_definitions.StructuredCloneTags.FILELIST:
+                value = dfindexeddb_gecko.FileList()
+                for _ in range(data):
+                    file_tag, index = self._DecodeTagAndData()
+                    if file_tag != dfindexeddb_definitions.StructuredCloneTags.FILE:
+                        raise dfindexeddb_errors.ParserError(
+                            f"Unsupported tag in FileList: 0x{file_tag:08x}"
+                        )
+                    value.files.append(self._DecodeBlobOrFile(file_tag, index))
+
+            elif tag == dfindexeddb_definitions.StructuredCloneTags.URLSEARCHPARAMS:
+                value = dfindexeddb_gecko.URLSearchParams()
+                number_of_parameters, _ = self._DecodeTagAndData()
+                for _ in range(number_of_parameters):
+                    name = self._DecodeUTF16String()
+                    value.params.append((name, self._DecodeUTF16String()))
+
+            elif tag == dfindexeddb_definitions.StructuredCloneTags.WASM_MODULE:
+                value = dfindexeddb_gecko.WasmModule(*self._DecodeTagAndData())
+
+            else:
+                value = super()._DecodeStructuredCloneTypes(tag, data)
+
+            # Back references refer to the index of the object.
+            if len(self.all_objects) == number_of_objects:
+                self.all_objects.append(value)
+
+            return value
+
+        def _DecodeTypedArray(self, array_type, number_elements, is_version1=False):
+            """Decodes a typed array.
+
+            Args:
+              array_type (int): type of the typed array.
+              number_elements (int): number of elements.
+              is_version1 (Optional[bool]): True if the typed array is stored in
+                  the version 1 format, which is not supported.
+
+            Returns:
+              bytes: data of the elements.
+
+            Raises:
+              ParserError: if the typed array cannot be decoded.
+            """
+            if is_version1 or array_type >= len(self._TYPED_ARRAY_ELEMENT_SIZES):
+                raise dfindexeddb_errors.ParserError(
+                    f"Unsupported typed array type: 0x{array_type:x}"
+                )
+
+            element_size = self._TYPED_ARRAY_ELEMENT_SIZES[array_type]
+
+            object_index = len(self.all_objects)
+            self.all_objects.append(None)
+
+            array_buffer = self._StartRead()
+            _, byte_offset = self.decoder.DecodeUint64()
+
+            if not isinstance(array_buffer, (bytes, bytearray)):
+                raise dfindexeddb_errors.ParserError("Unsupported typed array buffer")
+
+            # The number of elements is -1 if it depends on the size of the buffer.
+            if number_elements == 0xFFFFFFFFFFFFFFFF:
+                number_elements = max(0, len(array_buffer) - byte_offset)
+                number_elements //= element_size
+
+            end_offset = byte_offset + (number_elements * element_size)
+            if end_offset > len(array_buffer):
+                raise dfindexeddb_errors.ParserError(
+                    "Typed array exceeds the size of its buffer"
+                )
+
+            value = array_buffer[byte_offset:end_offset]
+            self.all_objects[object_index] = value
+            return value
+
+        def _DecodeUTF16String(self):
+            """Decodes a UTF-16 string that is preceded by its number of characters.
+
+            Returns:
+              str: decoded string.
+            """
+            number_of_characters, _ = self._DecodeTagAndData()
+            _, encoded_string = self.decoder.ReadBytes(number_of_characters * 2)
+            self._ReadPadding()
+            return encoded_string.decode("utf-16-le")
+
+        def _ReadBlobString(self):
+            """Reads a string of a Blob or File.
+
+            Returns:
+              str: string.
+            """
+            value = super()._ReadBlobString()
+            self._ReadPadding()
+            return value
+
+        def _ReadPadding(self):
+            """Reads the padding up to the next 64-bit boundary."""
+            padding_size = -self.decoder.stream.tell() % 8
+            if padding_size:
+                self.decoder.ReadBytes(padding_size)
 
         def _StartRead(self):
             """Reads the start of a serialized value.
@@ -51,19 +379,49 @@ if dfindexeddb_gecko:
             Returns:
               object: decoded JavaScript value.
             """
+            object_index = len(self.all_objects)
+
             tag, _ = self._PeekTagAndData()
             value = super()._StartRead()
 
-            # Note that dfindexeddb 20260210 decodes a 32-bit integer as unsigned.
-            if (
-                tag == dfindexeddb_definitions.StructuredDataType.INT32
-                and value > 0x7FFFFFFF
+            if tag == dfindexeddb_definitions.StructuredDataType.INT32:
+                if value > 0x7FFFFFFF:
+                    value -= 0x100000000
+
+            elif tag == dfindexeddb_definitions.StructuredDataType.MAP_OBJECT:
+                value = FirefoxJavaScriptMap()
+                self.all_objects[-1] = value
+                self._object_stack[-1] = value
+
+            elif tag == dfindexeddb_definitions.StructuredDataType.SET_OBJECT:
+                value.values = FirefoxJavaScriptSetValues()
+
+            elif (
+                tag == dfindexeddb_definitions.StructuredDataType.TYPED_ARRAY_OBJECT_V2
             ):
-                value -= 0x100000000
+                value = self.all_objects[object_index]
+
+            return value
+
+        def DecodeValue(self):
+            """Decodes a serialized JavaScript value.
+
+            Returns:
+              object: decoded JavaScript value.
+
+            Raises:
+              ParserError: if the value cannot be decoded.
+            """
+            value = super().DecodeValue()
+
+            # Firefox does not support data after the value either.
+            if self.decoder.NumRemainingBytes():
+                raise dfindexeddb_errors.ParserError("Unsupported data after value")
 
             return value
 
 else:
+    FirefoxKeyDecoder = None
     FirefoxStructuredCloneDecoder = None
 
 
@@ -77,7 +435,7 @@ class FirefoxIndexedDBRecordEventData(events.EventData):
       javascript_dates (list[dfdatetime.DateTimeValues]): dates and times of
           the JavaScript Date objects stored in the value of the record.
       key (str): key of the record or the hexadecimal representation of
-          the encoded key, such as "0x30806a", if it cannot be decoded.
+          the encoded key, such as "0x20c33eb208c2dc", if it cannot be decoded.
       object_store_name (str): name of the object store that contains the
           record.
       origin (str): origin, such as the URL of a web site, that owns the
@@ -252,38 +610,67 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
         if isinstance(value, bool):
             return "true" if value else "false"
 
-        if isinstance(value, float) and value.is_integer():
-            return f"{value:.0f}"
+        if isinstance(value, float):
+            if math.isnan(value):
+                return "NaN"
+
+            if math.isinf(value):
+                return "Infinity" if value > 0 else "-Infinity"
+
+            if value.is_integer():
+                return f"{value:.0f}"
 
         if isinstance(value, (float, int)):
             return f"{value!s}"
 
         if isinstance(value, str):
-            return json.dumps(value, ensure_ascii=False)
+            # Escape surrogates that are not part of a pair, which cannot be encoded.
+            json_string = json.dumps(value, ensure_ascii=False)
+            return json_string.encode("utf-8", "backslashreplace").decode("utf-8")
 
         if isinstance(value, (bytes, bytearray)):
             return f"<{len(value):d} bytes>"
 
         if isinstance(value, datetime.datetime):
-            javascript_dates.append(value)
-            return value.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            # A JavaScript Date has a precision of milliseconds, a difference is due to
+            # the floating-point conversion.
+            value += datetime.timedelta(microseconds=500)
+            value = value.replace(microsecond=value.microsecond // 1000 * 1000)
 
-        if isinstance(value, dfindexeddb_gecko.IDBKey):
-            return self._FormatJavaScriptValue(
-                value.value, javascript_dates, visited, depth
+            javascript_dates.append(value)
+            iso8601_string = value.replace(tzinfo=None).isoformat(
+                timespec="milliseconds"
             )
+            return f"{iso8601_string:s}Z"
 
         if id(value) in visited:
             return "<object reference>"
 
         visited.add(id(value))
 
-        if isinstance(value, (dfindexeddb_types.JSArray, dfindexeddb_types.JSSet)):
+        if isinstance(value, dfindexeddb_types.JSArray):
+            # An element without a value is None, where null is of type Null.
+            formatted_values = [
+                (
+                    "<empty>"
+                    if element_value is None
+                    else self._FormatJavaScriptValue(
+                        element_value, javascript_dates, visited, depth + 1
+                    )
+                )
+                for element_value in value.values
+            ]
+            formatted_values = ", ".join(formatted_values)
+            return f"[{formatted_values:s}]"
+
+        if isinstance(value, dfindexeddb_types.JSSet):
             value = value.values
 
-        if isinstance(value, dict):
+        if isinstance(value, (dict, FirefoxJavaScriptMap)):
+            items = value.items() if isinstance(value, dict) else value.items
+
             formatted_values = []
-            for key, element_value in value.items():
+            for key, element_value in items:
                 formatted_key = self._FormatJavaScriptValue(
                     key, javascript_dates, visited, depth + 1
                 )
@@ -295,16 +682,13 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             formatted_values = ", ".join(formatted_values)
             return f"{{{formatted_values:s}}}"
 
-        if isinstance(value, (list, set, tuple)):
+        if isinstance(value, (list, tuple)):
             formatted_values = [
                 self._FormatJavaScriptValue(
                     element_value, javascript_dates, visited, depth + 1
                 )
                 for element_value in value
             ]
-            if isinstance(value, set):
-                formatted_values = sorted(formatted_values)
-
             formatted_values = ", ".join(formatted_values)
             return f"[{formatted_values:s}]"
 
@@ -375,7 +759,7 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
 
         try:
             key = self._DecodeJavaScriptValue(
-                dfindexeddb_gecko.IDBKey, encoded_key, javascript_dates
+                FirefoxKeyDecoder, encoded_key, javascript_dates
             )
         except errors.ParseError as exception:
             parser_mediator.ProduceWarning(
