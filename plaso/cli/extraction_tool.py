@@ -836,10 +836,11 @@ class ExtractionTool(
         for name, value in processing_settings:
             logger.info(f"Processing setting: {name:s}: {value:s}")
 
-        if not self._quiet_mode:
+        if not self._quiet_mode and processing_settings:
             self._status_view.SetProcessingSettings(processing_settings)
+        else:
+            self._output_writer.Write("\n")
 
-        self._output_writer.Write("\n")
         self._status_view.PrintExtractionStatusHeader(None)
         self._output_writer.Write("Processing started.\n")
 
