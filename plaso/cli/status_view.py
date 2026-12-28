@@ -61,6 +61,7 @@ class StatusView:
         self._have_ansi_support = False
         self._mode = self.MODE_WINDOW
         self._output_writer = output_writer
+        self._processing_settings = None
         self._source_path = None
         self._source_type = None
         self._status_file = "status.info"
@@ -528,6 +529,16 @@ class StatusView:
             self._output_writer.Write("\n")
             table_view.Write(self._output_writer)
 
+    def _PrintProcessingSettings(self):
+        """Prints the processing settings."""
+        if self._processing_settings:
+            table_view = views.CLITableView(title="Processing settings")
+            for name, value in self._processing_settings:
+                table_view.AddRow([name, value])
+
+            table_view.Write(self._output_writer)
+            self._output_writer.Write("\n")
+
     def _PrintTasksStatus(self, processing_status):
         """Prints the status of the tasks.
 
@@ -618,6 +629,8 @@ class StatusView:
         self._PrintTasksStatus(processing_status)
         self._output_writer.Write("\n")
 
+        self._PrintProcessingSettings()
+
     def PrintExtractionSummary(self, processing_status, number_of_extraction_warnings):
         """Prints a summary of the extraction.
 
@@ -670,6 +683,15 @@ class StatusView:
           mode (str): status view mode.
         """
         self._mode = mode
+
+    def SetProcessingSettings(self, processing_settings):
+        """Sets the processing settings.
+
+        Args:
+          processing_settings (list[tuple[str, str]]): names and values of
+              the processing settings to show in the extraction status header.
+        """
+        self._processing_settings = processing_settings
 
     def SetStatusFile(self, path):
         """Sets the status file.

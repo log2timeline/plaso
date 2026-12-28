@@ -424,6 +424,8 @@ class WinIISTextPlugin(interface.TextPlugin):
         """
         return
 
+    _MAXIMUM_LINE_SIZE = 1024 * 1024
+
     def _ReadRawLines(self, file_object):
         """Streams raw byte lines with their starting file offset.
 
@@ -431,31 +433,59 @@ class WinIISTextPlugin(interface.TextPlugin):
           file_object (dfvfs.FileIO): file-like object.
 
         Yields:
-          tuple[int, bytes]: starting byte offset and raw line without trailing
-              CR/LF characters.
+          tuple[int, Optional[bytes]]: starting byte offset and raw line
+              without trailing CR/LF characters, or None if the line exceeds
+              _MAXIMUM_LINE_SIZE.
         """
-        buffer_data = b""
+        buffer_data = bytearray()
         line_offset = 0
+        skipping_oversized_line = False
+        oversized_line_offset = 0
 
         while True:
             chunk = file_object.read(self._READ_BUFFER_SIZE)
             if not chunk:
-                if buffer_data:
-                    yield line_offset, buffer_data.rstrip(b"\r")
+                if skipping_oversized_line:
+                    yield oversized_line_offset, None
+                elif buffer_data:
+                    yield line_offset, bytes(buffer_data).rstrip(b"\r")
                 break
 
-            buffer_data += chunk
             start = 0
-            while True:
-                newline_index = buffer_data.find(b"\n", start)
+            if skipping_oversized_line:
+                newline_index = chunk.find(b"\n")
                 if newline_index == -1:
-                    buffer_data = buffer_data[start:]
+                    line_offset += len(chunk)
+                    continue
+
+                yield oversized_line_offset, None
+                line_offset += newline_index + 1
+                start = newline_index + 1
+                skipping_oversized_line = False
+
+            buffer_data.extend(chunk[start:])
+            offset = 0
+            while True:
+                newline_index = buffer_data.find(b"\n", offset)
+                if newline_index == -1:
+                    if offset:
+                        del buffer_data[:offset]
+                    if len(buffer_data) > self._MAXIMUM_LINE_SIZE:
+                        oversized_line_offset = line_offset
+                        line_offset += len(buffer_data)
+                        buffer_data.clear()
+                        skipping_oversized_line = True
                     break
 
-                raw_line = buffer_data[start:newline_index].rstrip(b"\r")
-                yield line_offset, raw_line
-                line_offset += newline_index - start + 1
-                start = newline_index + 1
+                line_length = newline_index - offset
+                if line_length > self._MAXIMUM_LINE_SIZE:
+                    yield line_offset, None
+                else:
+                    raw_line = bytes(buffer_data[offset:newline_index]).rstrip(b"\r")
+                    yield line_offset, raw_line
+
+                line_offset += line_length + 1
+                offset = newline_index + 1
 
     def _ResetState(self):
         """Resets stored values."""
@@ -513,6 +543,13 @@ class WinIISTextPlugin(interface.TextPlugin):
                     break
 
                 self._current_offset = byte_offset
+                if raw_line is None:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse log line: {line_number:d} exceeding "
+                        f"maximum line size of {self._MAXIMUM_LINE_SIZE:d} bytes."
+                    )
+                    continue
+
                 line = self._DecodeLine(parser_mediator, raw_line)
 
                 if line_number == 1 and line.startswith("\ufeff"):

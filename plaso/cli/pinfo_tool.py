@@ -83,6 +83,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
     _SUPPORTED_OUTPUT_FORMATS = ("json", "markdown", "text")
 
     _CONTAINER_TYPE_ANALYSIS_REPORT = reports.AnalysisReport.CONTAINER_TYPE
+    _CONTAINER_TYPE_ANALYSIS_WARNING = warnings.AnalysisWarning.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA_STREAM = events.EventDataStream.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_SOURCE = event_sources.EventSource.CONTAINER_TYPE
     _CONTAINER_TYPE_EXTRACTION_WARNING = warnings.ExtractionWarning.CONTAINER_TYPE
@@ -148,6 +149,37 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                     count_container
                 )
             count_container.number_of_events += 1
+
+        preprocessing_warnings_by_path_spec = collections.Counter()
+        preprocessing_warnings_by_parser_chain = collections.Counter()
+
+        if storage_reader.HasAttributeContainers(
+            self._CONTAINER_TYPE_PREPROCESSING_WARNING
+        ):
+            for warning in storage_reader.GetAttributeContainers(
+                self._CONTAINER_TYPE_PREPROCESSING_WARNING
+            ):
+                path_spec_string = self._GetPathSpecificationString(warning.path_spec)
+
+                count_container = preprocessing_warnings_by_path_spec.get(
+                    path_spec_string
+                )
+                if not count_container:
+                    count_container = counts.WarningCount(number_of_events=0)
+                    preprocessing_warnings_by_path_spec[path_spec_string] = (
+                        count_container
+                    )
+                count_container.number_of_events += 1
+
+                count_container = preprocessing_warnings_by_parser_chain.get(
+                    warning.plugin_name
+                )
+                if not count_container:
+                    count_container = counts.WarningCount(number_of_events=0)
+                    preprocessing_warnings_by_parser_chain[warning.plugin_name] = (
+                        count_container
+                    )
+                count_container.number_of_events += 1
 
         recovery_warnings_by_path_spec = collections.Counter()
         recovery_warnings_by_parser_chain = collections.Counter()
@@ -215,6 +247,12 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         storage_counters["extraction_warnings_by_parser_chain"] = (
             extraction_warnings_by_parser_chain
+        )
+        storage_counters["preprocessing_warnings_by_path_spec"] = (
+            preprocessing_warnings_by_path_spec
+        )
+        storage_counters["preprocessing_warnings_by_parser_chain"] = (
+            preprocessing_warnings_by_parser_chain
         )
         storage_counters["recovery_warnings_by_path_spec"] = (
             recovery_warnings_by_path_spec
@@ -795,6 +833,46 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
         if self._output_format in ("markdown", "text"):
             self._PrintAnalysisReportsDetails(storage_reader)
+
+    def _PrintAnalysisWarningCountersTable(self, storage_reader):
+        """Prints a table containing the number of analysis warnings per plugin.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+        """
+        warnings_by_plugin = collections.Counter(
+            warning.plugin_name
+            for warning in storage_reader.GetAttributeContainers(
+                self._CONTAINER_TYPE_ANALYSIS_WARNING
+            )
+        )
+        table_view = views.ViewsFactory.GetTableView(
+            self._views_format_type,
+            column_names=["Plugin name", "Number of warnings"],
+            title="Analysis warnings generated per plugin",
+        )
+        for plugin_name, number_of_warnings in warnings_by_plugin.items():
+            table_view.AddRow([plugin_name or "<No plugin>", f"{number_of_warnings:d}"])
+
+        table_view.Write(self._output_writer)
+
+    def _PrintAnalysisWarningsDetails(self, storage_reader):
+        """Prints the details of the analysis warnings.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+        """
+        generator = storage_reader.GetAttributeContainers(
+            self._CONTAINER_TYPE_ANALYSIS_WARNING
+        )
+        for index, warning in enumerate(generator):
+            table_view = views.ViewsFactory.GetTableView(
+                self._views_format_type, title=f"Analysis warning: {index:d}"
+            )
+            table_view.AddRow(["Message", warning.message])
+            table_view.AddRow(["Plugin name", warning.plugin_name])
+
+            table_view.Write(self._output_writer)
 
     def _PrintCounterDifferences(
         self, differences, column_names=None, reverse=False, title=None
@@ -1446,11 +1524,17 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             table_view = views.ViewsFactory.GetTableView(
                 self._views_format_type, title="Event sources", title_level=2
             )
+            if not (self._verbose or (self._sections and "sources" in self._sections)):
+                number_of_event_sources = storage_reader.GetNumberOfAttributeContainers(
+                    self._CONTAINER_TYPE_EVENT_SOURCE
+                )
+                table_view.AddRow(["Total", f"{number_of_event_sources:d}"])
+                table_view.Write(self._output_writer)
+                return
 
         generator = storage_reader.GetAttributeContainers(
             self._CONTAINER_TYPE_EVENT_SOURCE
         )
-        number_of_event_sources = 0
         for source_index, source in enumerate(generator):
             if self._output_format == "json":
                 if source_index != 0:
@@ -1466,27 +1550,20 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                 self._output_writer.Write(f'"{identifier_string:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
-                if self._verbose or "sources" in self._sections:
-                    path_spec_string = self._GetPathSpecificationString(
-                        source.path_spec
-                    )
+                path_spec_string = self._GetPathSpecificationString(source.path_spec)
 
-                    for path_index, line in enumerate(path_spec_string.split("\n")):
-                        if not line:
-                            continue
+                for path_index, line in enumerate(path_spec_string.split("\n")):
+                    if not line:
+                        continue
 
-                        if path_index == 0:
-                            table_view.AddRow([f"{source_index:d}", line])
-                        else:
-                            table_view.AddRow(["", line])
-
-            number_of_event_sources += 1
+                    if path_index == 0:
+                        table_view.AddRow([f"{source_index:d}", line])
+                    else:
+                        table_view.AddRow(["", line])
 
         if self._output_format == "json":
             self._output_writer.Write("}")
         elif self._output_format in ("markdown", "text"):
-            if not (self._verbose or "sources" in self._sections):
-                table_view.AddRow(["Total", f"{number_of_event_sources:d}"])
             table_view.Write(self._output_writer)
 
     def _PrintStorageOverviewAsTable(self, storage_reader):
@@ -1612,6 +1689,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
           storage_reader (StorageReader): storage reader.
           storage_counters (dict[str, collections.Counter]): storage counters.
         """
+        has_analysis_warnings = storage_reader.HasAttributeContainers(
+            self._CONTAINER_TYPE_ANALYSIS_WARNING
+        )
         has_extraction_warnings = storage_reader.HasAttributeContainers(
             self._CONTAINER_TYPE_EXTRACTION_WARNING
         )
@@ -1626,6 +1706,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         if (
             self._output_format == "text"
+            and not has_analysis_warnings
             and not has_extraction_warnings
             and not has_preprocessing_warnings
             and not has_recovery_warnings
@@ -1707,6 +1788,13 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         self._CONTAINER_TYPE_TIMELINING_WARNING,
                         "Timelining",
                     )
+
+            # TODO: print analysis warnings as part of JSON output format.
+
+            if has_analysis_warnings and self._output_format in ("markdown", "text"):
+                self._PrintAnalysisWarningCountersTable(storage_reader)
+                if self._verbose or "warnings" in self._sections:
+                    self._PrintAnalysisWarningsDetails(storage_reader)
 
     def CompareStores(self):
         """Compares the contents of two stores.
