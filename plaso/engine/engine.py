@@ -20,6 +20,7 @@ from plaso.engine import artifact_filters
 from plaso.engine import knowledge_base
 from plaso.engine import logger
 from plaso.engine import path_filters
+from plaso.engine import path_helper
 from plaso.engine import processing_status
 from plaso.engine import profilers
 from plaso.engine import yaml_filter_file
@@ -77,27 +78,12 @@ class BaseEngine:
         Returns:
           bool: True if the path specification should be excluded from extraction.
         """
-        for find_spec in self._excluded_file_system_find_specs or []:
-            in_mount_point = False
-            for mount_point in self._mount_point_path_specs:
-                try:
-                    if find_spec.ComparePathSpecLocation(
-                        path_spec, file_system, mount_point=mount_point
-                    ):
-                        return True
-
-                    in_mount_point = True
-
-                except ValueError:
-                    # The path specification location is outside the mount point.
-                    pass
-
-            if not in_mount_point and find_spec.ComparePathSpecLocation(
-                path_spec, file_system
-            ):
-                return True
-
-        return False
+        return path_helper.PathHelper.CheckFindSpecsMatch(
+            path_spec,
+            file_system,
+            self._excluded_file_system_find_specs,
+            self._mount_point_path_specs,
+        )
 
     def _SetMountPointPathSpecs(self, file_system_path_specs, resolver_context=None):
         """Sets the mount points that exclusion filters are relative to.

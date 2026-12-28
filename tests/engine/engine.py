@@ -106,6 +106,7 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
                 ("source2",),
                 ("source2", "a_file"),
                 ("source2", "another_file"),
+                ("source_file",),
             ):
                 path = os.path.join(temp_directory, *path_segments)
                 if path_segments[-1].endswith("file"):
@@ -142,6 +143,13 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
                     ["source2", "source"],
                     relative_path,
                     ["source/a_file", "source2/a_file"],
+                ),
+                (["source", "source2"], os.path.join(os.path.sep, "2"), []),
+                (["source", "source2"], os.path.join(os.path.sep, "2", "a_file"), []),
+                (
+                    ["source", "source_file"],
+                    path_specs["source_file"].location,
+                    ["source_file"],
                 ),
                 # A single file source.
                 (["a_file"], absolute_path, ["a_file"]),

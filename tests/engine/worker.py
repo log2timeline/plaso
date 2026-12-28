@@ -1346,6 +1346,46 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(event_data_counts, expected_event_data_counts)
 
+    def testProcessPathSpecWithLocalDirectoryProcessingAndMountPoint(self):
+        """Tests the ProcessPathSpec function with an excluded sub directory."""
+        parser_mediator = parsers_mediator.ParserMediator(
+            resolver_context=context.Context()
+        )
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            a_directory = os.path.join(temp_directory, "a_directory")
+            another_directory = os.path.join(temp_directory, "another_directory")
+            os.mkdir(a_directory)
+            os.mkdir(another_directory)
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_directory
+            )
+            find_spec = file_system_searcher.FindSpec(
+                case_sensitive=False, location="/a_directory", location_separator="/"
+            )
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+            parser_mediator.SetStorageWriter(storage_writer)
+
+            extraction_worker = worker.EventExtractionWorker()
+            extraction_worker.SetLocalDirectoryProcessing(
+                True, excluded_find_specs=[find_spec], mount_points=[path_spec]
+            )
+            extraction_worker.ProcessPathSpec(parser_mediator, path_spec)
+
+            # The excluded sub directory is produced as an event source.
+            self.assertEqual(
+                self._GetEventSourceLocations(storage_writer), [a_directory]
+            )
+
+            local_directory_path_spec = extraction_worker.PopLocalDirectoryPathSpec()
+            self.assertEqual(local_directory_path_spec.location, another_directory)
+            self.assertIsNone(extraction_worker.PopLocalDirectoryPathSpec())
+
+            storage_writer.Close()
+
     def testProcessPathSpecDMG(self):
         """Tests the ProcessPathSpec function on a DMG image."""
         test_file_path = self._GetTestFilePath(["hfsplus_zlib.dmg"])

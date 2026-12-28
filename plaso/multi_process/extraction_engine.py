@@ -1075,10 +1075,6 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
           file_system_path_specs (list[dfvfs.PathSpec]): path specifications of
               the source file systems to process.
         """
-        self._SetMountPointPathSpecs(
-            file_system_path_specs, resolver_context=self._resolver_context
-        )
-
         if self._processing_profiler:
             self._processing_profiler.StartTiming("process_source")
 
@@ -1177,6 +1173,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             self._windows_event_log_providers,
             self._registry_find_specs,
             excluded_find_specs=self._excluded_file_system_find_specs,
+            mount_points=self._mount_point_path_specs,
             enable_sigsegv_handler=self._enable_sigsegv_handler,
             name=process_name,
         )
@@ -1484,6 +1481,11 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         # Set up the task storage before the worker processes.
         self._StartTaskStorage(self._task_storage_format)
+
+        # The worker processes need the mount points to check the exclusion filters.
+        self._SetMountPointPathSpecs(
+            file_system_path_specs, resolver_context=self._resolver_context
+        )
 
         for worker_number in range(self._number_of_worker_processes):
             process_name = f"Worker_{self._last_worker_number:02d}"

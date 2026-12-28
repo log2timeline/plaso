@@ -132,6 +132,43 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         result = path_helper.PathHelper._IsWindowsDrivePathSegment("Windows")
         self.assertFalse(result)
 
+    def testGetContainingMountPoints(self):
+        """Tests the _GetContainingMountPoints function."""
+        root_path = os.path.abspath(os.path.sep)
+        mount_points = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS,
+                location=os.path.join(root_path, *path_segments),
+            )
+            for path_segments in ((), ("source",), ("source", "sub"))
+        ]
+
+        for path_segments, expected_mount_points in (
+            (("source",), mount_points[:2]),
+            (("source", "a_file"), mount_points[:2]),
+            (("source", "sub", "a_file"), mount_points),
+            (("source2", "a_file"), mount_points[:1]),
+        ):
+            with self.subTest(path_segments=path_segments):
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS,
+                    location=os.path.join(root_path, *path_segments),
+                )
+                self.assertEqual(
+                    path_helper.PathHelper._GetContainingMountPoints(
+                        path_spec, mount_points
+                    ),
+                    expected_mount_points,
+                )
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/source/a_file"
+        )
+        self.assertEqual(
+            path_helper.PathHelper._GetContainingMountPoints(path_spec, mount_points),
+            [],
+        )
+
     def testExpandGlobStars(self):
         """Tests the ExpandGlobStars function."""
         paths = path_helper.PathHelper.ExpandGlobStars("/etc/sysconfig/**", "/")

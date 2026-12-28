@@ -231,6 +231,63 @@ class PathHelper:
         return path_segment in ("%%ENVIRON_SYSTEMDRIVE%%", "%SYSTEMDRIVE%")
 
     @classmethod
+    def _GetContainingMountPoints(cls, path_spec, mount_points):
+        """Retrieves the mount points that contain a path specification.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification.
+          mount_points (list[dfvfs.PathSpec]): path specifications of operating system
+              directories.
+
+        Returns:
+          list[dfvfs.PathSpec]: path specifications of the mount points that contain
+              the path specification.
+        """
+        if path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_OS:
+            return []
+
+        # Compare with a trailing path separator, so that "/tmp/source2" is not
+        # considered to be inside of "/tmp/source". Note that os.path.join() does not
+        # add a path separator to a root directory, such as "/".
+        location = os.path.join(path_spec.location, "")
+        return [
+            mount_point
+            for mount_point in mount_points
+            if location.startswith(os.path.join(mount_point.location, ""))
+        ]
+
+    @classmethod
+    def CheckFindSpecsMatch(cls, path_spec, file_system, find_specs, mount_points):
+        """Checks if a path specification matches one of the find specifications.
+
+        The location of a path specification inside a mount point is compared relative
+        to that mount point, otherwise the full location is compared.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification.
+          file_system (dfvfs.FileSystem): file system which the path specification
+              is part of.
+          find_specs (list[dfvfs.FindSpec]): find specifications.
+          mount_points (list[dfvfs.PathSpec]): path specifications of operating system
+              directories that the find specifications are relative to.
+
+        Returns:
+          bool: True if the path specification matches one of the find specifications.
+        """
+        if not find_specs:
+            return False
+
+        containing_mount_points = cls._GetContainingMountPoints(path_spec, mount_points)
+
+        return any(
+            find_spec.ComparePathSpecLocation(
+                path_spec, file_system, mount_point=mount_point
+            )
+            for find_spec in find_specs
+            for mount_point in containing_mount_points or [None]
+        )
+
+    @classmethod
     def ExpandGlobStars(cls, path, path_separator):
         """Expands globstars "**" in a path.
 
