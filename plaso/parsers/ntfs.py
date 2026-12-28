@@ -483,7 +483,10 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
         file_offset = 0
         has_usn_records = False
 
-        while file_offset + self._USN_RECORD_V2_HEADER_SIZE <= file_size:
+        while file_offset + 8 <= file_size:
+            if parser_mediator.abort:
+                break
+
             usn_record_header_data = self._ReadData(file_object, file_offset, 8)
             if usn_record_header_data == bytes(8):
                 file_offset = self._GetNextNonZeroOffset(

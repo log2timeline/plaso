@@ -671,6 +671,42 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 1)
 
+    def testParseExportedDataStreamWithTruncatedRecord(self):
+        """Tests the Parse function on a data stream that ends within a record."""
+        parser = ntfs.NTFSUsnJrnlParser()
+
+        usn_records_data = self._ReadTestFileData(["UsnJrnl.raw"])
+
+        test_data = b"".join([usn_records_data, usn_records_data[:16]])
+        file_object = self._CreateFileObject("UsnJrnl.raw", test_data)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        parser.Parse(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 19)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        # Test that parsing stops when the parser mediator signals abort.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        parser.Parse(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
     def testParseExportedDataStreamWithVersion3(self):
         """Tests the Parse function on a data stream with version 3 USN records."""
         parser = ntfs.NTFSUsnJrnlParser()
@@ -974,6 +1010,12 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         # Test with a zero record size and a non-zero major version.
         test_data = b"".join([bytes(8), b"\x00\x00\x00\x00\x02\x00\x00\x00", bytes(56)])
         file_object = self._CreateFileObject("UsnJrnl.raw", test_data)
+
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Test with data too small to contain an USN record.
+        file_object = self._CreateFileObject("UsnJrnl.raw", b"not ntfs")
 
         with self.assertRaises(errors.WrongParser):
             parser.Parse(parser_mediator, file_object)
