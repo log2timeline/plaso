@@ -146,7 +146,7 @@ class _TestFindSpec:
         super().__init__()
         self._matches = matches
 
-    def CompareLocation(self, unused_file_entry):
+    def CompareLocation(self, unused_file_entry, **unused_kwargs):
         """Compares the location of a file entry.
 
         Returns:
@@ -296,6 +296,8 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             options.image = source_path
             options.path = os.path.join(temp_directory, "export")
             options.quiet = True
+            # Prevent a prompt for the VSS stores.
+            options.vss_stores = "none"
 
             path_filters = [
                 {"description": "Test filter", "type": filter_type, "paths": paths}
@@ -1469,6 +1471,36 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 "_Extend/_RmMetadata/_Repair__Config",
             ],
         )
+
+        # Exclusion filters are relative to a directory source.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            source_path = os.path.join(temp_directory, "source")
+            for path_segments in (("a_file",), ("sub", "a_file"), ("sub", "b_file")):
+                path = os.path.join(source_path, "a_directory", *path_segments)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wt", encoding="utf-8") as file_object:
+                    file_object.write("/".join(path_segments))
+
+            for include, exclude, expected_paths in (
+                (["/a_directory"], ["/a_directory"], []),
+                (["/a_directory"], ["/a_directory/sub"], ["a_file"]),
+                (None, ["/a_directory/sub"], ["a_file"]),
+                (
+                    ["/a_directory"],
+                    ["/a_directory/sub/a_file"],
+                    ["a_file", "sub/b_file"],
+                ),
+            ):
+                with self.subTest(source="directory", include=include, exclude=exclude):
+                    exported_paths = self._ExportWithFilter(
+                        source_path, include=include, exclude=exclude
+                    )
+                    # The exported path contains the path of the source directory.
+                    exported_paths = [
+                        path.rpartition("/source/a_directory/")[2]
+                        for path in exported_paths
+                    ]
+                    self.assertEqual(exported_paths, expected_paths)
 
     def testProcessSourceExtractWithArtifactsFilter(self):
         """Tests the ProcessSource function with a artifacts filter file."""

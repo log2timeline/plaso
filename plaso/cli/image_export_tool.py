@@ -377,6 +377,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         path_spec,
         excluded_find_specs=None,
         included_find_specs=None,
+        mount_point=None,
         processed_path_specs=None,
     ):
         """Extracts file entries.
@@ -391,6 +392,9 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
               of file entries to exclude.
           included_find_specs (Optional[list[dfvfs.FindSpec]]): find specifications
               of file entries to include, where None represents all file entries.
+          mount_point (Optional[dfvfs.PathSpec]): path specification of the mount
+              point that the exclusion filters are relative to, where None represents
+              path_spec, which is also the mount point of the inclusion filters.
           processed_path_specs (Optional[set[str]]): comparables of the path
               specifications that were already processed, where None indicates
               the path specifications should not be tracked.
@@ -398,10 +402,12 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         Yields:
           dfvfs.FileEntry: file entry.
         """
+        if mount_point is None:
+            mount_point = path_spec
 
         def _CheckExcluded(file_entry):
             return any(
-                find_spec.CompareLocation(file_entry)
+                find_spec.CompareLocation(file_entry, mount_point=mount_point)
                 for find_spec in excluded_find_specs or []
             )
 
@@ -450,6 +456,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 yield from self._ExtractFileEntries(
                     sub_path_spec,
                     excluded_find_specs=excluded_find_specs,
+                    mount_point=mount_point,
                     processed_path_specs=processed_path_specs,
                 )
 
