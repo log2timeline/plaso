@@ -262,13 +262,14 @@ class ZeroMQQueue(plaso_queue.Queue):
         if not self._closed_event or not self._terminate_event:
             raise RuntimeError("Missing closed or terminate event.")
 
-        if not abort and self._closed_event.is_set():
+        was_closed = self._closed_event.is_set()
+        if not abort and was_closed:
             raise errors.QueueAlreadyClosed()
 
         self._closed_event.set()
 
         if abort:
-            if not self._closed_event.is_set():
+            if not was_closed:
                 logger.warning(f"[{self.name:s}] Queue aborting, contents may be lost.")
 
             self._linger_seconds = 0
@@ -477,6 +478,9 @@ class ZeroMQPushQueue(ZeroMQQueue):
                     logger.error(f"{self.name:s} unable to push item, raising.")
                     raise errors.QueueFull
 
+                if not block:
+                    time.sleep(0.01)
+
             except KeyboardInterrupt:
                 self.Close(abort=True)
                 raise
@@ -542,6 +546,9 @@ class ZeroMQRequestQueue(ZeroMQQueue):
 
                 continue
 
+        # Once the REQ frame is sent, keep polling until a reply arrives or
+        # the queue is terminated; aborting early breaks REQ/REP lockstep and
+        # causes the server's next reply (for example a task) to be lost.
         while not self._terminate_event.is_set():
             try:
                 return self._ReceiveItemOnActivity(self._zmq_socket)
@@ -591,8 +598,8 @@ class ZeroMQBufferedQueue(ZeroMQQueue):
 
     def __init__(
         self,
-        buffer_timeout_seconds=2,
         buffer_max_size=10000,
+        buffer_timeout_seconds=2,
         delay_open=True,
         linger_seconds=10,
         maximum_items=1000,
@@ -669,42 +676,15 @@ class ZeroMQBufferedQueue(ZeroMQQueue):
               closed.
           RuntimeError: if closed or terminate event is missing.
         """
-        if not self._closed_event or not self._terminate_event:
-            raise RuntimeError("Missing closed or terminate event.")
+        super().Close(abort=abort)
 
-        if not abort and self._closed_event.is_set():
-            raise errors.QueueAlreadyClosed()
-
-        self._closed_event.set()
-
-        if abort:
-            if not self._closed_event.is_set():
-                logger.warning(f"{self.name:s} queue aborting. Contents may be lost.")
-
-            # We can't determine whether a there might be an operation being performed
-            # on the socket in a separate method or thread, so we'll signal that any
-            # such operation should cease.
-            self._terminate_event.set()
-
-            self._linger_seconds = 0
-
-            if self._zmq_thread:
-                logger.debug(f"[{self.name:s}] Waiting for thread to exit.")
-                self._zmq_thread.join(timeout=self.timeout_seconds)
-                if self._zmq_thread.is_alive():
-                    logger.error(
-                        (
-                            f"[{self.name:s}] ZMQ responder thread did not exit within "
-                            f"timeout."
-                        )
-                    )
-        else:
-            logger.debug(
-                (
-                    f"[{self.name:s}] Queue closing, will linger for up to "
-                    f"{self._linger_seconds:d} seconds."
+        if abort and self._zmq_thread:
+            logger.debug(f"[{self.name:s}] Waiting for thread to exit.")
+            self._zmq_thread.join(timeout=self.timeout_seconds)
+            if self._zmq_thread.is_alive():
+                logger.error(
+                    f"[{self.name:s}] ZMQ responder thread did not exit within timeout."
                 )
-            )
 
     def Empty(self):
         """Removes all items from the internal buffer."""
@@ -778,7 +758,7 @@ class ZeroMQBufferedReplyQueue(ZeroMQBufferedQueue):
                 break
 
         logger.info(f"[{self.name:s}] Responder exiting.")
-        self._zmq_socket.close(self._linger_seconds)
+        self._zmq_socket.close(self._linger_seconds * 1000)
 
     def PopItem(self):
         """Pops an item of the queue.
@@ -807,14 +787,14 @@ class ZeroMQBufferedReplyQueue(ZeroMQBufferedQueue):
               push the item to the buffer within the timeout.
           RuntimeError: if closed event is missing.
         """
+        if not self._zmq_socket:
+            self._CreateZMQSocket()
+
         if not self._closed_event:
             raise RuntimeError("Missing closed event.")
 
         if self._closed_event.is_set():
             raise errors.QueueAlreadyClosed()
-
-        if not self._zmq_socket:
-            self._CreateZMQSocket()
 
         try:
             if block:

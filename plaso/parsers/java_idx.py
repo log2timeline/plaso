@@ -157,6 +157,7 @@ class JavaIDXParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                 date_http_header = http_header
                 break
 
+        downloaded_time = None
         if date_http_header:
             # A HTTP header date and time should be formatted according to RFC 1123.
             # The date "should" be in UTC or have associated time zone information
@@ -171,6 +172,7 @@ class JavaIDXParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                     f"Unable to parse date HTTP header string: "
                     f"{date_http_header.value:s} with error: {exception!s}"
                 )
+                downloaded_time = None
                 corrupted = True
 
         event_data = JavaIDXEventData()

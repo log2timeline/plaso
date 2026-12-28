@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the JSON-L parser plugin for Docker container config files."""
 
+import io
+import json
 import unittest
 
 from plaso.parsers.jsonl_plugins import docker_container_config
@@ -49,6 +51,36 @@ class DockerContainerLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         # The event data is not marked as corrupted, since all date and time
         # values were parsed successfully.
         self.assertFalse(getattr(event_data, "_corrupted"))
+
+    def testProcessUnstartedContainer(self):
+        """Tests that Go zero-time StartedAt is treated as unset, not year 1."""
+        plugin = docker_container_config.DockerContainerConfigurationJSONLPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        record = json.dumps(
+            {
+                "ID": "abc123",
+                "Driver": "overlay2",
+                "Config": {"Hostname": "mybox"},
+                "Created": "2024-01-01T00:00:00Z",
+                "State": {
+                    "StartedAt": "0001-01-01T00:00:00Z",
+                    "FinishedAt": "0001-01-01T00:00:00Z",
+                },
+            }
+        )
+        plugin.Process(
+            parser_mediator, file_object=io.BytesIO(f"{record:s}\n".encode("utf-8"))
+        )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.start_time)
+        self.assertIsNone(event_data.end_time)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
 
 
 if __name__ == "__main__":

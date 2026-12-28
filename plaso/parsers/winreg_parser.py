@@ -1,13 +1,12 @@
 """Parser for Windows NT Registry (REGF) files."""
 
-from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import regf as dfwinreg_regf
 from dfwinreg import registry as dfwinreg_registry
 from dfwinreg import registry_searcher as dfwinreg_registry_searcher
 
 from plaso.engine import artifact_filters
-from plaso.lib import specification
 from plaso.filters import path_filter
+from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import logger
 from plaso.parsers import manager
@@ -86,10 +85,7 @@ class WinRegistryParser(interface.FileObjectParser):
                 self._default_plugin = plugin_class()
                 continue
 
-            if (
-                plugin_includes != self.ALL_PLUGINS
-                and plugin_name not in plugin_includes
-            ):
+            if "*" not in plugin_includes and plugin_name not in plugin_includes:
                 continue
 
             plugin_object = plugin_class()
@@ -146,7 +142,7 @@ class WinRegistryParser(interface.FileObjectParser):
 
         try:
             plugin.UpdateChainAndProcess(parser_mediator, registry_key, **kwargs)
-        except (OSError, dfwinreg_errors.WinRegistryValueError) as exception:
+        except Exception as exception:  # pylint: disable=broad-except
             parser_mediator.ProduceWarning(
                 f"in key: {registry_key.path:s} error: {exception!s}"
             )
@@ -250,7 +246,8 @@ class WinRegistryParser(interface.FileObjectParser):
                 break
 
             registry_key = searcher.GetKeyByPath(registry_key_path)
-            self._ParseKey(parser_mediator, win_registry, registry_key)
+            if registry_key:
+                self._ParseKey(parser_mediator, win_registry, registry_key)
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a Windows Registry file-like object.
@@ -294,8 +291,6 @@ class WinRegistryParser(interface.FileObjectParser):
                     )
                 else:
                     win_registry.MapFile(key_path_prefix, registry_file)
-                    # Note that win_registry will close the mapped registry_file.
-                    registry_file = None
 
                     self._ParseKeysFromFindSpecs(
                         parser_mediator,
