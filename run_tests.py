@@ -25,4 +25,6 @@ if __name__ == "__main__":
     if not dependency_helper.CheckTestDependencies():
         sys.exit(1)
 
-    sys.exit(pytest.main(sys.argv[1:]))
+    # The pytest-benchmark plugin loads cProfile, which makes the worker processes
+    # start profiling, and is not needed to run the unit tests.
+    sys.exit(pytest.main(["-p", "no:benchmark", *sys.argv[1:]]))
