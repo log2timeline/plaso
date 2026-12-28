@@ -1091,6 +1091,52 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine._processing_status.error_path_specs, [failed_path_spec]
         )
 
+    def testInternalProcessEventSourcesWithoutPathSpecification(self):
+        """Tests the _ProcessEventSources function without a path specification."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                # An event source without a path specification causes the creation
+                # of the task to fail, which is handled by the catch all.
+                event_source = event_sources.EventSource()
+                storage_writer.AddAttributeContainer(event_source)
+
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                extraction_warnings = list(
+                    storage_writer.GetAttributeContainers("extraction_warning")
+                )
+
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
+        self.assertEqual(len(extraction_warnings), 1)
+        self.assertIsNone(extraction_warnings[0].path_spec)
+        self.assertTrue(
+            extraction_warnings[0].message.startswith(
+                "unable to process path specification with error: "
+            )
+        )
+        self.assertEqual(test_engine._processing_status.error_path_specs, [])
+
     def testInternalUpdateProcessingStatus(self):
         """Tests the _UpdateProcessingStatus function."""
         # pylint: disable=protected-access
@@ -2156,6 +2202,72 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             },
             0,
         )
+
+    def testProcessSourceMultiWithUnexpectedError(self):
+        """Tests the ProcessSourceMulti function with an unexpected error."""
+        # pylint: disable=protected-access
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        session = sessions.Session()
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.artifact_definitions_path = test_artifacts_path
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            number_of_worker_processes=1
+        )
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        stop_calls = []
+        stop_extraction_processes = test_engine._StopExtractionProcesses
+
+        def _StopExtractionProcesses(abort=False):
+            stop_calls.append(abort)
+            stop_extraction_processes(abort=abort)
+
+        def _RaiseRuntimeError(*unused_args, **unused_kwargs):
+            raise RuntimeError("Unable to process source.")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+
+            try:
+                with (
+                    _PatchAttribute(
+                        test_engine, "_StartWorkerProcess", lambda unused_name: None
+                    ),
+                    _PatchAttribute(test_engine, "_ProcessSource", _RaiseRuntimeError),
+                    _PatchAttribute(
+                        test_engine,
+                        "_StopExtractionProcesses",
+                        _StopExtractionProcesses,
+                    ),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        test_engine.ProcessSourceMulti(
+                            storage_writer,
+                            session.identifier,
+                            configuration,
+                            [],
+                            [],
+                            storage_file_path=os.path.join(
+                                temp_directory, "storage.plaso"
+                            ),
+                        )
+
+            finally:
+                storage_writer.Close()
+                # Make sure the task queue thread stops if the test fails.
+                test_engine._task_queue.Close(abort=True)
+
+            # The task storage was removed.
+            self.assertEqual(os.listdir(temp_directory), [])
+
+        self.assertEqual(stop_calls, [True])
 
     def testProcessSourceMultiEdgeCases(self):
         """Tests ProcessSourceMulti config errors, profilers, and abort paths."""
