@@ -88,6 +88,22 @@ class BloomTest(test_lib.AnalysisPluginTestCase):
         expected_labels = ["bloom_present"]
         self.assertEqual(labels, expected_labels)
 
+    def testTestLoadingAndCorruptFile(self):
+        """Tests TestLoading on valid, missing, unset, and corrupt bloom files."""
+        plugin = bloom.BloomAnalysisPlugin()
+        self.assertFalse(plugin.TestLoading())
+
+        plugin.SetBloomDatabasePath("test_data/plaso.bloom")
+        self.assertTrue(plugin.TestLoading())
+
+        plugin.SetBloomDatabasePath("/nonexistent/path/to/missing.bloom")
+        with self.assertLogs("analysis", level="WARNING"):
+            self.assertFalse(plugin.TestLoading())
+
+        plugin.SetBloomDatabasePath("test_data/syslog/syslog")
+        with self.assertLogs("analysis", level="WARNING"):
+            self.assertFalse(plugin.TestLoading())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,21 +2,16 @@
 
 import yara  # pylint: disable=import-error
 
-try:
-    from yara import Error as YaraError  # pylint: disable=import-error
-except ImportError:
-    from yara import YaraError  # pylint: disable=import-error
-
-try:
-    from yara import TimeoutError as YaraTimeoutError  # pylint: disable=import-error
-except ImportError:
-    from yara import YaraTimeoutError  # pylint: disable=import-error
-
 from plaso.analyzers import interface
 from plaso.analyzers import logger
 from plaso.analyzers import manager
 from plaso.containers import analyzer_result
 from plaso.lib import definitions
+
+_YaraError = getattr(yara, "Error", getattr(yara, "YaraError", Exception))
+_YaraTimeoutError = getattr(
+    yara, "TimeoutError", getattr(yara, "YaraTimeoutError", Exception)
+)
 
 
 class YaraAnalyzer(interface.BaseAnalyzer):
@@ -50,14 +45,19 @@ class YaraAnalyzer(interface.BaseAnalyzer):
             return
 
         try:
-            self._matches = self._rules.match(data=data, timeout=self._MATCH_TIMEOUT)
+            matches = self._rules.match(data=data, timeout=self._MATCH_TIMEOUT)
+            existing_rules = {match.rule for match in self._matches}
+            for match in matches:
+                if match.rule not in existing_rules:
+                    existing_rules.add(match.rule)
+                    self._matches.append(match)
 
-        except YaraTimeoutError:
+        except _YaraTimeoutError:
             logger.error(
                 f"Could not process file within timeout: {self._MATCH_TIMEOUT:d}"
             )
 
-        except YaraError as exception:
+        except _YaraError as exception:
             logger.error(f"Error processing file with Yara: {exception!s}.")
 
     def GetResults(self):

@@ -285,6 +285,8 @@ source: 'Google Analytics Cookies'
 ---
 type: 'conditional'
 data_type: 'cookie:google:analytics:utmz'
+custom_helpers:
+- identifier: 'google_analytics_utmz'
 message:
 - '{url}'
 - '({cookie_name})'
@@ -359,7 +361,7 @@ short_message:
 - '{hostname}'
 - '({cookie_name})'
 short_source: 'WEBHIST'
-source: 'Firefox Cache'
+source: 'Firefox Cookies'
 ---
 type: 'basic'
 data_type: 'firefox:downloads:download'
@@ -479,12 +481,12 @@ source: 'MSIE WebCache containers record'
 type: 'conditional'
 data_type: 'msie:webcache:cookie'
 message:
-- '{url}'
-- '<{path}>'
+- '{request_domain}'
 - '({cookie_name})'
+- 'Value: {cookie_value}'
 - 'Flags: {flags}'
 short_message:
-- '{url}'
+- '{request_domain}'
 - '({cookie_name})'
 short_source: 'WEBHIST'
 source: 'MSIE WebCache cookies record'
@@ -514,7 +516,7 @@ source: 'MSIE WebCache partitions record'
 type: 'conditional'
 data_type: 'msiecf:leak'
 boolean_helpers:
-- input_attribute: 'recovered'
+- input_attribute: '_recovered'
   output_attribute: 'recovered_string'
   value_if_true: '[Recovered Entry]'
 custom_helpers:
@@ -532,7 +534,7 @@ source: 'MSIE Cache File leak record'
 type: 'conditional'
 data_type: 'msiecf:redirected'
 boolean_helpers:
-- input_attribute: 'recovered'
+- input_attribute: '_recovered'
   output_attribute: 'recovered_string'
   value_if_true: '[Recovered Entry]'
 message:
@@ -546,7 +548,7 @@ source: 'MSIE Cache File redirected record'
 type: 'conditional'
 data_type: 'msiecf:url'
 boolean_helpers:
-- input_attribute: 'recovered'
+- input_attribute: '_recovered'
   output_attribute: 'recovered_string'
   value_if_true: '[Recovered Entry]'
 custom_helpers:

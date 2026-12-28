@@ -1,7 +1,8 @@
 """Text parser plugin for Apache access log (access.log) files.
 
 Parser based on the two default apache formats, common and combined log format defined
-in: https://httpd.apache.org/docs/2.4/logs.html
+in:
+https://httpd.apache.org/docs/2.4/logs.html
 
 The combined log format is also the default access log format of nginx, see:
 https://nginx.org/en/docs/http/ngx_http_log_module.html#log_format
@@ -21,8 +22,8 @@ class ApacheAccessLogEventData(events.EventData):
     """Apache access log event data.
 
     Attributes:
-      http_request_referer (str): http request referer header information.
       http_request (str): first line of http request.
+      http_request_referer (str): http request referer header information.
       http_request_user_agent (str): http request user agent header information.
       http_response_bytes (int): http response bytes size without headers.
       http_response_code (int): http response code from server.

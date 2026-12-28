@@ -1,5 +1,6 @@
 """Parser for PL/SQL Developer Recall files."""
 
+import math
 import os
 
 from dfdatetime import delphi_date_time as dfdatetime_delphi_date_time
@@ -108,7 +109,11 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         # The minimum date is unknown hence assuming it is limited to:
         # 0001-01-01 00:00:00.000 (approximate -693593 days since epoch).
 
-        if tdatetime_value < -693593.0 or tdatetime_value > 2958465.0:
+        if (
+            not math.isfinite(tdatetime_value)
+            or tdatetime_value < -693593.0
+            or tdatetime_value > 2958465.0
+        ):
             raise errors.ParseError("Invalid TDateTime value out bounds")
 
         return dfdatetime_delphi_date_time.DelphiDateTime(timestamp=tdatetime_value)
@@ -158,7 +163,7 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         # range instead?
         current_year = parser_mediator.GetCurrentYear()
 
-        if year > current_year + 6:
+        if year is None or year > current_year + 6:
             return False
 
         # Take the first word from the query field and attempt to match that against
@@ -208,7 +213,7 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
 
             try:
                 date_time = self._ParseTDateTimeValue(pls_record.last_written_time)
-            except errors.ParseError:
+            except errors.ParseError as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to parse TDateTime value of record at offset: "
                     f"0x{file_offset:08x} with error: {exception!s}"

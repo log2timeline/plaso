@@ -75,11 +75,15 @@ class MacOSLoginWindowPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           top_level (Optional[dict[str, object]]): plist top-level item.
         """
-        for item in top_level.get("AutoLaunchedApplicationDictionary", []):
-            event_data = MacOSLoginWindowManagedLoginItemEventData()
-            event_data.is_hidden = item.get("Hide")
-            event_data.path = item.get("Path")
-            parser_mediator.ProduceEventData(event_data)
+        auto_launched = top_level.get("AutoLaunchedApplicationDictionary")
+        if isinstance(auto_launched, list):
+            for item in auto_launched:
+                if not isinstance(item, dict):
+                    continue
+                event_data = MacOSLoginWindowManagedLoginItemEventData()
+                event_data.is_hidden = item.get("Hide")
+                event_data.path = item.get("Path")
+                parser_mediator.ProduceEventData(event_data)
 
         event_data = MacOSLoginWindowEventData()
         event_data.login_hook = top_level.get("LoginHook")

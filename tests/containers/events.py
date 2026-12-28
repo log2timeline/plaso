@@ -42,6 +42,19 @@ class DateLessLogHelperTest(shared_test_lib.BaseTestCase):
 
         attribute_container.SetEventDataStreamIdentifier(None)
 
+    def testGetDatesReturnTuples(self):
+        """Tests GetEarliestDate, GetLastRelativeDate, and GetLatestDate."""
+        helper = events.DateLessLogHelper()
+        helper.granularity = events.DateLessLogHelper.GRANULARITY_NO_DATE
+        helper.earliest_date = [2024, 5, 1]
+        helper.last_relative_date = [2024, 5, 2]
+        helper.latest_date = [2024, 5, 3]
+
+        self.assertEqual(helper.GetEarliestDate(), (2024, 5, 1))
+        self.assertEqual(helper.GetLastRelativeDate(), (2024, 5, 2))
+        self.assertEqual(helper.GetLatestDate(), (2024, 5, 3))
+        self.assertIsInstance(helper.GetLatestDate(), tuple)
+
 
 class EventValuesHelperTest(shared_test_lib.BaseTestCase):
     """Tests for the event values helper functions."""
@@ -192,6 +205,27 @@ class EventObjectTest(shared_test_lib.BaseTestCase):
 
         attribute_container.SetEventDataIdentifier(None)
 
+    def testLessThan(self):
+        """Tests the __lt__ strict weak ordering and None timestamp_desc."""
+        event1 = events.EventObject()
+        event1.timestamp = 200
+        event1.timestamp_desc = "a"
+
+        event2 = events.EventObject()
+        event2.timestamp = 100
+        event2.timestamp_desc = "z"
+
+        self.assertTrue(event2 < event1)
+        self.assertFalse(event1 < event2)
+
+        event3 = events.EventObject()
+        event3.timestamp = 100
+        event3.timestamp_desc = None
+        event4 = events.EventObject()
+        event4.timestamp = 100
+        event4.timestamp_desc = None
+        self.assertFalse(event3 < event4)
+
 
 class EventTagTest(shared_test_lib.BaseTestCase):
     """Tests for the event tag attribute container."""
@@ -218,6 +252,24 @@ class EventTagTest(shared_test_lib.BaseTestCase):
         attribute_container = events.EventTag()
 
         attribute_container.SetEventIdentifier(None)
+
+    def testAddLabelAndAddLabelsValidation(self):
+        """Tests AddLabel and AddLabels reject trailing newlines and non-strings."""
+        event_tag = events.EventTag()
+        event_tag.AddLabel("valid_label")
+        self.assertEqual(event_tag.labels, ["valid_label"])
+
+        with self.assertRaises(ValueError):
+            event_tag.AddLabel("malware\n")
+
+        with self.assertRaises(TypeError):
+            event_tag.AddLabel(123)
+
+        with self.assertRaises(ValueError):
+            event_tag.AddLabels(["ok", "bad\n"])
+
+        with self.assertRaises(TypeError):
+            event_tag.AddLabels([None])
 
 
 if __name__ == "__main__":

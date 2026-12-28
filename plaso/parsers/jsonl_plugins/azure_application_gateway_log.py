@@ -27,14 +27,14 @@ class AzureApplicationGatewayAccessEventData(events.EventData):
       received_bytes (int): Size of packet received, in bytes.
       recorded_time (dfdatetime.DateTimeValues): date and time the log entry
           was recorded.
+      request_host (str): IP address or name of the requested host as listed in the
+          x-original-host header, which could have been changed by a reverse proxy.
       request_query (str): Server-Routed: Back-end pool instance that was sent
           the request. X-AzureApplicationGateway-LOG-ID: Correlation ID used for
           the request. It can be used to troubleshoot traffic issues on
           the back-end servers. SERVER-STATUS: HTTP response code that application
           gateway received from the back-end.
       request_uri (str): URI of the received request.
-      request_host (str): IP address or name of the requested host as listed in the
-          x-original-host header, which could have been changed by a reverse proxy.
       sent_bytes (int): Size of packet sent, in bytes.
       server_response_latency (str): Latency of the response (in seconds) from
           the back-end server.
@@ -116,6 +116,8 @@ class AzureApplicationGatewayAccessLogJSONLPlugin(interface.JSONLPlugin):
         properties_json_dict = self._GetJSONValue(
             json_dict, "properties", default_value={}
         )
+        if not isinstance(properties_json_dict, dict):
+            properties_json_dict = {}
         date_time, corrupted = self._ParseISO8601DateTimeString(
             parser_mediator, json_dict, "timeStamp"
         )
@@ -200,6 +202,7 @@ class AzureApplicationGatewayAccessLogJSONLPlugin(interface.JSONLPlugin):
         if (
             None in (operation_name, properties, iso8601_string)
             or operation_name != "ApplicationGatewayAccess"
+            or not isinstance(iso8601_string, str)
         ):
             return False
 
