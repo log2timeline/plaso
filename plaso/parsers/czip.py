@@ -52,42 +52,51 @@ class CompoundZIPParser(interface.FileObjectParser):
                 f"with error: {exception!s}"
             )
 
-        for plugin_name, plugin in self._plugins_per_name.items():
-            if parser_mediator.abort:
-                break
+        try:
+            for plugin_name, plugin in self._plugins_per_name.items():
+                if parser_mediator.abort:
+                    break
 
-            profiling_name = "/".join([self.NAME, plugin.NAME])
+                profiling_name = "/".join([self.NAME, plugin.NAME])
 
-            parser_mediator.SampleFormatCheckStartTiming(profiling_name)
+                parser_mediator.SampleFormatCheckStartTiming(profiling_name)
 
-            try:
-                result = plugin.CheckRequiredPaths(zip_file)
-            finally:
-                parser_mediator.SampleFormatCheckStopTiming(profiling_name)
+                result = False
+                try:
+                    result = plugin.CheckRequiredPaths(zip_file)
+                except Exception as exception:  # pylint: disable=broad-except
+                    parser_mediator.ProduceWarning(
+                        f"plugin: {plugin_name:s} unable to check ZIP file: "
+                        f"{display_name:s} with error: {exception!s}"
+                    )
+                finally:
+                    parser_mediator.SampleFormatCheckStopTiming(profiling_name)
 
-            if not result:
+                if not result:
+                    logger.debug(
+                        f"Skipped parsing file: {display_name:s} with plugin: "
+                        f"{plugin_name:s}"
+                    )
+                    continue
+
                 logger.debug(
-                    f"Skipped parsing file: {display_name:s} with plugin: "
-                    f"{plugin_name:s}"
+                    f"Parsing file: {display_name:s} with plugin: {plugin_name:s}"
                 )
-                continue
 
-            logger.debug(f"Parsing file: {display_name:s} with plugin: {plugin_name:s}")
+                parser_mediator.SampleStartTiming(profiling_name)
 
-            parser_mediator.SampleStartTiming(profiling_name)
+                try:
+                    plugin.UpdateChainAndProcess(parser_mediator, zip_file=zip_file)
 
-            try:
-                plugin.UpdateChainAndProcess(parser_mediator, zip_file=zip_file)
-
-            except Exception as exception:  # pylint: disable=broad-except
-                parser_mediator.ProduceWarning(
-                    f"plugin: {plugin_name:s} unable to parse ZIP file: "
-                    f"{display_name:s} with error: {exception!s}"
-                )
-            finally:
-                parser_mediator.SampleStopTiming(profiling_name)
-
-        zip_file.close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    parser_mediator.ProduceWarning(
+                        f"plugin: {plugin_name:s} unable to parse ZIP file: "
+                        f"{display_name:s} with error: {exception!s}"
+                    )
+                finally:
+                    parser_mediator.SampleStopTiming(profiling_name)
+        finally:
+            zip_file.close()
 
 
 manager.ParsersManager.RegisterParser(CompoundZIPParser)

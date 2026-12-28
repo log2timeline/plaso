@@ -42,18 +42,18 @@ class HashersManager:
         """
         hasher_names = []
 
-        if not hasher_names_string or hasher_names_string.strip() == "none":
+        normalized_string = (hasher_names_string or "").strip().lower()
+        if not normalized_string or normalized_string == "none":
             return hasher_names
 
-        if hasher_names_string.strip() == "all":
+        if normalized_string == "all":
             return cls.GetHasherNames()
 
-        for hasher_name in hasher_names_string.split(","):
+        for hasher_name in normalized_string.split(","):
             hasher_name = hasher_name.strip()
             if not hasher_name:
                 continue
 
-            hasher_name = hasher_name.lower()
             if hasher_name in cls._hasher_classes:
                 hasher_names.append(hasher_name)
 

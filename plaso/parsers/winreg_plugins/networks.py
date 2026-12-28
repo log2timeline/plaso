@@ -74,25 +74,19 @@ class NetworksWindowsRegistryPlugin(
         network_info = {}
         for category in signatures_key.GetSubkeys():
             for signature in category.GetSubkeys():
-                profile_guid_value = signature.GetValueByName("ProfileGuid")
-                if profile_guid_value:
-                    profile_guid = profile_guid_value.GetDataAsObject()
-                else:
+                profile_guid = self._GetValueFromKey(signature, "ProfileGuid")
+                if not isinstance(profile_guid, str) or not profile_guid:
                     continue
 
                 registry_value = signature.GetValueByName("DefaultGatewayMac")
-                if registry_value:
+                if registry_value and registry_value.data:
                     default_gateway_mac_address = ":".join(
                         [f"{octet:02x}" for octet in bytearray(registry_value.data)]
                     )
                 else:
                     default_gateway_mac_address = None
 
-                registry_value = signature.GetValueByName("DnsSuffix")
-                if registry_value:
-                    dns_suffix = registry_value.GetDataAsObject()
-                else:
-                    dns_suffix = None
+                dns_suffix = self._GetValueFromKey(signature, "DnsSuffix")
 
                 network_info[profile_guid] = (default_gateway_mac_address, dns_suffix)
 
@@ -117,11 +111,15 @@ class NetworksWindowsRegistryPlugin(
         if not registry_value:
             return None, False
 
+        value_data = self._GetValueData(parser_mediator, registry_key, registry_value)
+        if not value_data:
+            return None, False
+
         systemtime_map = self._GetDataTypeMap("systemtime")
 
         try:
             systemtime = self._ReadStructureFromByteStream(
-                registry_value.data, 0, systemtime_map
+                value_data, 0, systemtime_map
             )
         except (ValueError, errors.ParseError) as exception:
             parser_mediator.ProduceWarning(

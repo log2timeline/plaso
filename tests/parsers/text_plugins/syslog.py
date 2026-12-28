@@ -1,18 +1,40 @@
 #!/usr/bin/env python3
 """Tests for the syslog text parser plugin."""
 
+import time
 import unittest
 
 from dfvfs.helpers import fake_file_system_builder
+import pyparsing
 
+from plaso.lib import errors
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import syslog
 
 from tests.parsers.text_plugins import test_lib
 
 
+class _FakeGrammar:
+    """Fake pyparsing grammar for testing error and edge paths."""
+
+    # pylint: disable=invalid-name
+
+    def __init__(self, result=None, exception=None):
+        """Initializes a fake pyparsing grammar."""
+        self._exception = exception
+        self._result = result
+
+    def parse_string(self, unused_string):
+        """Returns the configured result or raises the configured exception."""
+        if self._exception is not None:
+            raise self._exception
+        return self._result
+
+
 class SyslogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the syslog text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -691,6 +713,105 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(arguments[113], "arg0112")
         self.assertEqual(arguments[200], "arg0199")
 
+    def testSyslogCommentEventData(self):
+        """Tests SyslogCommentEventData initialization."""
+        event_data = syslog.SyslogCommentEventData()
+        self.assertEqual(event_data.data_type, "syslog:comment")
+        self.assertIsNone(event_data.last_written_time)
+        self.assertIsNone(event_data.message_body)
+
+    def testHelperErrorPaths(self):
+        """Tests message body parser error and edge paths."""
+        plugin = syslog.SyslogTextPlugin()
+
+        # _ParseCronMessageBody ParseException, missing key, and unknown key.
+        self.assertIsNone(plugin._ParseCronMessageBody("not a cron message"))
+
+        test_plugin = syslog.SyslogTextPlugin()
+        setattr(
+            test_plugin,
+            "_CRON_MESSAGE",
+            _FakeGrammar(result=pyparsing.ParseResults([])),
+        )
+        self.assertIsNone(test_plugin._ParseCronMessageBody("anything"))
+
+        unknown_result = pyparsing.ParseResults([{}])
+        unknown_result["unknown"] = {}
+        setattr(test_plugin, "_CRON_MESSAGE", _FakeGrammar(result=unknown_result))
+        self.assertIsNone(test_plugin._ParseCronMessageBody("anything"))
+
+        # _ParseRunPartsMessageBody ParseException.
+        self.assertIsNone(plugin._ParseRunPartsMessageBody("not a run-parts message"))
+
+        # _ParseSshdMessageBody missing key and unknown key.
+        setattr(
+            test_plugin,
+            "_SSHD_MESSAGE",
+            _FakeGrammar(result=pyparsing.ParseResults([])),
+        )
+        self.assertIsNone(test_plugin._ParseSshdMessageBody("anything"))
+
+        setattr(test_plugin, "_SSHD_MESSAGE", _FakeGrammar(result=unknown_result))
+        self.assertIsNone(test_plugin._ParseSshdMessageBody("anything"))
+
+        # _ParseSudoContinuedCommand username mismatch returns False.
+        event_data = syslog.SyslogSudoCommandEventData()
+        event_data.username = "alice"
+        event_data.command_line = "/bin/echo a"
+        plugin._sudo_command_event_data = event_data
+        self.assertFalse(
+            plugin._ParseSudoContinuedCommand("bob : (command continued) b")
+        )
+        plugin._sudo_command_event_data = None
+
+        # _ParseTimeElements 9-element tuple and invalid tuple.
+        date_time = plugin._ParseTimeElements([2020, 5, 31, 0, 0, 45, 0, "+", 2])
+        self.assertEqual(
+            date_time.CopyToDateTimeStringISO8601(),
+            "2020-05-31T00:00:45.000000+02:00",
+        )
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseTimeElements([2020, 99, 99, 0, 0, 0, 0, "+", 0, 0])
+
+        # CheckRequiredFormat invalid date time returns False.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(
+            "/file.txt",
+            b"2020-99-99T00:00:45.738158+00:00 localhost systemd[1]: msg\n",
+        )
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
+        parser_mediator = self._CreateParserMediator(None, file_entry=file_entry)
+        file_object = file_entry.GetFileObject()
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+        self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
+    def testProcessAnacronAndRunParts(self):
+        """Tests SyslogTextPlugin with anacron and run-parts reporters."""
+        plugin = syslog.SyslogTextPlugin()
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        data = (
+            b"2020-05-31T00:00:45.000000+00:00 localhost anacron[100]: "
+            b"Job `cron.daily' started\n"
+            b"2020-05-31T00:00:46.000000+00:00 localhost run-parts[101]: "
+            b"(/etc/cron.daily) starting apt-compat\n"
+        )
+        file_system_builder.AddFile("/file.txt", data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        file_object = file_entry.GetFileObject()
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.data_type, "syslog:anacron:job_start")
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(event_data.data_type, "syslog:run_parts:script_start")
+
 
 class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the traditional syslog text parser plugin."""
@@ -818,6 +939,22 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
             b"gpgv: Signature made Wed Oct 22 17:40:30 2014 UTC using DSA key ID "
             b"437D05B5\n"
         )
+        file_system_builder.AddFile("/file.txt", data)
+
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
+
+        parser_mediator = self._CreateParserMediator(None, file_entry=file_entry)
+
+        file_object = file_entry.GetFileObject()
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+
+        result = plugin.CheckRequiredFormat(parser_mediator, text_reader)
+        self.assertFalse(result)
+
+        # Check traditional syslog format with an invalid date.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        data = b"Feb 30 07:52:33 myhostname.myhost.com client[30840]: INFO\n"
         file_system_builder.AddFile("/file.txt", data)
 
         file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
@@ -1557,14 +1694,109 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessLogLine(self):
+        """Tests the Process function with variations of the log line."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        # The first 3 and the last log line are parsed with the log line regular
+        # expression, the other log lines with the log line grammar.
+        data = (
+            b"Jan 22 07:52:33 myhostname.myhost.com client[30840]: INFO No new "
+            b"content in \xc3\xadmynd.dd.\n"
+            b"Jan 23 00:00:00.123456 myhostname client[1234]<auth>: with facility\n"
+            b"Jan 24 01:02:03 myhostname client:first line  \nsecond line\n"
+            b"Jan 25 01:02:03 kernel: [  123.456789] without hostname\n"
+            b"Jan 26\t01:02:03 myhostname client: tab separator\n"
+            b"Jan 27 01:02:03 myhostname client[123456]: PID out of bounds\n"
+            b"Jan 28 01:02:03 myhostname client [123]: space before the PID\n"
+            b"Jan 29 01:02:03 myhostname client :space before the colon\n"
+            b"Feb 1 01:02:03 myhostname client: single space\n"
+            b"Feb  2 01:02:03 myhostname client: without end of line"
+        )
+
+        storage_writer = self._ProcessByteStream(plugin, data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 10)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = [
+            ("0000-01-22T07:52:33", 30840, "INFO No new content in \u00edmynd.dd."),
+            ("0000-01-23T00:00:00", 1234, "with facility"),
+            ("0000-01-24T01:02:03", None, "first line  \nsecond line"),
+            ("0000-01-25T01:02:03", None, "[  123.456789] without hostname"),
+            ("0000-01-26T01:02:03", None, "tab separator"),
+            ("0000-01-27T01:02:03", None, "[123456]: PID out of bounds"),
+            ("0000-01-28T01:02:03", 123, "space before the PID"),
+            ("0000-01-29T01:02:03", None, "space before the colon"),
+            ("0000-02-01T01:02:03", None, "single space"),
+            ("0000-02-02T01:02:03", None, "without end of line"),
+        ]
+        for index, (last_written_time, pid, message_body) in enumerate(
+            expected_event_values
+        ):
+            expected_hostname = "myhostname"
+            expected_reporter = "client"
+            if index == 0:
+                expected_hostname = "myhostname.myhost.com"
+            elif index == 3:
+                expected_hostname = None
+                expected_reporter = "kernel"
+
+            expected_values = {
+                "data_type": "syslog:line",
+                "hostname": expected_hostname,
+                "last_written_time": last_written_time,
+                "message_body": message_body,
+                "pid": pid,
+                "reporter": expected_reporter,
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_values)
+
+    def testLogLineRegexWithLongReporter(self):
+        """Tests the log line regular expression with a long reporter.
+
+        The processing time must be linear to the size of a line that does not match. If
+        it is quadratic matching these lines takes more than 20 seconds.
+        """
+        # pylint: disable=protected-access
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        reporter = "a" * 200000
+
+        match = plugin._LOG_LINE_REGEX.match(
+            f"Jan 22 07:52:33 myhostname {reporter:s}[123]: message\n"
+        )
+        self.assertIsNotNone(match)
+        self.assertEqual(match["reporter"], reporter)
+        self.assertEqual(match["pid"], "123")
+
+        start_time = time.process_time()
+
+        for suffix in (" [123]: message\n", "  \n"):
+            match = plugin._LOG_LINE_REGEX.match(
+                f"Jan 22 07:52:33 myhostname {reporter:s}{suffix:s}"
+            )
+            self.assertIsNone(match)
+
+        self.assertLess(time.process_time() - start_time, 5.0)
+
     def testProcessLongComment(self):
         """Tests the Process function with a long syslog comment line.
 
-        Bounding the comment-body scan to the current line leaves the parsed
-        message body unchanged, whether the comment body is short or long. This
-        parses a long comment line and checks that it produces the same event
-        data structure and message body as the short comment line parsed by
-        testProcessComment.
+        Bounding the comment-body scan to the current line leaves the parsed message
+        body unchanged, whether the comment body is short or long. This parses a long
+        comment line and checks that it produces the same event data structure and
+        message body as the short comment line parsed by testProcessComment.
         """
         plugin = syslog.TraditionalSyslogTextPlugin()
 
@@ -1572,7 +1804,7 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
 
         data = (
             b"Jan 22 07:54:32 myhostname client[30840]: starting up\n"
-            + f"Jan 22 07:54:32: --- {comment_body} ---\n".encode("utf-8")
+            + f"Jan 22 07:54:32: --- {comment_body:s} ---\n".encode("utf-8")
         )
 
         storage_writer = self._ProcessByteStream(plugin, data)
@@ -1584,11 +1816,52 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
 
         expected_event_values = {
             "data_type": "syslog:line",
-            "message_body": f"{comment_body} ---",
+            "message_body": f"{comment_body:s} ---",
             "reporter": "---",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessSudoContinuedAndCheckRequiredFormatErrors(self):
+        """Tests TraditionalSyslogTextPlugin sudo continuation and format checks."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        data = (
+            b"Jan 22 07:54:32 myhostname sudo[100]:   ubuntu : TTY=pts/0 ; "
+            b"PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/echo first\n"
+            b"Jan 22 07:54:32 myhostname sudo[100]:   ubuntu : "
+            b"(command continued) second\n"
+        )
+        storage_writer = self._ProcessByteStream(plugin, data)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.command_line, "/bin/echo first second")
+
+        # CheckRequiredFormat invalid date (ParseError) returns False.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(
+            "/file.txt", b"Jan 99 07:54:32 myhostname client[1]: msg\n"
+        )
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
+        parser_mediator = self._CreateParserMediator(None, file_entry=file_entry)
+        file_object = file_entry.GetFileObject()
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+        self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
+    def testProcessRFC3339HourOnlyOffset(self):
+        """Tests RFC-3339 syslog lines with +HH offsets do not merge."""
+        plugin = syslog.SyslogTextPlugin()
+        data = (
+            b"2020-05-31T00:00:45.698463+00 myhost app: first\n"
+            b"2020-05-31T00:00:46.698463+00 myhost app: second\n"
+        )
+        storage_writer = self._ProcessByteStream(plugin, data)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        first_event = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        second_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(first_event.message_body, "first")
+        self.assertEqual(second_event.message_body, "second")
 
 
 if __name__ == "__main__":

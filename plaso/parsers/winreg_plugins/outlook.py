@@ -74,12 +74,16 @@ class OutlookSearchMRUPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             # Ignore any value that is empty or that does not contain an integer.
-            if not registry_value.data or not registry_value.DataIsInteger():
+            if not registry_value.DataIsInteger():
                 continue
 
             # TODO: change this 32-bit integer into something meaningful, for now
             # the value name is the most interesting part.
-            value_integer = registry_value.GetDataAsObject()
+            value_integer = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if not isinstance(value_integer, int):
+                continue
 
             entries.append(f"{registry_value.name:s}: 0x{value_integer:08x}")
 

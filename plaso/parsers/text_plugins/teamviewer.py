@@ -191,13 +191,16 @@ class TeamViewerApplicationLogTextPlugin(interface.TextPluginWithLineContinuatio
           ParseError: if the structure cannot be parsed.
         """
         if key == "_line_continuation":
-            message_body = structure.strip()
-            self._body_lines.append(message_body)
+            if self._body_lines is not None:
+                message_body = structure.strip()
+                self._body_lines.append(message_body)
 
         else:
             if self._event_data:
                 self._event_data.message_body = "".join(self._body_lines)
                 parser_mediator.ProduceEventData(self._event_data)
+                self._event_data = None
+                self._body_lines = None
 
             self._ParseLogLine(structure)
 
@@ -233,6 +236,7 @@ class TeamViewerApplicationLogTextPlugin(interface.TextPluginWithLineContinuatio
             date_time = dfdatetime_time_elements.TimeElementsInMilliseconds(
                 time_elements_tuple=time_elements_tuple
             )
+            date_time.is_local_time = True
             return date_time
 
         except (IndexError, TypeError, ValueError) as exception:

@@ -35,20 +35,5 @@ class AnalysisReport(interface.AttributeContainer):
         self.text = text
         self.time_compiled = None
 
-    def CopyToDict(self):
-        """Copies the attribute container to a dictionary.
-
-        Returns:
-          dict[str, object]: attribute values per name.
-        """
-        dictionary = {}
-        for attribute_name, attribute_value in self.GetAttributes():
-            if attribute_value is None:
-                continue
-
-            dictionary[attribute_name] = attribute_value
-
-        return dictionary
-
 
 manager.AttributeContainersManager.RegisterAttributeContainer(AnalysisReport)

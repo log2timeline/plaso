@@ -14,8 +14,8 @@ class Expression:
     """An event filter parser expression.
 
     Attributes:
-      attribute (str): attribute or None if not set.
       args (list[object]): arguments.
+      attribute (str): attribute or None if not set.
       number_of_args (int): expected number of arguments.
       operator (str): operator or None if not set.
     """
