@@ -103,6 +103,13 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
                 }
             )
 
+        # Conditional formatter with a short message that is not a list.
+        definition_values = dict(self._FORMATTERS_YAML)
+        definition_values["short_message"] = "System event"
+
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(definition_values)
+
         # Basic formatter with all helper types.
         basic_definition = {
             "type": "basic",
@@ -146,6 +153,13 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(formatter.data_type, "test:basic")
         self.assertEqual(len(formatter.helpers), 3)
         self.assertEqual(formatter.custom_helpers, ["custom_helper"])
+
+        # Basic formatter with a short message that is not a string.
+        definition_values = dict(basic_definition)
+        definition_values["short_message"] = ["{display_name}"]
+
+        with self.assertRaises(errors.ParseError):
+            test_formatters_file._ReadFormatterDefinition(definition_values)
 
     def testReadRangeHelpers(self):
         """Tests reading and using range helpers from YAML."""

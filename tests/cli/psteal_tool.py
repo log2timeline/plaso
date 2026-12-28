@@ -316,6 +316,38 @@ class PstealToolTest(test_lib.CLIToolTestCase):
             output = output_writer.ReadOutput()
             self._CheckOutput(output, expected_output)
 
+    def testExtractEventsFromSourceWithProcessingSettings(self):
+        """Tests the ExtractEventsFromSources function shows processing settings."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.single_process = True
+        options.status_view_interval = 0.5
+        options.status_view_mode = "window"
+        options.source = test_file_path
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+            options.write = os.path.join(temp_directory, "output.txt")
+
+            test_tool.ParseOptions(options)
+
+            test_tool.ExtractEventsFromSources()
+
+            output = output_writer.ReadOutput()
+            _, _, output = output.partition("Processing started.\n")
+            self.assertIn(" Processing settings ", output)
+            self.assertIn("Processing mode : single process\n", output)
+
     def testExtractEventsFromSourceBDEImage(self):
         """Tests the ExtractEventsFromSources function on an image with BDE."""
         test_artifacts_path = self._GetTestFilePath(["artifacts"])

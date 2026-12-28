@@ -450,36 +450,6 @@ class CLITool:
 
         table_view.Write(self._output_writer)
 
-    def ParseNumericOption(self, options, name, base=10, default_value=None):
-        """Parses a numeric option.
-
-        If the option is not set the default value is returned.
-
-        Args:
-          options (argparse.Namespace): command line arguments.
-          name (str): name of the numeric option.
-          base (Optional[int]): base of the numeric value.
-          default_value (Optional[object]): default value.
-
-        Returns:
-          int: numeric value.
-
-        Raises:
-          BadConfigOption: if the options are invalid.
-        """
-        numeric_value = getattr(options, name, None)
-        if not numeric_value:
-            return default_value
-
-        try:
-            return int(numeric_value, base)
-
-        except (TypeError, ValueError):
-            name = name.replace("_", " ")
-            raise errors.BadConfigOption(
-                f"Unsupported numeric value {name:s}: {numeric_value!s}."
-            )
-
     def ParseStringOption(self, options, argument_name, default_value=None):
         """Parses a string command line argument.
 
