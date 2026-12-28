@@ -3,6 +3,8 @@
 
 import argparse
 import os
+import shutil
+import sqlite3
 import sys
 import unittest
 
@@ -11,6 +13,8 @@ from dfvfs.resolver import resolver as dfvfs_resolver
 from plaso.cli import psteal_tool
 from plaso.cli import views
 from plaso.lib import errors
+from plaso.output import opensearch
+from plaso.output import shared_opensearch
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
@@ -140,6 +144,51 @@ class PstealToolTest(test_lib.CLIToolTestCase):
             with self.assertRaises(errors.BadConfigOption):
                 test_tool.ParseOptions(options)
 
+    def testParseOptionsWithOpenSearchOutput(self):
+        """Tests the ParseOptions function with the OpenSearch output format.
+
+        Raises:
+          SkipTest: if opensearch-py is missing.
+        """
+        if shared_opensearch.opensearchpy is None:
+            raise unittest.SkipTest("missing opensearch-py")
+
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.output_format = "opensearch"
+        options.source = test_file_path
+        options.status_view_interval = 0.5
+        options.status_view_mode = "none"
+        options.unattended = True
+
+        # Run outside of the source tree, so that the mappings file can only be found
+        # with the data location that was determined by the tool.
+        current_directory = os.getcwd()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+
+            os.chdir(temp_directory)
+            try:
+                test_tool.ParseOptions(options)
+            finally:
+                os.chdir(current_directory)
+
+        self.assertIsNotNone(test_tool.data_location)
+        self.assertEqual(options.data_location, test_tool.data_location)
+        self.assertIsInstance(
+            test_tool._output_module, opensearch.OpenSearchOutputModule
+        )
+
     def testParseArguments(self):
         """Tests the ParseArguments function."""
         # Disable terminal colors otherwise the test fails due argparse using colors.
@@ -181,6 +230,16 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         output = output_writer.ReadOutput()
         expected_error = "ERROR: Unsupported output format: dynamic,xlsx."
         self.assertIn(expected_error, output)
+
+        # Test ParseArguments accepts --logfile.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            log_file_path = os.path.join(temp_directory, "psteal.log.gz")
+            result = test_tool.ParseArguments(["--logfile", log_file_path])
+
+        self.assertFalse(result)
+        self.assertEqual(test_tool._log_file, log_file_path)
+        output = output_writer.ReadOutput()
+        self.assertIn("ERROR: Missing source path.", output)
 
         # Test UnicodeEncodeError while parsing arguments.
         def _RaiseUnicodeEncodeError(*unused_args, **unused_kwargs):
@@ -480,6 +539,49 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
             output = output_writer.ReadOutput()
             self._CheckOutput(output, expected_output)
+
+    def testExtractEventsFromSourcesWithUnsupportedStorageFormatVersion(self):
+        """Tests ExtractEventsFromSources with an unsupported storage file."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["syslog"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_storage_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_storage_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.output_format = "null"
+        options.quiet = True
+        options.status_view_interval = 0.5
+        options.status_view_mode = "none"
+        options.source = test_file_path
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+
+            shutil.copyfile(test_storage_file_path, options.storage_file)
+
+            database_connection = sqlite3.connect(options.storage_file)
+            try:
+                database_connection.execute(
+                    "UPDATE metadata SET value = '20200101' "
+                    "WHERE key = 'format_version'"
+                )
+                database_connection.commit()
+            finally:
+                database_connection.close()
+
+            test_tool.ParseOptions(options)
+
+            with self.assertRaisesRegex(errors.BadConfigOption, "too old"):
+                test_tool.ExtractEventsFromSources()
 
     def testProcessStorage(self):
         """Test the ProcessStorage function."""
