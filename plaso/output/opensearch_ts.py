@@ -42,7 +42,7 @@ class OpenSearchTimesketchOutputModule(shared_opensearch.SharedOpenSearchOutputM
         self._event_documents.append(field_values)
         self._number_of_buffered_events += 1
 
-        if self._number_of_buffered_events > self._flush_interval:
+        if self._number_of_buffered_events >= self._flush_interval:
             self._FlushEvents()
 
     def GetMissingArguments(self):
@@ -53,7 +53,7 @@ class OpenSearchTimesketchOutputModule(shared_opensearch.SharedOpenSearchOutputM
               not been specified.
         """
         if not self._timeline_identifier:
-            return ["timeline_id"]
+            return ["timeline_identifier"]
         return []
 
     def SetTimelineIdentifier(self, timeline_identifier):

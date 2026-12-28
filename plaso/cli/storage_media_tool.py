@@ -254,9 +254,10 @@ class StorageMediaToolVolumeScanner(dfvfs_volume_scanner.VolumeScanner):
             raise dfvfs_errors.ScannerError("Invalid or missing file system scan node.")
 
         # TODO: difference with dfVFS for current VSS volume support.
-        if self._snapshots_only:
-            if scan_node.parent_node.sub_nodes[0].type_indicator == (
-                dfvfs_definitions.TYPE_INDICATOR_VSHADOW
+        if self._snapshots_only and scan_node.parent_node:
+            if any(
+                sub_node.type_indicator == dfvfs_definitions.TYPE_INDICATOR_VSHADOW
+                for sub_node in scan_node.parent_node.sub_nodes
             ):
                 return
 

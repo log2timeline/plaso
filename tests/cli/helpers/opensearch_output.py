@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the OpenSearch output module CLI arguments helper."""
 
+import os
 import sys
 import unittest
 
@@ -16,7 +17,7 @@ from tests.cli.helpers import test_lib
 class OpenSearchOutputArgumentsHelperTest(test_lib.OutputModuleArgumentsHelperTest):
     """Tests the OpenSearch output module CLI arguments helper."""
 
-    # pylint: disable=no-member,protected-access
+    # pylint: disable=no-member
 
     _PYTHON3_13_OR_LATER = sys.version_info[0:2] >= (3, 13)
 
@@ -112,17 +113,48 @@ Test argument parser.
     def testParseOptions(self):
         """Tests the ParseOptions function."""
         options = cli_test_lib.TestOptions()
-        options._data_location = shared_test_lib.DATA_PATH
+        options.data_location = shared_test_lib.DATA_PATH
 
         output_module = opensearch.OpenSearchOutputModule()
         opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
             options, output_module
         )
 
+        options.data_location = shared_test_lib.TEST_DATA_PATH
+
+        with self.assertRaises(errors.BadConfigOption):
+            opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                options, output_module
+            )
+
+        options.data_location = shared_test_lib.DATA_PATH
+
         with self.assertRaises(errors.BadConfigObject):
             opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
                 options, None
             )
+
+        # Unattended mode with username and no password must raise BadConfigOption.
+        unattended_options = cli_test_lib.TestOptions()
+        unattended_options.opensearch_user = "admin"
+        unattended_options.unattended = True
+        with self.assertRaises(errors.BadConfigOption):
+            opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                unattended_options, output_module
+            )
+
+        # Invalid JSON mappings file raises BadConfigOption.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            bad_mappings = os.path.join(temp_directory, "bad_mappings.json")
+            with open(bad_mappings, "w", encoding="utf-8") as file_object:
+                file_object.write("{not valid json")
+
+            bad_options = cli_test_lib.TestOptions()
+            bad_options.opensearch_mappings = bad_mappings
+            with self.assertRaises(errors.BadConfigOption):
+                opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                    bad_options, output_module
+                )
 
 
 if __name__ == "__main__":
