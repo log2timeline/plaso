@@ -9,6 +9,7 @@ from artifacts import errors as artifacts_errors
 from artifacts import reader as artifacts_reader
 from artifacts import registry as artifacts_registry
 
+from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -416,8 +417,6 @@ class BaseEngine:
           list[SystemConfigurationArtifact]: system configurations found in
               the source.
         """
-        mediator = preprocess_mediator.PreprocessMediator(storage_writer)
-
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -428,45 +427,44 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
-            try:
-                preprocess_manager.PreprocessPluginsManager.RunPlugins(
-                    self._artifacts_registry, file_system, mount_point, mediator
-                )
+            # Use a mediator per volume so that values do not carry over to
+            # the next volume.
+            mediator = preprocess_mediator.PreprocessMediator(storage_writer)
 
-                operating_system = mediator.GetValue("operating_system")
-                if not operating_system:
-                    continue
+            preprocess_manager.PreprocessPluginsManager.RunPlugins(
+                self._artifacts_registry, file_system, mount_point, mediator
+            )
 
-                system_configuration = artifacts.SystemConfigurationArtifact(
-                    code_page=mediator.code_page, language=mediator.language
-                )
-                # Ensure environment_variables is a list otherwise serialization will
-                # fail.
-                system_configuration.environment_variables = list(
-                    mediator.GetEnvironmentVariables()
-                )
-                system_configuration.hostname = mediator.hostname
-                system_configuration.keyboard_layout = mediator.GetValue(
-                    "keyboard_layout"
-                )
-                system_configuration.operating_system = mediator.GetValue(
-                    "operating_system"
-                )
-                system_configuration.operating_system_product = mediator.GetValue(
-                    "operating_system_product"
-                )
-                system_configuration.operating_system_version = mediator.GetValue(
-                    "operating_system_version"
-                )
-                # TODO: add support for multi file system system configurations.
-                system_configuration.path_specs = [path_spec]
+            operating_system = mediator.GetValue("operating_system")
+            if not operating_system:
+                continue
 
-                if mediator.time_zone:
-                    system_configuration.time_zone = mediator.time_zone.zone
+            system_configuration = artifacts.SystemConfigurationArtifact(
+                code_page=mediator.code_page, language=mediator.language
+            )
+            # Ensure environment_variables is a list otherwise serialization will
+            # fail.
+            system_configuration.environment_variables = list(
+                mediator.GetEnvironmentVariables()
+            )
+            system_configuration.hostname = mediator.hostname
+            system_configuration.keyboard_layout = mediator.GetValue("keyboard_layout")
+            system_configuration.operating_system = mediator.GetValue(
+                "operating_system"
+            )
+            system_configuration.operating_system_product = mediator.GetValue(
+                "operating_system_product"
+            )
+            system_configuration.operating_system_version = mediator.GetValue(
+                "operating_system_version"
+            )
+            # TODO: add support for multi file system system configurations.
+            system_configuration.path_specs = [path_spec]
 
-                system_configurations.append(system_configuration)
-            finally:
-                mediator.Reset()
+            if mediator.time_zone:
+                system_configuration.time_zone = mediator.time_zone.zone
+
+            system_configurations.append(system_configuration)
 
         if system_configurations:
             # TODO: kept for backwards compatibility.
@@ -477,6 +475,59 @@ class BaseEngine:
                 self.knowledge_base.AddEnvironmentVariable(environment_variable)
 
         return system_configurations
+
+    @classmethod
+    def SetPreferredVFSBackEnd(cls, vfs_back_end):
+        """Sets the preferred dfVFS back-end.
+
+        The preferred back-ends are stored as module-level values in dfVFS and
+        therefore need to be set in every process that uses dfVFS.
+
+        Args:
+          vfs_back_end (str): preferred dfVFS back-end, such as "auto", "fsext",
+              "fsfat", "fshfs", "fsntfs", "tsk" or "vsgpt".
+        """
+        if vfs_back_end == "fsext":
+            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_EXT
+            )
+
+        elif vfs_back_end == "fsfat":
+            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_FAT
+            )
+
+        elif vfs_back_end == "fshfs":
+            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_HFS
+            )
+
+        elif vfs_back_end == "fsntfs":
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_NTFS
+            )
+
+        elif vfs_back_end == "tsk":
+            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION
+            )
+            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+
+        elif vfs_back_end == "vsgpt":
+            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_GPT
+            )
 
     def SetStatusUpdateInterval(self, status_update_interval):
         """Sets the status update interval.

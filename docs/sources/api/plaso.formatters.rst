@@ -44,6 +44,14 @@ plaso.formatters.firefox module
    :show-inheritance:
    :undoc-members:
 
+plaso.formatters.ganalytics module
+----------------------------------
+
+.. automodule:: plaso.formatters.ganalytics
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.formatters.interface module
 ---------------------------------
 

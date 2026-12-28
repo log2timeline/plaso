@@ -28,9 +28,11 @@ class YAMLFormattersFile:
     * type, defines the formatter data type, which can be "basic" or
       "conditional";
     * data_type, defines the corresponding event data type;
-    * message, defines a list of message string pieces;
+    * message, defines the message string of a "basic" formatter or a list of
+      message string pieces of a "conditional" formatter;
     * separator, defines the message and short message string pieces separator;
-    * short_message, defines the short message string pieces;
+    * short_message, defines the short message string of a "basic" formatter or
+      a list of short message string pieces of a "conditional" formatter;
     * short_source, defines the short source description;
     * source, defines the source description.
     """
