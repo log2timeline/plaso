@@ -231,7 +231,8 @@ Test argument parser.
   --no_worker_replacement, --no-worker-replacement
                         Do not replace a worker process that is killed or not
                         functioning correctly, for example when debugging a
-                        worker process.
+                        worker process. Processing is aborted if no worker
+                        processes are left.
   --single_process, --single-process
                         Indicate that the tool should run in a single process.
   --temporary_directory, --temporary-directory DIRECTORY
@@ -270,7 +271,8 @@ Test argument parser.
   --no_worker_replacement, --no-worker-replacement
                         Do not replace a worker process that is killed or not
                         functioning correctly, for example when debugging a
-                        worker process.
+                        worker process. Processing is aborted if no worker
+                        processes are left.
   --single_process, --single-process
                         Indicate that the tool should run in a single process.
   --temporary_directory DIRECTORY, --temporary-directory DIRECTORY
@@ -311,7 +313,8 @@ Test argument parser.
   --no_worker_replacement, --no-worker-replacement
                         Do not replace a worker process that is killed or not
                         functioning correctly, for example when debugging a
-                        worker process.
+                        worker process. Processing is aborted if no worker
+                        processes are left.
   --process_memory_limit, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no
@@ -359,7 +362,8 @@ Test argument parser.
   --no_worker_replacement, --no-worker-replacement
                         Do not replace a worker process that is killed or not
                         functioning correctly, for example when debugging a
-                        worker process.
+                        worker process. Processing is aborted if no worker
+                        processes are left.
   --process_memory_limit SIZE, --process-memory-limit SIZE
                         Maximum amount of memory (data segment) a process is
                         allowed to allocate in bytes, where 0 represents no

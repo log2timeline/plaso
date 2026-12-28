@@ -32,7 +32,7 @@ class WorkersArgumentsHelper(interface.ArgumentsHelper):
             help=(
                 "Do not replace a worker process that is killed or not "
                 "functioning correctly, for example when debugging a worker "
-                "process."
+                "process. Processing is aborted if no worker processes are left."
             ),
         )
 

@@ -1345,6 +1345,103 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertTrue(test_engine._abort)
         self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_IDLE)
 
+    def _ProcessEventSourcesWithoutWorkers(
+        self, test_engine, merge_results, number_of_pending_checks
+    ):
+        """Processes event sources without worker processes.
+
+        Args:
+          test_engine (ExtractionMultiProcessEngine): engine to test.
+          merge_results (list[bool]): results of the consecutive checks for task
+              storage to merge.
+          number_of_pending_checks (int): number of checks for which there are
+              pending tasks.
+
+        Returns:
+          int: number of checks for task storage to merge.
+        """
+        # pylint: disable=protected-access
+        number_of_merge_checks = 0
+
+        def _MergeTaskStorage(unused_writer, unused_session):
+            nonlocal number_of_merge_checks
+            number_of_merge_checks += 1
+            return number_of_merge_checks <= len(merge_results) and (
+                merge_results[number_of_merge_checks - 1]
+            )
+
+        session = sessions.Session()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            with (
+                _PatchAttribute(test_engine, "_MergeTaskStorage", _MergeTaskStorage),
+                _PatchAttribute(
+                    test_engine._task_manager,
+                    "HasPendingTasks",
+                    lambda: number_of_merge_checks <= number_of_pending_checks,
+                ),
+                _PatchAttribute(time, "sleep", lambda unused_seconds: None),
+            ):
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+        finally:
+            storage_writer.Close()
+
+        return number_of_merge_checks
+
+    def testInternalProcessEventSourcesWithoutWorkers(self):
+        """Tests the _ProcessEventSources function without worker processes."""
+        # pylint: disable=protected-access
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            replace_worker_processes=False
+        )
+        statuses = []
+        test_engine._status_update_callback = lambda status: statuses.append(
+            status.aborted
+        )
+
+        # The remaining results are merged before processing is aborted.
+        number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(
+            test_engine, [True, True], 5
+        )
+        self.assertEqual(number_of_merge_checks, 3)
+        self.assertTrue(test_engine._abort)
+        self.assertTrue(test_engine._processing_status.aborted)
+        self.assertEqual(statuses, [True])
+
+        # Test when there is nothing left to process.
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            replace_worker_processes=False
+        )
+        number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(
+            test_engine, [True, False], 1
+        )
+        self.assertEqual(number_of_merge_checks, 2)
+        self.assertFalse(test_engine._abort)
+        self.assertFalse(test_engine._processing_status.aborted)
+
+        # Test with a worker process left.
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            replace_worker_processes=False
+        )
+        test_engine._processes_per_pid[99999] = _FakeWorkerProcess()
+
+        number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(
+            test_engine, [], 5
+        )
+        self.assertEqual(number_of_merge_checks, 6)
+        self.assertFalse(test_engine._abort)
+
+        # Test with replacement of worker processes.
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(
+            test_engine, [], 5
+        )
+        self.assertEqual(number_of_merge_checks, 6)
+        self.assertFalse(test_engine._abort)
+
     def testInternalProcessEventSourcesResetsConsecutiveErrors(self):
         """Tests that _ProcessEventSources resets the error counter after success."""
         # pylint: disable=protected-access
@@ -1417,6 +1514,78 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             dfvfs_definitions.TYPE_INDICATOR_EXT, location="/", parent=os_path_spec
         )
         self._ProcessSource(source_path_spec)
+
+    def testProcessSourceWithKilledWorkerWithoutReplacement(self):
+        """Tests the ProcessSourceMulti function when the last worker is killed."""
+        # pylint: disable=protected-access
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_artifacts_path = shared_test_lib.GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        source_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            number_of_worker_processes=1, replace_worker_processes=False
+        )
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        # Limit the time the test takes if processing is not aborted.
+        test_engine._task_manager._TASK_INACTIVE_TIME = 5
+
+        start_worker_process = test_engine._StartWorkerProcess
+
+        def _StartAndKillWorkerProcess(process_name):
+            process = start_worker_process(process_name)
+            test_engine._KillProcess(process.pid)
+            process.join()
+            return process
+
+        session = sessions.Session()
+
+        processing_configuration = configurations.ProcessingConfiguration()
+        processing_configuration.data_location = shared_test_lib.DATA_PATH
+        processing_configuration.parser_filter_expression = "filestat"
+        processing_configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=temp_file)
+
+            try:
+                with _PatchAttribute(
+                    test_engine, "_StartWorkerProcess", _StartAndKillWorkerProcess
+                ):
+                    processing_status = test_engine.ProcessSourceMulti(
+                        storage_writer,
+                        session.identifier,
+                        processing_configuration,
+                        [],
+                        [source_path_spec],
+                        storage_file_path=temp_directory,
+                    )
+            finally:
+                storage_writer.Close()
+
+            # The task storage is removed and the storage file can be read.
+            self.assertEqual(os.listdir(temp_directory), ["storage.plaso"])
+
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                temp_file
+            )
+            try:
+                self.assertTrue(storage_reader.HasAttributeContainers("event_source"))
+            finally:
+                storage_reader.Close()
+
+        self.assertTrue(processing_status.aborted)
+        self.assertEqual(
+            processing_status.foreman_status.status,
+            definitions.STATUS_INDICATOR_ABORTED,
+        )
 
     def testProcessSourceWithTsk(self):
         """Tests the PreprocessSource and ProcessSource functions."""

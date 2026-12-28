@@ -29,7 +29,8 @@ Test argument parser.
   --no_worker_replacement, --no-worker-replacement
                         Do not replace a worker process that is killed or not
                         functioning correctly, for example when debugging a
-                        worker process.
+                        worker process. Processing is aborted if no worker
+                        processes are left.
   --worker_memory_limit, --worker-memory-limit SIZE
                         Maximum amount of memory (data segment and shared
                         memory) a worker process is allowed to consume in
@@ -58,7 +59,8 @@ Test argument parser.
   --no_worker_replacement, --no-worker-replacement
                         Do not replace a worker process that is killed or not
                         functioning correctly, for example when debugging a
-                        worker process.
+                        worker process. Processing is aborted if no worker
+                        processes are left.
   --worker_memory_limit SIZE, --worker-memory-limit SIZE
                         Maximum amount of memory (data segment and shared
                         memory) a worker process is allowed to consume in
