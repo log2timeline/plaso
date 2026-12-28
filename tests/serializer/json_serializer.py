@@ -459,6 +459,7 @@ class JSONAttributeContainerSerializerTest(JSONSerializerTestCase):
             "aborted": False,
             "has_retry": False,
             "identifier": task.identifier,
+            "number_of_local_sources": 0,
             "number_of_retries": 0,
             "path_specs": [],
             "session_identifier": session_identifier,

@@ -961,6 +961,58 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             b"This is not a SQLite database file.\n" * 4
         )
 
+    def testInternalMergeTaskStorageWithLocalSources(self):
+        """Tests _MergeTaskStorage counts locally processed sources from tasks."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            task = test_engine._task_manager.CreateTask(session.identifier)
+            task.file_entry_type = dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY
+            test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(
+                task.identifier
+            )
+
+            task_storage_path = test_engine._GetProcessedStorageFilePath(task)
+            task_storage_writer = sqlite_writer.SQLiteStorageWriter()
+            task_storage_writer.Open(path=task_storage_path)
+            try:
+                task.number_of_local_sources = 3
+                task_storage_writer.AddAttributeContainer(task)
+
+                event_source = event_sources.EventSource(
+                    file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+                    path_spec=path_spec_factory.Factory.NewPathSpec(
+                        dfvfs_definitions.TYPE_INDICATOR_OS, location="/test.txt"
+                    ),
+                )
+                task_storage_writer.AddAttributeContainer(event_source)
+            finally:
+                task_storage_writer.Close()
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+            try:
+                test_engine._MergeTaskStorage(storage_writer, session.identifier)
+            finally:
+                storage_writer.Close()
+
+            self.assertEqual(test_engine._number_of_produced_sources, 4)
+            self.assertEqual(test_engine._number_of_consumed_sources, 3)
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
     def testInternalProcessEventSourcesWithFailedTask(self):
         """Tests the _ProcessEventSources function with a failed task."""
         # pylint: disable=protected-access

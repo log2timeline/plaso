@@ -14,6 +14,7 @@ from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.containers import event_sources
 from plaso.containers import events
+from plaso.containers import tasks
 from plaso.containers import warnings
 from plaso.engine import extractors
 from plaso.engine import path_helper
@@ -116,6 +117,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA_STREAM = events.EventDataStream.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_SOURCE = event_sources.EventSource.CONTAINER_TYPE
+    _CONTAINER_TYPE_TASK = tasks.Task.CONTAINER_TYPE
 
     # Maximum number of dfVFS file system objects to cache in the foreman process.
     _FILE_SYSTEM_CACHE_SIZE = 3
@@ -753,6 +755,23 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                         task_storage_reader = self._GetMergeTaskStorage(
                             self._task_storage_format, task
                         )
+                        if task.file_entry_type in (
+                            None,
+                            dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                        ) and hasattr(
+                            task_storage_reader, "GetAttributeContainerByIndex"
+                        ):
+                            stored_task = (
+                                task_storage_reader.GetAttributeContainerByIndex(
+                                    self._CONTAINER_TYPE_TASK, 0
+                                )
+                            )
+                            number_of_local_sources = (
+                                getattr(stored_task, "number_of_local_sources", 0) or 0
+                            )
+                            self._number_of_consumed_sources += number_of_local_sources
+                            self._number_of_produced_sources += number_of_local_sources
+
                         self._task_merge_helper = (
                             merge_helpers.ExtractionTaskMergeHelper(
                                 task_storage_reader, task.identifier
