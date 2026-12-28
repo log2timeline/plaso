@@ -668,6 +668,135 @@ class NSKeyedArchiverDecoderTest(shared_test_lib.BaseTestCase):
         decoded_plist = test_decoder.Decode(root_item)
         self.assertEqual(decoded_plist, {"a": {"b": {}}, "b": {"a": {}}})
 
+    def testDecodeWithSharedReferencesAndObjectCycle(self):
+        """Tests the Decode function with many references to a cyclic object.
+
+        An object that references one of its parent objects cannot be reused and is
+        decoded again for every reference. This test builds a structure in which every
+        level references the same child object twice and the deepest level references
+        the root object, and verifies that decoding terminates with an error instead of
+        decoding an exponential number of objects.
+        """
+        number_of_levels = 24
+
+        class_definition = {
+            "$classname": "NSArray",
+            "$classes": ["NSArray", "NSObject"],
+        }
+        objects_array = ["$null", class_definition]
+        root_uid = len(objects_array)
+
+        for level in range(number_of_levels):
+            if level + 1 < number_of_levels:
+                child_uid = root_uid + level + 1
+                ns_objects = [plistlib.UID(child_uid), plistlib.UID(child_uid)]
+            else:
+                ns_objects = [plistlib.UID(root_uid)]
+
+            objects_array.append({"$class": plistlib.UID(1), "NS.objects": ns_objects})
+
+        root_item = {
+            "$archiver": "NSKeyedArchiver",
+            "$version": 100000,
+            "$objects": objects_array,
+            "$top": {"root": plistlib.UID(root_uid)},
+        }
+
+        test_decoder = interface.NSKeyedArchiverDecoder()
+
+        with self.assertRaisesRegex(RuntimeError, "maximum number of decoded objects"):
+            test_decoder.Decode(root_item)
+
+    def testDecodeWithMaximumNumberOfDecodedObjects(self):
+        """Tests the Decode function with the maximum number of decoded objects.
+
+        References to an object that was already decoded and references back to an
+        object that is still being decoded count towards the maximum.
+        """
+        array_class = {"$classname": "NSArray", "$classes": ["NSArray", "NSObject"]}
+        dictionary_class = {
+            "$classname": "NSDictionary",
+            "$classes": ["NSDictionary", "NSObject"],
+        }
+        object_class = {"$classname": "TestObject", "$classes": ["NSObject"]}
+
+        test_decoder = interface.NSKeyedArchiverDecoder()
+
+        # pylint: disable=protected-access
+        maximum = test_decoder._MINIMUM_MAXIMUM_NUMBER_OF_DECODED_OBJECTS
+
+        root_uid = plistlib.UID(1)
+        value_uid = plistlib.UID(3)
+
+        def _GetArray(uid, number_of_references):
+            return {
+                "$class": plistlib.UID(2),
+                "NS.objects": [uid] * number_of_references,
+            }
+
+        def _GetDictionary(key_uid, uid, number_of_references):
+            return {
+                "$class": plistlib.UID(2),
+                "NS.keys": [key_uid] * number_of_references,
+                "NS.objects": [uid] * number_of_references,
+            }
+
+        def _GetObject(uid, number_of_references):
+            test_object = {
+                f"key{index:d}": uid for index in range(number_of_references)
+            }
+            test_object["$class"] = plistlib.UID(2)
+            return test_object
+
+        # The root object itself is counted as well. A dictionary value that is
+        # skipped is counted twice, since its key is decoded.
+        for description, class_definition, root_object, exceeding_root_object in (
+            (
+                "array with references to a decoded object",
+                array_class,
+                _GetArray(value_uid, maximum - 1),
+                _GetArray(value_uid, maximum),
+            ),
+            (
+                "array with references to a parent object",
+                array_class,
+                _GetArray(root_uid, maximum - 1),
+                _GetArray(root_uid, maximum),
+            ),
+            (
+                "dictionary with keys that reference a parent object",
+                dictionary_class,
+                _GetDictionary(root_uid, value_uid, maximum - 1),
+                _GetDictionary(root_uid, value_uid, maximum),
+            ),
+            (
+                "dictionary with values that reference a parent object",
+                dictionary_class,
+                _GetDictionary(value_uid, root_uid, maximum // 2 - 1),
+                _GetDictionary(value_uid, root_uid, maximum // 2),
+            ),
+            (
+                "object with references to a parent object",
+                object_class,
+                _GetObject(root_uid, maximum - 1),
+                _GetObject(root_uid, maximum),
+            ),
+        ):
+            with self.subTest(description=description):
+                root_item = {
+                    "$archiver": "NSKeyedArchiver",
+                    "$version": 100000,
+                    "$objects": ["$null", root_object, class_definition, "value"],
+                    "$top": {"root": root_uid},
+                }
+                test_decoder.Decode(root_item)
+
+                root_item["$objects"][1] = exceeding_root_object
+                with self.assertRaisesRegex(
+                    RuntimeError, "maximum number of decoded objects"
+                ):
+                    test_decoder.Decode(root_item)
+
     def testIsEncoded(self):
         """Tests the IsEncoded function."""
         test_decoder = interface.NSKeyedArchiverDecoder()

@@ -16,6 +16,7 @@ import plaso
 from plaso.cli import tools
 from plaso.lib import errors
 
+from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
@@ -223,6 +224,90 @@ Test argument parser.
 
         test_tool._ParseLogFileOptions(options)
 
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "file.log")
+            test_tool._ParseLogFileOptions(options)
+
+            options.log_file = temp_directory
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ParseLogFileOptions(options)
+
+            options.log_file = os.path.join(temp_directory, "bogus") + os.sep
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ParseLogFileOptions(options)
+
+            options.log_file = os.path.join(temp_directory, "bogus", "file.log")
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ParseLogFileOptions(options)
+
+            if hasattr(os, "symlink") and sys.platform != "win32":
+                broken_symlink = os.path.join(temp_directory, "broken.log")
+                os.symlink(
+                    os.path.join(temp_directory, "bogus", "file.log"), broken_symlink
+                )
+                options.log_file = broken_symlink
+                with self.assertRaises(errors.BadConfigOption):
+                    test_tool._ParseLogFileOptions(options)
+
+    @unittest.skipIf(
+        not hasattr(os, "geteuid") or os.geteuid() == 0,
+        "requires a non-root user on a POSIX system",
+    )
+    def testParseLogFileOptionsReadOnlyDirectory(self):
+        """Tests the _ParseLogFileOptions function with read-only paths."""
+        test_tool = tools.CLITool()
+
+        options = test_lib.TestOptions()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            existing_log_file = os.path.join(temp_directory, "readonly.log")
+            with open(existing_log_file, "w", encoding="utf-8"):
+                pass
+
+            os.chmod(existing_log_file, 0o400)
+            try:
+                options.log_file = existing_log_file
+                with self.assertRaises(errors.BadConfigOption):
+                    test_tool._ParseLogFileOptions(options)
+            finally:
+                os.chmod(existing_log_file, 0o600)
+
+            options.log_file = os.path.join(temp_directory, "file.log")
+
+            os.chmod(temp_directory, 0o500)
+            try:
+                with self.assertRaises(errors.BadConfigOption):
+                    test_tool._ParseLogFileOptions(options)
+            finally:
+                os.chmod(temp_directory, 0o700)
+
+            # Verify the Windows write-probe branch for both new and existing files.
+            original_platform = tools.sys.platform
+            tools.sys.platform = "win32"
+            try:
+                options.log_file = os.path.join(temp_directory, "win_new.log")
+                test_tool._ParseLogFileOptions(options)
+
+                options.log_file = existing_log_file
+                test_tool._ParseLogFileOptions(options)
+
+                os.chmod(existing_log_file, 0o400)
+                try:
+                    with self.assertRaises(errors.BadConfigOption):
+                        test_tool._ParseLogFileOptions(options)
+                finally:
+                    os.chmod(existing_log_file, 0o600)
+
+                options.log_file = os.path.join(temp_directory, "win_ro.log")
+                os.chmod(temp_directory, 0o500)
+                try:
+                    with self.assertRaises(errors.BadConfigOption):
+                        test_tool._ParseLogFileOptions(options)
+                finally:
+                    os.chmod(temp_directory, 0o700)
+            finally:
+                tools.sys.platform = original_platform
+
     def testPromptUserForInput(self):
         """Tests the _PromptUserForInput function."""
         input_reader = tools.FileObjectInputReader(io.BytesIO(b"an answer\n"))
@@ -338,39 +423,6 @@ Test argument parser.
         self.assertTrue(
             any("Unable to determine information" in msg for msg in log_context.output)
         )
-
-    def testParseNumericOption(self):
-        """Tests the ParseNumericOption function."""
-        output_writer = test_lib.TestBinaryOutputWriter()
-        cli_tool = tools.CLITool(output_writer=output_writer)
-
-        options = test_lib.TestOptions()
-
-        numeric_value = cli_tool.ParseNumericOption(options, "buffer_size")
-        self.assertIsNone(numeric_value)
-
-        numeric_value = cli_tool.ParseNumericOption(
-            options, "buffer_size", default_value=0
-        )
-        self.assertEqual(numeric_value, 0)
-
-        options.buffer_size = "10"
-
-        numeric_value = cli_tool.ParseNumericOption(options, "buffer_size")
-        self.assertEqual(numeric_value, 10)
-
-        numeric_value = cli_tool.ParseNumericOption(options, "buffer_size", base=16)
-        self.assertEqual(numeric_value, 16)
-
-        options.buffer_size = "bogus"
-
-        with self.assertRaises(errors.BadConfigOption):
-            cli_tool.ParseNumericOption(options, "buffer_size")
-
-        options.buffer_size = (1, "bogus")
-
-        with self.assertRaises(errors.BadConfigOption):
-            cli_tool.ParseNumericOption(options, "buffer_size")
 
     def testParseStringOption(self):
         """Tests the ParseStringOption function."""

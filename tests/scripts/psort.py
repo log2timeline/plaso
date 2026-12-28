@@ -259,19 +259,21 @@ class PsortScriptTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(exit_code, 0)
 
-        for exception in (
-            KeyboardInterrupt(),
-            errors.UserAbort(),
-            errors.BadConfigOption("bad config"),
+        for exception, expected_output in (
+            (KeyboardInterrupt(), ""),
+            (errors.UserAbort(), ""),
+            (errors.BadConfigOption("bad config"), "bad config\n"),
         ):
             test_tool = TestPsortTool()
             test_tool.process_storage_exception = exception
+            stdout = io.StringIO()
 
             with self.assertLogs(level="WARNING") as log_context:
-                exit_code = self._RunMain(test_tool)
+                exit_code = self._RunMain(test_tool, stdout=stdout)
 
             self.assertEqual(exit_code, 1)
             self.assertEqual(len(log_context.records), 1)
+            self.assertEqual(stdout.getvalue(), expected_output)
 
         test_tool = TestPsortTool()
         test_tool.process_storage_exception = RuntimeError("runtime failure")
