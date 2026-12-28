@@ -310,7 +310,7 @@ if dfindexeddb_gecko:
                   the version 1 format, which is not supported.
 
             Returns:
-              bytes: data of the elements.
+              memoryview: data of the elements in the buffer of the typed array.
 
             Raises:
               ParserError: if the typed array cannot be decoded.
@@ -342,7 +342,8 @@ if dfindexeddb_gecko:
                     "Typed array exceeds the size of its buffer"
                 )
 
-            value = array_buffer[byte_offset:end_offset]
+            # Multiple typed arrays can use the same buffer, hence do not copy it.
+            value = memoryview(array_buffer)[byte_offset:end_offset]
             self.all_objects[object_index] = value
             return value
 
@@ -624,11 +625,14 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             return f"{value!s}"
 
         if isinstance(value, str):
+            # Only format the part of the string that can be in the event data.
+            value = value[: self._MAXIMUM_STRING_LENGTH]
+
             # Escape surrogates that are not part of a pair, which cannot be encoded.
             json_string = json.dumps(value, ensure_ascii=False)
             return json_string.encode("utf-8", "backslashreplace").decode("utf-8")
 
-        if isinstance(value, (bytes, bytearray)):
+        if isinstance(value, (bytes, bytearray, memoryview)):
             return f"<{len(value):d} bytes>"
 
         if isinstance(value, datetime.datetime):

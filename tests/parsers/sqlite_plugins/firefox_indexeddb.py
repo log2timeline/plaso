@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Mozilla Firefox IndexedDB database plugin."""
 
+import io
 import sqlite3
 import struct
 import unittest
@@ -17,6 +18,8 @@ from tests.parsers.sqlite_plugins import test_lib
 )
 class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Mozilla Firefox IndexedDB database plugin."""
+
+    # pylint: disable=protected-access
 
     def _CreateEncodedValue(self, *pairs):
         """Creates an encoded value.
@@ -100,6 +103,50 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
                 self.assertFalse(result)
             finally:
                 database.Close()
+
+    def testDecodeTypedArraysWithSameBuffer(self):
+        """Tests that typed arrays with the same buffer do not copy the buffer."""
+        # An array with Uint8Array values of 4096 - index bytes. The first contains
+        # the buffer and the others a reference to it.
+        pairs = [(0xFFF10000, 0), (0xFFFF0007, 100)]
+        for index in range(100):
+            pairs.extend([(0xFFFF0003, index), (0xFFFF0020, 1), (0, 4096 - index)])
+            if index == 0:
+                pairs.extend([(0xFFFF001F, 0), (0, 4096), *([(0, 0)] * 512)])
+            else:
+                pairs.append((0xFFFF000D, 2))
+            pairs.append((0, index))
+        pairs.append((0xFFFF0013, 0))
+
+        value_data = b"".join([struct.pack("<II", data, tag) for tag, data in pairs])
+        value = firefox_indexeddb.FirefoxStructuredCloneDecoder.FromStream(
+            io.BytesIO(value_data)
+        )
+
+        self.assertEqual(len(value.values), 100)
+
+        array_buffer = value.values[0].obj
+        self.assertEqual(len(array_buffer), 4096)
+        for typed_array in value.values:
+            self.assertIs(typed_array.obj, array_buffer)
+
+        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+        formatted_value = plugin._FormatJavaScriptValue(value, [], set())
+
+        expected_formatted_value = ", ".join(
+            [f"<{4096 - index:d} bytes>" for index in range(100)]
+        )
+        self.assertEqual(formatted_value, f"[{expected_formatted_value:s}]")
+
+    def testFormatJavaScriptValueWithRepeatedString(self):
+        """Tests the _FormatJavaScriptValue function with a repeated long string."""
+        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+
+        formatted_value = plugin._FormatJavaScriptValue(["A" * 5000] * 3, [], set())
+
+        expected_string = "A" * 1024
+        expected_formatted_value = ", ".join([f'"{expected_string:s}"'] * 3)
+        self.assertEqual(formatted_value, f"[{expected_formatted_value:s}]")
 
     def testParseRecordRowWithExternalValue(self):
         """Tests the ParseRecordRow function with a value in an external file."""
@@ -311,6 +358,39 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             [(0xFFFF0101, 0x8), (0, 0)],
             # A typed array of 16 bytes in the version 1 format.
             [(0xFFFF0101, 0x10), (0x40000000, 0x0), (0, 0)],
+            # A typed array with more elements than its buffer.
+            [(0xFFFF0020, 1), (0, 9), (0xFFFF001F, 0), (0, 8), (0, 0), (0, 0)],
+            # A typed array with an offset after its buffer.
+            [(0xFFFF0020, 1), (0, 0), (0xFFFF001F, 0), (0, 8), (0, 0), (0, 9)],
+            # A typed array with a very large number of elements.
+            [
+                (0xFFFF0020, 1),
+                (0xFFFFFFFF, 0xFFFFFFFE),
+                (0xFFFF001F, 0),
+                (0, 8),
+                (0, 0),
+                (0, 0),
+            ],
+            # A typed array with a very large offset.
+            [
+                (0xFFFF0020, 1),
+                (0, 1),
+                (0xFFFF001F, 0),
+                (0, 8),
+                (0, 0),
+                (0xFFFFFFFF, 0xFFFFFFFF),
+            ],
+            # A typed array without a length and with an offset after its buffer.
+            [
+                (0xFFFF0020, 1),
+                (0xFFFFFFFF, 0xFFFFFFFF),
+                (0xFFFF001F, 0),
+                (0, 8),
+                (0, 0),
+                (0, 9),
+            ],
+            # A typed array of which the buffer is a number.
+            [(0xFFFF0020, 1), (0, 1), (0xFFFF0003, 1), (0, 0)],
             # A DataView.
             [
                 (0xFFFF0021, 0x0),
