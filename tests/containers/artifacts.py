@@ -246,6 +246,15 @@ class UserAccountArtifactTest(shared_test_lib.BaseTestCase):
             posix_account.GetUserDirectoryPathSegments(), ["", "home", "alice"]
         )
 
+        # Test a POSIX user directory that contains a backslash, such as the home
+        # directory of a domain user.
+        domain_account = artifacts.UserAccountArtifact(
+            identifier="1001", user_directory="/home/CORP\\alice", username="alice"
+        )
+        self.assertEqual(
+            domain_account.GetUserDirectoryPathSegments(), ["", "home", "CORP\\alice"]
+        )
+
 
 class WindowsEventLogMessageFileArtifactTest(shared_test_lib.BaseTestCase):
     """Tests for the Windows EventLog message file artifact."""
