@@ -12,6 +12,7 @@ import time
 import types
 import unittest
 
+from plaso.analysis import interface as analysis_interface
 from plaso.analysis import tagging
 from plaso.containers import counts
 from plaso.containers import events
@@ -268,6 +269,119 @@ class _ToggleAbortEngine(analysis_engine.AnalysisMultiProcessEngine):
         return
 
 
+class _TestAnalysisProcessExitFilter:
+    """Event filter for testing that waits for an analysis process to exit.
+
+    All events match the filter. The filter waits after the first event, so that the
+    remaining events are pushed to the queue of a stopped analysis process.
+    """
+
+    def __init__(self, test_engine, plugin_name):
+        """Initializes an event filter for testing.
+
+        Args:
+          test_engine (AnalysisMultiProcessEngine): analysis engine.
+          plugin_name (str): name of the analysis plugin whose process will exit.
+        """
+        super().__init__()
+        self._number_of_events = 0
+        self._plugin_name = plugin_name
+        self._test_engine = test_engine
+
+    # pylint: disable=protected-access,unused-argument
+    def Match(self, event, event_data, event_data_stream, event_tag):
+        """Determines if an event matches the filter.
+
+        Args:
+          event (EventObject): event.
+          event_data (EventData): event data.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag.
+
+        Returns:
+          bool: True if the event matches the filter.
+        """
+        self._number_of_events += 1
+        if self._number_of_events == 2:
+            for _ in range(600):
+                if not self._test_engine._IsAnalysisProcessAlive(self._plugin_name):
+                    break
+                time.sleep(0.1)
+
+        return True
+
+
+class _TestQueueTimeoutAnalysisEngine(analysis_engine.AnalysisMultiProcessEngine):
+    """Analysis engine for testing with a short event queue timeout.
+
+    Attributes:
+      killed_pids (list[int]): identifiers (PIDs) of the processes to kill.
+    """
+
+    # pylint: disable=abstract-method
+
+    _QUEUE_TIMEOUT = 20
+
+    def __init__(self):
+        """Initializes an analysis engine for testing."""
+        super().__init__()
+        self.killed_pids = []
+
+    def _KillProcess(self, pid):
+        """Records the process to kill, which can be the test process.
+
+        Args:
+          pid (int): process identifier (PID).
+        """
+        self.killed_pids.append(pid)
+
+
+class TestExitingAnalysisPlugin(analysis_interface.AnalysisPlugin):
+    """Analysis plugin for testing that exits its process when reporting."""
+
+    NAME = "test_exiting"
+
+    # pylint: disable=unused-argument
+    def CompileReport(self, analysis_mediator):
+        """Exits the analysis process without finalizing the task storage.
+
+        Args:
+          analysis_mediator (AnalysisMediator): mediates interactions between
+              analysis plugins and other components, such as storage and dfVFS.
+        """
+        os._exit(1)  # pylint: disable=protected-access
+
+    def ExamineEvent(self, analysis_mediator, event, event_data, event_data_stream):
+        """Analyzes an event.
+
+        Args:
+          analysis_mediator (AnalysisMediator): mediates interactions between
+              analysis plugins and other components, such as storage and dfVFS.
+          event (EventObject): event.
+          event_data (EventData): event data.
+          event_data_stream (EventDataStream): event data stream.
+        """
+        return
+
+
+class TestExitingOnEventAnalysisPlugin(TestExitingAnalysisPlugin):
+    """Analysis plugin for testing that exits its process on the first event."""
+
+    NAME = "test_exiting_on_event"
+
+    def ExamineEvent(self, analysis_mediator, event, event_data, event_data_stream):
+        """Exits the analysis process while events are still being pushed.
+
+        Args:
+          analysis_mediator (AnalysisMediator): mediates interactions between
+              analysis plugins and other components, such as storage and dfVFS.
+          event (EventObject): event.
+          event_data (EventData): event data.
+          event_data_stream (EventDataStream): event data stream.
+        """
+        os._exit(1)  # pylint: disable=protected-access
+
+
 class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
     """Tests for the task-based multi-process processing analysis engine."""
 
@@ -469,6 +583,136 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
             finally:
                 storage_writer.Close()
+
+    def testAnalyzeEventsWithExitingAnalysisProcess(self):
+        """Tests the AnalyzeEvents function with an exiting analysis process."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_tagging_file_path = self._GetTestFilePath(["tagging_file", "valid.txt"])
+        self._SkipIfPathNotExists(test_tagging_file_path)
+
+        session = sessions.Session()
+
+        # Test that the results of another analysis plugin are still merged.
+        analysis_plugin = tagging.TaggingAnalysisPlugin()
+        analysis_plugin.SetAndLoadTagFile(test_tagging_file_path)
+
+        analysis_plugins = {
+            "test_exiting": TestExitingAnalysisPlugin(),
+            "tagging": analysis_plugin,
+        }
+
+        configuration = configurations.ProcessingConfiguration()
+        test_engine = analysis_engine.AnalysisMultiProcessEngine()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            shutil.copyfile(test_file_path, temp_file)
+
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=temp_file)
+
+            try:
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "analysis_warning"
+                )
+
+                test_engine.AnalyzeEvents(
+                    session,
+                    storage_writer,
+                    "",
+                    analysis_plugins,
+                    configuration,
+                    storage_file_path=temp_file,
+                )
+                number_of_reports = storage_writer.GetNumberOfAttributeContainers(
+                    "analysis_report"
+                )
+                self.assertEqual(number_of_reports, 3)
+
+                analysis_warnings = list(
+                    storage_writer.GetAttributeContainers("analysis_warning")
+                )
+                self.assertEqual(len(analysis_warnings), number_of_warnings + 1)
+                self.assertEqual(analysis_warnings[-1].plugin_name, "test_exiting")
+
+            finally:
+                storage_writer.Close()
+
+            self.assertEqual(test_engine._event_queues, {})
+            self.assertEqual(os.listdir(temp_directory), ["storage.plaso"])
+
+    def testAnalyzeEventsWithProcessExitingOnEvent(self):
+        """Tests the AnalyzeEvents function with a process that exits on an event."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_tagging_file_path = self._GetTestFilePath(["tagging_file", "valid.txt"])
+        self._SkipIfPathNotExists(test_tagging_file_path)
+
+        session = sessions.Session()
+
+        # Test that the results of another analysis plugin are still merged.
+        analysis_plugin = tagging.TaggingAnalysisPlugin()
+        analysis_plugin.SetAndLoadTagFile(test_tagging_file_path)
+
+        analysis_plugins = {
+            "test_exiting_on_event": TestExitingOnEventAnalysisPlugin(),
+            "tagging": analysis_plugin,
+        }
+
+        configuration = configurations.ProcessingConfiguration()
+        test_engine = _TestQueueTimeoutAnalysisEngine()
+        test_filter = _TestAnalysisProcessExitFilter(
+            test_engine, "test_exiting_on_event"
+        )
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            shutil.copyfile(test_file_path, temp_file)
+
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=temp_file)
+
+            try:
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "analysis_warning"
+                )
+
+                test_engine.AnalyzeEvents(
+                    session,
+                    storage_writer,
+                    "",
+                    analysis_plugins,
+                    configuration,
+                    event_filter=test_filter,
+                    storage_file_path=temp_file,
+                )
+                number_of_reports = storage_writer.GetNumberOfAttributeContainers(
+                    "analysis_report"
+                )
+                self.assertEqual(number_of_reports, 3)
+
+                analysis_warnings = list(
+                    storage_writer.GetAttributeContainers("analysis_warning")
+                )
+                self.assertEqual(len(analysis_warnings), number_of_warnings + 1)
+                self.assertEqual(
+                    analysis_warnings[-1].plugin_name, "test_exiting_on_event"
+                )
+
+            finally:
+                storage_writer.Close()
+
+            self.assertFalse(session.aborted)
+            self.assertEqual(test_engine.killed_pids, [])
+            self.assertEqual(test_engine._event_queues, {})
+            self.assertEqual(os.listdir(temp_directory), ["storage.plaso"])
 
     def testAnalyzeEventsWithCompressedLog(self):
         """Tests that analysis processes do not corrupt a compressed log file."""
@@ -730,6 +974,22 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
                 toggle_engine._event_queues = {"p1": _FakeEventQueue()}
                 toggle_engine._AnalyzeEvents(empty_writer, {"p1": object()})
                 self.assertEqual(toggle_engine._abort_reads, 1)
+
+                # Test with a plugin without a process and queue, since its process
+                # could not be monitored.
+                test_engine = analysis_engine.AnalysisMultiProcessEngine()
+                with _PatchAttribute(
+                    test_engine,
+                    "_CheckTaskReadyForMerge",
+                    lambda unused_storage_format, unused_task: False,
+                ):
+                    test_engine._AnalyzeEvents(empty_writer, {"p1": object()})
+
+                analysis_warnings = list(
+                    empty_writer.GetAttributeContainers("analysis_warning")
+                )
+                self.assertEqual(len(analysis_warnings), 1)
+                self.assertEqual(analysis_warnings[0].plugin_name, "p1")
             finally:
                 empty_writer.Close()
         finally:
@@ -830,6 +1090,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
             self.assertIsNone(result)
             self.assertEqual(fake_process.terminate_calls, 1)
+            self.assertEqual(test_engine._event_queues, {})
         finally:
             for queue_obj in test_engine._event_queues.values():
                 queue_obj.Close(abort=True)

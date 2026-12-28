@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the extraction tool object."""
 
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -196,10 +198,9 @@ Test argument parser.
 
 {test_lib.ARGPARSE_OPTIONS:s}:
   --buffer_size, --buffer-size, --bs BUFFER_SIZE
-                        The buffer size for the output (defaults to 196MiB).
+                        WARNING: this option is deprecated and has no effect.
   --queue_size, --queue-size QUEUE_SIZE
-                        The maximum number of queued items per worker
-                        (defaults to 125000)
+                        WARNING: this option is deprecated and has no effect.
 """
     else:
         _EXPECTED_PERFORMANCE_OPTIONS = f"""\
@@ -210,10 +211,9 @@ Test argument parser.
 
 {test_lib.ARGPARSE_OPTIONS:s}:
   --buffer_size BUFFER_SIZE, --buffer-size BUFFER_SIZE, --bs BUFFER_SIZE
-                        The buffer size for the output (defaults to 196MiB).
+                        WARNING: this option is deprecated and has no effect.
   --queue_size QUEUE_SIZE, --queue-size QUEUE_SIZE
-                        The maximum number of queued items per worker
-                        (defaults to 125000)
+                        WARNING: this option is deprecated and has no effect.
 """
 
     if resource is None:
@@ -448,6 +448,7 @@ Test argument parser.
         test_tool._hasher_names_string = "sha256"
         test_tool._preferred_time_zone = "CET"
         test_tool._preferred_year = 2012
+        test_tool._vfs_back_end = "tsk"
 
         configuration = test_tool._CreateExtractionProcessingConfiguration()
         self.assertIsNotNone(configuration)
@@ -456,6 +457,7 @@ Test argument parser.
         self.assertEqual(configuration.extraction.hasher_names_string, "sha256")
         self.assertEqual(configuration.preferred_time_zone, "CET")
         self.assertEqual(configuration.preferred_year, 2012)
+        self.assertEqual(configuration.vfs_back_end, "tsk")
 
     def testGenerateStorageFileName(self):
         """Tests the _GenerateStorageFileName function."""
@@ -520,6 +522,22 @@ Test argument parser.
         options = test_lib.TestOptions()
 
         test_tool._ParsePerformanceOptions(options)
+        self.assertFalse(test_tool._has_user_warning)
+
+        for name in ("buffer_size", "queue_size"):
+            test_tool = extraction_tool.ExtractionTool()
+
+            options = test_lib.TestOptions()
+            setattr(options, name, "300")
+
+            error_output = io.StringIO()
+            with contextlib.redirect_stderr(error_output):
+                test_tool._ParsePerformanceOptions(options)
+
+            self.assertTrue(test_tool._has_user_warning)
+            self.assertIn(
+                f"The --{name:s} option is deprecated", error_output.getvalue()
+            )
 
     def testParseProcessingOptions(self):
         """Tests the _ParseProcessingOptions function."""
@@ -563,6 +581,14 @@ Test argument parser.
 
         output = self._RunArgparseFormatHelp(argument_parser)
         self.assertEqual(output, self._EXPECTED_PERFORMANCE_OPTIONS)
+
+        options = argument_parser.parse_args([])
+        self.assertIsNone(options.buffer_size)
+        self.assertIsNone(options.queue_size)
+
+        options = argument_parser.parse_args(["--bs", "300", "--queue-size", "10"])
+        self.assertEqual(options.buffer_size, "300")
+        self.assertEqual(options.queue_size, "10")
 
     def testAddProcessingOptions(self):
         """Tests the AddProcessingOptions function."""
@@ -683,8 +709,8 @@ Test argument parser.
             with self.assertRaises(errors.BadConfigOption):
                 test_tool._GetExpandedParserFilterExpression(None)
 
-    def testParseExtractionPerformanceAndProcessingOptions(self):
-        """Tests error and branch paths in extraction/performance/processing options."""
+    def testParseExtractionAndProcessingOptions(self):
+        """Tests error and branch paths in extraction and processing options."""
         test_tool = extraction_tool.ExtractionTool()
 
         # Unknown timezone in _ParseExtractionOptions.
@@ -692,20 +718,6 @@ Test argument parser.
         options.timezone = "Bogus/Zone"
         with self.assertRaises(errors.BadConfigOption):
             test_tool._ParseExtractionOptions(options)
-
-        # _ParsePerformanceOptions with M suffix, integer string, and invalid value.
-        options = test_lib.TestOptions()
-        options.buffer_size = "10m"
-        test_tool._ParsePerformanceOptions(options)
-        self.assertEqual(test_tool._buffer_size, 10 * 1024 * 1024)
-
-        options.buffer_size = "2048"
-        test_tool._ParsePerformanceOptions(options)
-        self.assertEqual(test_tool._buffer_size, 2048)
-
-        options.buffer_size = "invalid"
-        with self.assertRaises(errors.BadConfigOption):
-            test_tool._ParsePerformanceOptions(options)
 
         # _ParseProcessingOptions with all vfs_back_end values.
         saved_backends = (
@@ -771,6 +783,50 @@ Test argument parser.
             )
         finally:
             storage_writer.Close()
+
+        # Test the processing settings if the operating system determines the presets.
+        sys_config.operating_system = definitions.OPERATING_SYSTEM_FAMILY_LINUX
+        test_engine = _TestExtractionEngine(
+            preprocess_result=[sys_config],
+            process_source_result=expected_status,
+        )
+
+        for quiet_mode in (False, True):
+            test_tool._parser_filter_expression = None
+            test_tool._quiet_mode = quiet_mode
+            test_tool._status_view.SetProcessingSettings([])
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+            try:
+                with (
+                    self.subTest(quiet_mode=quiet_mode),
+                    _AttributeOverride(
+                        test_tool,
+                        "_CreateExtractionEngine",
+                        lambda unused_single_process: test_engine,
+                    ),
+                    self.assertLogs("cli", level="INFO") as log_context,
+                ):
+                    test_tool._ProcessSource(sessions.Session(), storage_writer)
+
+                    self.assertIn(
+                        "INFO:cli:Processing setting: Parser filter expression: linux",
+                        log_context.output,
+                    )
+
+                    expected_settings = []
+                    if not quiet_mode:
+                        expected_settings = test_tool._GetProcessingSettings()
+                        self.assertIn(
+                            ("Parser filter expression", "linux"), expected_settings
+                        )
+
+                    self.assertEqual(
+                        test_tool._status_view._processing_settings, expected_settings
+                    )
+            finally:
+                storage_writer.Close()
 
         # Test PreprocessSource OSError and BuildCollectionFilters InvalidFilter.
         test_engine = _TestExtractionEngine(
@@ -956,7 +1012,10 @@ Test argument parser.
                 staticmethod(lambda unused_format: failing_writer),
             ),
         ):
-            with self.assertRaisesRegex(OSError, "Unable to open storage"):
+            with self.assertRaisesRegex(
+                errors.BadConfigOption,
+                "Unable to open storage file: storage.plaso with error: open failed",
+            ):
                 test_tool.ExtractEventsFromSources()
 
         # _ProcessSource raises OSError.
