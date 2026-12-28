@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Tests for MacOS notes plugin."""
 
+import os
+import sqlite3
 import unittest
 
+from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import macos_notes
 
+from tests import test_lib as shared_test_lib
 from tests.parsers.sqlite_plugins import test_lib
 
 
@@ -45,6 +49,56 @@ class MacOSNotesTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessJoinsOnZBodyForeignKey(self):
+        """Tests that notes join ZNOTEBODY.Z_PK to ZNOTE.ZBODY, not ZNOTE.Z_PK."""
+        plugin_object = macos_notes.MacOSNotesPlugin()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            db_path = os.path.join(temp_directory, "NotesV7.storedata")
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute(
+                    "CREATE TABLE ZNOTE (Z_PK INTEGER PRIMARY KEY, ZBODY INTEGER, "
+                    "ZDATECREATED TIMESTAMP, ZDATEEDITED TIMESTAMP, ZTITLE VARCHAR)"
+                )
+                connection.execute(
+                    "CREATE TABLE ZNOTEBODY (Z_PK INTEGER PRIMARY KEY, "
+                    "ZHTMLSTRING VARCHAR)"
+                )
+                connection.execute(
+                    "INSERT INTO ZNOTE (Z_PK, ZBODY, ZDATECREATED, ZDATEEDITED, "
+                    "ZTITLE) VALUES (2, 5, 413779107.0, 460062346.0, 'Note A')"
+                )
+                connection.execute(
+                    "INSERT INTO ZNOTEBODY (Z_PK, ZHTMLSTRING) "
+                    "VALUES (5, '<p>Body A</p>')"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            database = sqlite.SQLiteDatabase("NotesV7.storedata")
+            with open(db_path, "rb") as file_object:
+                database.Open(file_object)
+                try:
+                    self.assertTrue(
+                        plugin_object.CheckRequiredTablesAndColumns(database)
+                    )
+                    plugin_object.UpdateChainAndProcess(
+                        parser_mediator,
+                        cache=sqlite.SQLiteCache(),
+                        database=database,
+                    )
+                finally:
+                    database.Close()
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.title, "Note A")
+        self.assertEqual(event_data.text, "Body A")
 
 
 if __name__ == "__main__":

@@ -101,7 +101,7 @@ class MacOSApplicationUsagePlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)

@@ -48,10 +48,13 @@ extend-ignore-re = [
 ]
 extend-words = {
     "certifi" = "certifi",
+    "CNA" = "CNA",
     "conectix" = "conectix",
+    "EVNT" = "EVNT",
     "exportfs" = "exportfs",
     "flor" = "flor",
     "IST" = "IST",
+    "Mitre" = "Mitre",
     "packageid" = "packageid",
     "ZUSER" = "ZUSER",
 }

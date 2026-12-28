@@ -1,11 +1,51 @@
 #!/usr/bin/env python3
 """Tests for the .automaticDestinations-ms OLECF parser plugin."""
 
+import io
+import struct
+import types
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers.olecf_plugins import automatic_destinations
 
 from tests.parsers.olecf_plugins import test_lib
+
+
+class _FakeOLECFItem(io.BytesIO):
+    """Fake OLECF item for testing."""
+
+    def __init__(self, name, data=b"", sub_items=None):
+        """Initializes a fake OLECF item."""
+        super().__init__(data)
+        self.name = name
+        self.size = len(data)
+        self.sub_items = sub_items or []
+
+
+class _FakeWinLnkParser:
+    """Fake WinLnkParser that records ParseFileLNKFile calls."""
+
+    NAME = "lnk"
+
+    def __init__(self):
+        """Initializes a fake WinLnkParser."""
+        self.calls = []
+
+    def ParseFileLNKFile(self, parser_mediator, file_object, display_name):
+        """Records a ParseFileLNKFile call."""
+        self.calls.append((parser_mediator, file_object, display_name))
+
+
+class _FailingDTIAutomaticDestinationsOLECFPlugin(
+    automatic_destinations.AutomaticDestinationsOLECFPlugin
+):
+    """Automatic destinations plugin whose DTI parser raises ValueError."""
+
+    # pylint: disable=unused-argument
+    def _ParseDistributedTrackingIdentifier(self, parser_mediator, uuid_object, origin):
+        """Raises ValueError to simulate an invalid UUID."""
+        raise ValueError("invalid uuid")
 
 
 class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
@@ -143,6 +183,128 @@ class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseDestListEdgeCases(self):
+        """Tests ParseDestList with empty, corrupt, and unsupported streams."""
+        plugin = automatic_destinations.AutomaticDestinationsOLECFPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Empty DestList stream should return without producing events or warnings.
+        plugin.ParseDestList(parser_mediator, _FakeOLECFItem("DestList", b""))
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # Truncated DestList header raises WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            plugin.ParseDestList(
+                parser_mediator, _FakeOLECFItem("DestList", b"\x01\x00")
+            )
+
+        # Unsupported format version produces a warning and returns.
+        unsupported_header = struct.pack("<IIIfIIII", 99, 0, 0, 0.0, 0, 0, 0, 0)
+        plugin.ParseDestList(
+            parser_mediator, _FakeOLECFItem("DestList", unsupported_header)
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Valid v1 header followed by truncated entry produces an extraction warning.
+        v1_header = struct.pack("<IIIfIIII", 1, 1, 0, 0.0, 1, 0, 1, 0)
+        plugin.ParseDestList(
+            parser_mediator, _FakeOLECFItem("DestList", v1_header + b"\x00\x01")
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
+
+        # Valid v1 entry where distributed tracking identifier parsing raises errors.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        v1_entry = (
+            b"\x00" * 8
+            + b"\x00" * 16 * 4
+            + b"host\x00"
+            + b"\x00" * 11
+            + struct.pack("<IIfQiH", 1, 0, 0.0, 0, -1, 2)
+            + b"a\x00\x00\x00"
+        )
+        failing_plugin = _FailingDTIAutomaticDestinationsOLECFPlugin()
+        failing_plugin.ParseDestList(
+            parser_mediator, _FakeOLECFItem("DestList", v1_header + v1_entry)
+        )
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 4
+        )
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+
+    def testProcessEdgeCases(self):
+        """Tests Process with missing root_item and empty display_name."""
+        plugin = automatic_destinations.AutomaticDestinationsOLECFPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaises(ValueError):
+            plugin.Process(parser_mediator, root_item=None)
+
+        lnk_item = _FakeOLECFItem("1a", b"")
+        root_item = _FakeOLECFItem("Root Entry", sub_items=[lnk_item])
+        fake_winlnk_parser = _FakeWinLnkParser()
+
+        class _TestPlugin(automatic_destinations.AutomaticDestinationsOLECFPlugin):
+            """Test plugin using a fake WinLnk parser."""
+
+            _WINLNK_PARSER = fake_winlnk_parser
+
+        parser_mediator = self._CreateParserMediator(
+            storage_writer,
+            file_entry=types.SimpleNamespace(name="", path_spec=None),
+        )
+        _TestPlugin().Process(parser_mediator, root_item=root_item)
+
+        self.assertEqual(
+            fake_winlnk_parser.calls, [(parser_mediator, lnk_item, "# 1a")]
+        )
+
+        # Corrupt DestList and failing LNK stream do not prevent parsing sibling LNKs.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer,
+            file_entry=types.SimpleNamespace(
+                name="jump.automaticDestinations-ms", path_spec=None
+            ),
+        )
+        bad_dest_list = _FakeOLECFItem("DestList", b"\x00\x01")
+        bad_lnk = _FakeOLECFItem("1", b"bad")
+        good_lnk = _FakeOLECFItem("2", b"good")
+        root_item = _FakeOLECFItem(
+            "Root Entry", sub_items=[bad_dest_list, bad_lnk, good_lnk]
+        )
+
+        class _PartialFailWinLnkParser(_FakeWinLnkParser):
+            """Fake WinLnk parser that raises OSError on stream '1'."""
+
+            def ParseFileLNKFile(self, parser_mediator, file_object, display_name):
+                if file_object.name == "1":
+                    raise OSError("corrupt stream")
+                super().ParseFileLNKFile(parser_mediator, file_object, display_name)
+
+        partial_parser = _PartialFailWinLnkParser()
+
+        class _PartialTestPlugin(
+            automatic_destinations.AutomaticDestinationsOLECFPlugin
+        ):
+            """Test plugin using a partially failing WinLnk parser."""
+
+            _WINLNK_PARSER = partial_parser
+
+        _PartialTestPlugin().Process(parser_mediator, root_item=root_item)
+        self.assertEqual(len(partial_parser.calls), 1)
+        self.assertEqual(partial_parser.calls[0][1].name, "2")
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
 
 
 if __name__ == "__main__":
