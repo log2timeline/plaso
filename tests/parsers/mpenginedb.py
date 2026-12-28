@@ -445,13 +445,17 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
                 "CREATE TABLE AttributePersistContext (FilePath TEXT, Context TEXT, "
                 "InsertTime INTEGER, ExpireTime INTEGER)",
                 "INSERT INTO AttributePersistContext VALUES ('a', 'b', 1, NULL)",
+                "INSERT INTO AttributePersistContext VALUES ('c', 'd', 1, NULL)",
                 "INSERT INTO AttributePersistContext VALUES (CAST(x'ff' AS TEXT), 'b', "
                 "1, NULL)",
             ]
         )
 
-        # The rows before the row that cannot be read are extracted.
-        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        # The rows before the row that cannot be read are extracted, except for the
+        # last one with Python 3.10, of which sqlite3 reads one row ahead.
+        self.assertIn(
+            storage_writer.GetNumberOfAttributeContainers("event_data"), (1, 2)
+        )
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
