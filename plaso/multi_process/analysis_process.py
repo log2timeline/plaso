@@ -1,6 +1,7 @@
 """The multi-process analysis worker process."""
 
 import threading
+import time
 
 from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import tasks
@@ -17,6 +18,9 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
     # Number of seconds to wait for the completion status to be queried
     # by the foreman process.
     _FOREMAN_STATUS_WAIT = 5 * 60
+
+    # Maximum number of different event processing errors to store as warnings.
+    _MAXIMUM_NUMBER_OF_EVENT_WARNINGS = 100
 
     def __init__(
         self,
@@ -50,6 +54,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         self._data_location = data_location
         self._event_filter_expression = event_filter_expression
         self._event_queue = event_queue
+        self._event_warning_messages = set()
         self._foreman_status_wait_event = None
         self._number_of_consumed_events = 0
         self._status = definitions.STATUS_INDICATOR_INITIALIZED
@@ -89,7 +94,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
 
         status = {
             "display_name": "",
-            "identifier": self._name,
+            "identifier": self.name,
             "last_activity_timestamp": last_activity_timestamp,
             "number_of_consumed_event_data": None,
             "number_of_consumed_event_tags": None,
@@ -122,7 +127,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         """The main loop."""
         self._StartProfiling(self._processing_configuration.profiling)
 
-        logger.debug(f"Analysis plugin: {self._name:s} (PID: {self._pid:d}) started.")
+        logger.debug(f"Analysis plugin: {self.name:s} (PID: {self._pid:d}) started.")
 
         # Creating the threading event in the constructor will cause a pickle
         # error on Windows when an analysis process is created.
@@ -165,7 +170,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         try:
             logger.debug(
                 (
-                    f"{self._name:s} (PID: {self._pid:d}) started monitoring event "
+                    f"{self.name:s} (PID: {self._pid:d}) started monitoring event "
                     f"queue."
                 )
             )
@@ -193,7 +198,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
 
             logger.debug(
                 (
-                    f"{self._name:s} (PID: {self._pid:d}) stopped monitoring event "
+                    f"{self.name:s} (PID: {self._pid:d}) stopped monitoring event "
                     f"queue."
                 )
             )
@@ -208,7 +213,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         except Exception as exception:  # pylint: disable=broad-except
             logger.warning(
                 (
-                    f"Unhandled exception in process: {self._name:s} (PID: "
+                    f"Unhandled exception in process: {self.name:s} (PID: "
                     f"{self._pid:d})."
                 )
             )
@@ -243,7 +248,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
 
         self._foreman_status_wait_event.wait(self._FOREMAN_STATUS_WAIT)
 
-        logger.debug(f"Analysis plugin: {self._name:s} (PID: {self._pid:d}) stopped.")
+        logger.debug(f"Analysis plugin: {self.name:s} (PID: {self._pid:d}) stopped.")
 
         self._StopProfiling()
 
@@ -275,10 +280,26 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
             )
 
         except Exception as exception:  # pylint: disable=broad-except
-            # TODO: write analysis error and change logger to debug only.
+            message = (
+                "Unhandled exception while processing event with error: "
+                f"{exception!r}"
+            )
+            # Prevent a plugin that fails on every event from filling the storage
+            # with warnings.
+            if (
+                message not in self._event_warning_messages
+                and len(self._event_warning_messages)
+                < self._MAXIMUM_NUMBER_OF_EVENT_WARNINGS
+            ):
+                self._event_warning_messages.add(message)
+                mediator.ProduceAnalysisWarning(
+                    message, self._analysis_plugin.plugin_name
+                )
 
-            logger.warning("Unhandled exception while processing event object.")
-            logger.exception(exception)
+            logger.debug(message, exc_info=True)
+
+        finally:
+            mediator.last_activity_timestamp = time.time()
 
     def SignalAbort(self):
         """Signals the process to abort."""

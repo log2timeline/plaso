@@ -128,6 +128,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
     # Maximum number of concurrent tasks.
     _MAXIMUM_NUMBER_OF_TASKS = 10000
 
+    # Maximum number of consecutive iterations of the task scheduler loop that
+    # fail with an error, before processing is aborted.
+    _MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS = 100
+
     # Maximum number of path specifications of regular files that are processed
     # by a single task, to reduce the per-task overhead for many small files.
     _MAXIMUM_NUMBER_OF_PATH_SPECS_PER_TASK = 32
@@ -894,21 +898,23 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         return file_entry
 
     def _ProduceExtractionWarning(self, storage_writer, message, path_spec):
-        """Produces an extraction warning.
+        """Produces an extraction warning and logs an error if that fails.
 
         Args:
           storage_writer (StorageWriter): storage writer for a session storage.
           message (str): message of the warning.
-          path_spec (dfvfs.PathSpec): path specification.
-
-        Raises:
-          RuntimeError: when storage writer is not set.
+          path_spec (dfvfs.PathSpec): path specification or None if not available.
         """
-        warning = warnings.ExtractionWarning(message=message, path_spec=path_spec)
-        storage_writer.AddAttributeContainer(warning)
-
         if path_spec:
             self._processing_status.error_path_specs.append(path_spec)
+
+        warning = warnings.ExtractionWarning(message=message, path_spec=path_spec)
+        try:
+            storage_writer.AddAttributeContainer(warning)
+        except Exception as exception:  # pylint: disable=broad-except
+            logger.error(
+                f"Unable to produce extraction warning with error: {exception!s}"
+            )
 
     def _ProduceMergeWarning(self, storage_writer, message):
         """Produces an extraction warning for an attribute container merge failure.
@@ -952,6 +958,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         task = None
         has_pending_tasks = True
         idle_sleep_time = 0.0
+        number_of_consecutive_errors = 0
 
         while event_source or has_pending_tasks:
             if self._abort:
@@ -1016,6 +1023,8 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     idle_sleep_time = self._GetIdleSleepTime(idle_sleep_time)
                     time.sleep(idle_sleep_time)
 
+                number_of_consecutive_errors = 0
+
             except KeyboardInterrupt:
                 if self._debug_output:
                     traceback.print_exc()
@@ -1033,11 +1042,28 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     f"unable to process path specification with error: {exception!s}"
                 )
                 self._ProduceExtractionWarning(
-                    storage_writer,
-                    warning_message,
-                    path_spec,
+                    storage_writer, warning_message, path_spec
                 )
+
                 event_source = None
+
+                # An error that repeats on every iteration would otherwise make
+                # the task scheduler loop spin forever without making progress.
+                number_of_consecutive_errors += 1
+                if (
+                    number_of_consecutive_errors
+                    >= self._MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS
+                ):
+                    logger.error(
+                        "Aborting task scheduler after "
+                        f"{number_of_consecutive_errors:d} consecutive errors, last "
+                        f"error: {exception!s}"
+                    )
+                    self._abort = True
+
+                    self._processing_status.aborted = True
+                    if self._status_update_callback:
+                        self._status_update_callback(self._processing_status)
 
         for task in self._task_manager.GetFailedTasks():
             for path_spec in task.path_specs:
@@ -1163,6 +1189,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             self._system_configurations,
             self._windows_event_log_providers,
             self._registry_find_specs,
+            excluded_find_specs=self._excluded_file_system_find_specs,
             enable_sigsegv_handler=self._enable_sigsegv_handler,
             name=process_name,
         )
