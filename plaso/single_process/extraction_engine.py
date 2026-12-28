@@ -107,11 +107,17 @@ class SingleProcessEngine(engine.BaseEngine):
                     recurse_file_system=False,
                     resolver_context=self._resolver_context,
                 )
+                # The inclusion filters can match a path inside an excluded directory,
+                # hence the parent directories are checked as well.
+                directory_cache = {}
+
                 for path_spec in path_spec_generator:
                     if self._abort:
                         break
 
-                    if self._CheckExcludedPathSpec(file_system, path_spec):
+                    if self._CheckExcludedPathSpec(
+                        file_system, path_spec, directory_cache=directory_cache
+                    ):
                         display_name = parser_mediator.GetDisplayNameForPathSpec(
                             path_spec
                         )

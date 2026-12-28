@@ -64,7 +64,7 @@ class BaseEngine:
 
         self.knowledge_base = knowledge_base.KnowledgeBase()
 
-    def _CheckExcludedPathSpec(self, file_system, path_spec):
+    def _CheckExcludedPathSpec(self, file_system, path_spec, directory_cache=None):
         """Determines if the path specification should be excluded from extraction.
 
         The location of a path specification inside a mount point is compared relative
@@ -74,6 +74,9 @@ class BaseEngine:
           file_system (dfvfs.FileSystem): file system which the path specification
               is part of.
           path_spec (dfvfs.PathSpec): path specification.
+          directory_cache (Optional[dict[str, bool]]): cached results per location of
+              a directory of the file system, where None indicates the parent
+              directories should not be checked.
 
         Returns:
           bool: True if the path specification should be excluded from extraction.
@@ -83,6 +86,7 @@ class BaseEngine:
             file_system,
             self._excluded_file_system_find_specs,
             self._mount_point_path_specs,
+            directory_cache=directory_cache,
         )
 
     def _SetMountPointPathSpecs(self, file_system_path_specs, resolver_context=None):

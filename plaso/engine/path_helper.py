@@ -1,5 +1,6 @@
 """The path helper."""
 
+import copy
 import os
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -257,7 +258,9 @@ class PathHelper:
         ]
 
     @classmethod
-    def CheckFindSpecsMatch(cls, path_spec, file_system, find_specs, mount_points):
+    def CheckFindSpecsMatch(
+        cls, path_spec, file_system, find_specs, mount_points, directory_cache=None
+    ):
         """Checks if a path specification matches one of the find specifications.
 
         The location of a path specification inside a mount point is compared relative
@@ -270,22 +273,58 @@ class PathHelper:
           find_specs (list[dfvfs.FindSpec]): find specifications.
           mount_points (list[dfvfs.PathSpec]): path specifications of operating system
               directories that the find specifications are relative to.
+          directory_cache (Optional[dict[str, bool]]): cached results per location of
+              a directory of the file system, where None indicates the parent
+              directories should not be checked.
 
         Returns:
-          bool: True if the path specification matches one of the find specifications.
+          bool: True if the path specification, or one of its parent directories if
+              directory_cache is set, matches one of the find specifications.
         """
         if not find_specs:
             return False
 
         containing_mount_points = cls._GetContainingMountPoints(path_spec, mount_points)
 
-        return any(
+        if any(
             find_spec.ComparePathSpecLocation(
                 path_spec, file_system, mount_point=mount_point
             )
             for find_spec in find_specs
             for mount_point in containing_mount_points or [None]
-        )
+        ):
+            return True
+
+        if directory_cache is None:
+            return False
+
+        location = getattr(path_spec, "location", None)
+        if location:
+            location = file_system.DirnamePath(location)
+        if not location:
+            return False
+
+        result = directory_cache.get(location)
+        if result is None:
+            parent_path_spec = copy.copy(path_spec)
+            parent_path_spec.location = location
+
+            # The directories above a mount point are not checked.
+            if containing_mount_points and not cls._GetContainingMountPoints(
+                parent_path_spec, mount_points
+            ):
+                result = False
+            else:
+                result = cls.CheckFindSpecsMatch(
+                    parent_path_spec,
+                    file_system,
+                    find_specs,
+                    mount_points,
+                    directory_cache=directory_cache,
+                )
+            directory_cache[location] = result
+
+        return result
 
     @classmethod
     def ExpandGlobStars(cls, path, path_separator):

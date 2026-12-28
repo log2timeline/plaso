@@ -1507,6 +1507,71 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         test_engine._CacheFileSystem(fs4)
         self.assertEqual(test_engine._file_system_cache, [fs3, fs1, fs4])
 
+    def testCollectInitialEventSourcesWithExcludedDirectory(self):
+        """Tests _CollectInitialEventSources with paths in an excluded directory."""
+        # pylint: disable=protected-access
+        test_file_path = self._GetTestFilePath(["ext4.raw"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            source_path = os.path.join(temp_directory, "source")
+            for path_segments in (("passwords.txt",), ("a_directory", "a_file")):
+                path = os.path.join(source_path, *path_segments)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as file_object:
+                    file_object.write("test")
+
+            filter_file_path = os.path.join(temp_directory, "filter_file.yaml")
+            with open(filter_file_path, "w", encoding="utf-8") as file_object:
+                file_object.write(
+                    "type: include\n"
+                    "paths: ['/a_directory', '/a_directory/.*', '/passwords.txt']\n"
+                    "---\n"
+                    "type: exclude\n"
+                    "paths: ['/a_directory']\n"
+                )
+
+            image_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+            )
+            for path_spec in (
+                path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_EXT,
+                    location="/",
+                    parent=image_path_spec,
+                ),
+                path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location=source_path
+                ),
+            ):
+                with self.subTest(type_indicator=path_spec.type_indicator):
+                    test_engine = extraction_engine.ExtractionMultiProcessEngine()
+                    test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+                    test_engine.BuildCollectionFilters(
+                        [], [], filter_file_path=filter_file_path
+                    )
+                    test_engine._SetMountPointPathSpecs([path_spec])
+
+                    storage_writer = fake_writer.FakeStorageWriter()
+                    storage_writer.Open()
+                    try:
+                        test_engine._CollectInitialEventSources(
+                            storage_writer, [path_spec]
+                        )
+                        names = [
+                            os.path.basename(event_source.path_spec.location)
+                            for event_source in storage_writer.GetAttributeContainers(
+                                "event_source"
+                            )
+                        ]
+                    finally:
+                        storage_writer.Close()
+
+                    self.assertEqual(names, ["passwords.txt"])
+
     def testInternalCollectInitialEventSourcesEdgeCases(self):
         """Tests _CollectInitialEventSources abort, exclusion, callback, errors."""
         # pylint: disable=protected-access
@@ -1544,7 +1609,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             with _PatchAttribute(
                 test_engine,
                 "_CheckExcludedPathSpec",
-                lambda unused_fs, unused_ps: True,
+                lambda unused_fs, unused_ps, **unused_kwargs: True,
             ):
                 test_engine._CollectInitialEventSources(storage_writer, [path_spec])
             self.assertEqual(test_engine._number_of_produced_sources, 0)

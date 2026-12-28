@@ -178,6 +178,66 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
                     ]
                     self.assertEqual(names, expected_names)
 
+    def testCheckExcludedPathSpecWithDirectoryCache(self):
+        """Tests the _CheckExcludedPathSpec function with parent directories."""
+        root_path = os.path.abspath(os.path.sep)
+        source_path = os.path.join(root_path, "tmp", "source")
+        file_system = path_spec_resolver.Resolver.OpenFileSystem(
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=root_path
+            ),
+            resolver_context=context.Context(),
+        )
+
+        for excluded_path, has_mount_point, expected_cache in (
+            # The directories above the mount point are not checked.
+            ("/tmp", True, {"a": False, "b": False}),
+            ("/a", True, {"a": True, "b": True}),
+            ("/a/b", True, {"a": None, "b": True}),
+            ("/a/b/other", True, {"a": False, "b": False}),
+            ("/a", False, {"a": False, "b": False}),
+        ):
+            with self.subTest(
+                excluded_path=excluded_path, has_mount_point=has_mount_point
+            ):
+                test_engine = engine.BaseEngine()
+                test_engine._excluded_file_system_find_specs = [
+                    file_system_searcher.FindSpec(
+                        case_sensitive=False,
+                        location=excluded_path,
+                        location_separator="/",
+                    )
+                ]
+                if has_mount_point:
+                    test_engine._mount_point_path_specs = [
+                        path_spec_factory.Factory.NewPathSpec(
+                            dfvfs_definitions.TYPE_INDICATOR_OS, location=source_path
+                        )
+                    ]
+
+                file_path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS,
+                    location=os.path.join(source_path, "a", "b", "a_file"),
+                )
+                directory_cache = {}
+                result = test_engine._CheckExcludedPathSpec(
+                    file_system, file_path_spec, directory_cache=directory_cache
+                )
+                self.assertEqual(result, expected_cache["b"])
+
+                for name, location in (
+                    ("a", os.path.join(source_path, "a")),
+                    ("b", os.path.join(source_path, "a", "b")),
+                ):
+                    self.assertEqual(
+                        directory_cache.get(location), expected_cache[name]
+                    )
+
+                # The parent directories are only checked with a directory cache.
+                self.assertFalse(
+                    test_engine._CheckExcludedPathSpec(file_system, file_path_spec)
+                )
+
     def testSetMountPointPathSpecs(self):
         """Tests the _SetMountPointPathSpecs function."""
         test_file_path = self._GetTestFilePath(["testdir", "filter_1.txt"])
