@@ -373,6 +373,13 @@ class ChromeCacheParser(interface.FileEntryParser):
                     )
                     break
 
+                if cache_address.block_offset is None:
+                    parser_mediator.ProduceWarning(
+                        f"Cache address: 0x{cache_address.value:08x} missing block "
+                        f"offset."
+                    )
+                    break
+
                 data_block_file_object = data_block_files.get(
                     cache_address.filename, None
                 )
@@ -434,7 +441,7 @@ class ChromeCacheParser(interface.FileEntryParser):
         data_block_files = {}
         try:
             for cache_address in index_table:
-                if not cache_address.filename:
+                if not cache_address.filename or cache_address.block_offset is None:
                     continue
 
                 if cache_address.filename not in data_block_files:

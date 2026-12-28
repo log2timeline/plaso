@@ -443,6 +443,18 @@ class WindowsAvailableTimeZonesPluginTest(WindowsArtifactPreprocessorPluginTestC
         number_of_artifacts = storage_writer.GetNumberOfAttributeContainers("time_zone")
         self.assertEqual(number_of_artifacts, 0)
 
+        # Test TZI value where both bias and standard_bias are non-zero:
+        # offset must be bias + standard_bias (not standard_bias alone).
+        tzi_data = (
+            (300).to_bytes(4, "little", signed=True)
+            + (60).to_bytes(4, "little", signed=True)
+            + (-60).to_bytes(4, "little", signed=True)
+            + (b"\x00" * 32)
+        )
+        time_zone_artifact = artifacts.TimeZoneArtifact(name="Custom Standard Time")
+        plugin._ParseTZIValue(tzi_data, time_zone_artifact)
+        self.assertEqual(time_zone_artifact.offset, 360)
+
 
 class WindowsCodePagePluginTest(WindowsArtifactPreprocessorPluginTestCase):
     """Tests for the Windows code page plugin."""

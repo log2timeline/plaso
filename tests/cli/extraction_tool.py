@@ -659,6 +659,15 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertIn("Parser presets (", output)
 
+        # Test ListParsersAndPlugins when _presets_file is outside source_path
+        # and longer than 63 characters (must not raise RuntimeError).
+        test_tool._presets_file = (
+            "/opt/forensics/environments/plaso-2026-long-path/share/plaso/presets.yaml"
+        )
+        test_tool.ListParsersAndPlugins()
+        output = output_writer.ReadOutput()
+        self.assertIn("Parser presets (presets.yaml)", output)
+
     def testCheckStorageFile(self):
         """Tests the _CheckStorageFile function."""
         test_tool = extraction_tool.ExtractionTool()

@@ -81,7 +81,12 @@ class PlistFileArtifactPreprocessorPlugin(interface.FileArtifactPreprocessorPlug
 
         name = None
         value = None
-        for name, value in matches:
+        for key_name in self._PLIST_KEYS:
+            for match_name, match_value in matches:
+                if match_name == key_name and match_value:
+                    name = match_name
+                    value = match_value
+                    break
             if value:
                 break
 
