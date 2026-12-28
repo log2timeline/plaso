@@ -126,7 +126,7 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 3)
+        self.assertEqual(number_of_event_data, 4)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -191,6 +191,83 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         self.CheckEventData(event_data, expected_event_values)
         self.assertFalse(getattr(event_data, "_corrupted"))
 
+        expected_event_values = {
+            "data_type": "windows:registry:key_value",
+            "key_path": "HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions",
+            "last_written_time": "2026-10-20T08:12:44.1234560+00:00",
+            "values": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithNonASCIISessionName(self):
+        """Tests the Process function with a non-ASCII session name."""
+        filetime = dfdatetime_filetime.Filetime()
+        filetime.CopyFromDateTimeString("2026-10-20 08:12:44.123456")
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Sessions",
+            key_path_prefix="HKEY_CURRENT_USER",
+            last_written_time=filetime.timestamp,
+            offset=1024,
+            relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
+        )
+
+        subkey = self._CreateSessionSubkey(
+            "caf%E9",
+            "2026-10-20 08:12:44.123456",
+            2048,
+            [("HostName", dfwinreg_definitions.REG_SZ, "git.example.com")],
+        )
+        registry_key.AddSubkey(subkey.name, subkey)
+
+        plugin = putty.PuTTYSessionsPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        expected_event_values = {
+            "data_type": "windows:registry:putty:session",
+            "key_path": (
+                "HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\caf%E9"
+            ),
+            "remote_hostname": "git.example.com",
+            "session_name": "caf\u00e9",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithoutSessions(self):
+        """Tests the Process function on a key without saved sessions."""
+        filetime = dfdatetime_filetime.Filetime()
+        filetime.CopyFromDateTimeString("2026-10-22 11:30:15.000000")
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Sessions",
+            key_path_prefix="HKEY_CURRENT_USER",
+            last_written_time=filetime.timestamp,
+            offset=1024,
+            relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
+        )
+
+        plugin = putty.PuTTYSessionsPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        expected_event_values = {
+            "data_type": "windows:registry:key_value",
+            "key_path": "HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions",
+            "last_written_time": "2026-10-22T11:30:15.0000000+00:00",
+            "values": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testProcessWithUnsupportedValueDataType(self):
         """Tests the Process function with values of an unsupported data type."""
         filetime = dfdatetime_filetime.Filetime()
@@ -221,7 +298,7 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 1)
+        self.assertEqual(number_of_event_data, 2)
 
         extraction_warnings = list(
             storage_writer.GetAttributeContainers("extraction_warning")
@@ -316,7 +393,7 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 2)
+        self.assertEqual(number_of_event_data, 3)
 
         extraction_warnings = list(
             storage_writer.GetAttributeContainers("extraction_warning")

@@ -131,6 +131,8 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
               and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
         """
+        code_page = parser_mediator.GetCodePage()
+
         for subkey in registry_key.GetSubkeys():
             port_number, port_number_corrupted = self._GetIntegerValueFromKey(
                 parser_mediator, subkey, "PortNumber"
@@ -156,8 +158,11 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
             event_data.public_key_file = public_key_file
             event_data.remote_hostname = remote_hostname
             # PuTTY stores the session name with special characters, such as
-            # space, percent-encoded, for example "Default%20Settings".
-            event_data.session_name = urllib.parse.unquote(subkey.name)
+            # space, percent-encoded, for example "Default%20Settings". Non-ASCII
+            # characters are encoded using the ANSI code page of the system.
+            event_data.session_name = urllib.parse.unquote(
+                subkey.name, encoding=code_page
+            )
             event_data.username = username
 
             corrupted = (
@@ -168,6 +173,8 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
                 or username_corrupted
             )
             parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+        self._ProduceDefaultWindowsRegistryEvent(parser_mediator, registry_key)
 
 
 winreg_parser.WinRegistryParser.RegisterPlugin(PuTTYSessionsPlugin)
