@@ -256,11 +256,11 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         )
         secret_malware_key.AddValue(registry_value)
 
-        value_data = "secretEventSmartCardLogonNotify".encode("utf_16_le")
+        value_data = b"\x01\x00\x00\x00"
         registry_value = dfwinreg_fake.FakeWinRegistryValue(
             "SmartCardLogonNotify",
             data=value_data,
-            data_type=dfwinreg_definitions.REG_SZ,
+            data_type=dfwinreg_definitions.REG_DWORD,
         )
         secret_malware_key.AddValue(registry_value)
 
@@ -311,7 +311,7 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 14)
+        self.assertEqual(number_of_event_data, 13)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -346,6 +346,115 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
             "trigger": "Logoff",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnsupportedDataType(self):
+        """Tests the Process function with unsupported value data types."""
+        filetime = dfdatetime_filetime.Filetime()
+        filetime.CopyFromDateTimeString("2013-01-30 10:47:57")
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Winlogon",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\Software",
+            last_written_time=filetime.timestamp,
+            offset=153,
+            relative_key_path="Microsoft\\Windows NT\\CurrentVersion",
+        )
+
+        value_data = b"\x01\x00\x00\x00"
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Shell", data=value_data, data_type=dfwinreg_definitions.REG_DWORD
+        )
+        registry_key.AddValue(registry_value)
+
+        notify_key_name = "Notify"
+        notify_key = dfwinreg_fake.FakeWinRegistryKey(notify_key_name)
+        registry_key.AddSubkey(notify_key_name, notify_key)
+
+        test_key_name = "TestLogon"
+        test_key = dfwinreg_fake.FakeWinRegistryKey(
+            test_key_name, last_written_time=filetime.timestamp
+        )
+        notify_key.AddSubkey(test_key_name, test_key)
+
+        value_data = "TestLogon.dll".encode("utf_16_le")
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "DllName", data=value_data, data_type=dfwinreg_definitions.REG_SZ
+        )
+        test_key.AddValue(registry_value)
+
+        value_data = "%SystemRoot%\\TestLockEvent".encode("utf_16_le")
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Lock", data=value_data, data_type=dfwinreg_definitions.REG_EXPAND_SZ
+        )
+        test_key.AddValue(registry_value)
+
+        value_data = b"\x01\x00\x00\x00"
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Logoff", data=value_data, data_type=dfwinreg_definitions.REG_DWORD
+        )
+        test_key.AddValue(registry_value)
+
+        value_data = "TestLogonEvent".encode("utf_16_le")
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Logon", data=value_data, data_type=dfwinreg_definitions.REG_BINARY
+        )
+        test_key.AddValue(registry_value)
+
+        bad_dll_key_name = "BadDllLogon"
+        bad_dll_key = dfwinreg_fake.FakeWinRegistryKey(
+            bad_dll_key_name, last_written_time=filetime.timestamp
+        )
+        notify_key.AddSubkey(bad_dll_key_name, bad_dll_key)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "DllName",
+            data=b"\x01\x02\x03\x04",
+            data_type=dfwinreg_definitions.REG_BINARY,
+        )
+        bad_dll_key.AddValue(registry_value)
+
+        value_data = "BadDllLockEvent".encode("utf_16_le")
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Lock", data=value_data, data_type=dfwinreg_definitions.REG_SZ
+        )
+        bad_dll_key.AddValue(registry_value)
+
+        plugin = winlogon.WinlogonPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "application": "TestLogon",
+            "command": "TestLogon.dll",
+            "data_type": "windows:registry:winlogon",
+            "handler": "%SystemRoot%\\TestLockEvent",
+            "trigger": "Lock",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "application": "BadDllLogon",
+            "command": None,
+            "data_type": "windows:registry:winlogon",
+            "handler": "BadDllLockEvent",
+            "trigger": "Lock",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
 
