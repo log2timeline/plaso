@@ -267,11 +267,14 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
     def _MoveInMemoryDatabaseToFile(self):
         """Moves the in-memory database to the storage file.
 
-        The in-memory database remains in use if it cannot be moved.
+        The in-memory database remains in use if it cannot be moved. An incomplete
+        storage file is removed, unless the file already existed.
 
         Raises:
           OSError: when there is an error writing the storage file.
         """
+        file_existed = os.path.exists(self._in_memory_path)
+
         connection = None
         is_moved = False
 
@@ -297,7 +300,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             if not is_moved:
                 if connection:
                     connection.close()
-                self._RemoveIncompleteStorageFile()
+                if not file_existed:
+                    self._RemoveIncompleteStorageFile()
 
         self._connection.close()
 
@@ -385,13 +389,18 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         Raises:
           OSError: when there is an error writing the storage file.
         """
-        is_written = False
+        is_incomplete = False
 
         try:
-            with open(self._in_memory_path, "wb") as file_object:
-                file_object.write(self._connection.serialize())
+            # Serialize before opening the file, so that no file is created if this
+            # fails.
+            serialized_database = self._connection.serialize()
 
-            is_written = True
+            with open(self._in_memory_path, "wb") as file_object:
+                is_incomplete = True
+                file_object.write(serialized_database)
+
+            is_incomplete = False
 
         except (OSError, sqlite3.Error) as exception:
             raise OSError(
@@ -400,7 +409,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             )
 
         finally:
-            if not is_written:
+            if is_incomplete:
                 self._RemoveIncompleteStorageFile()
 
     def _WriteMetadata(self):

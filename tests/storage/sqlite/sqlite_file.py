@@ -3,6 +3,7 @@
 
 import csv
 import gzip
+import io
 import json
 import os
 import sqlite3
@@ -67,6 +68,36 @@ class _TestSQLiteConnection(sqlite3.Connection):
         if not self.backup_connection:
             self.backup_connection = target
             raise sqlite3.DatabaseError("Test error.")
+
+
+class _TestSQLiteConnectionWithSerializeError(sqlite3.Connection):
+    """SQLite connection whose serialize method raises DatabaseError."""
+
+    # pylint: disable=invalid-name
+    def serialize(self, **unused_kwargs):
+        """Serializes the database.
+
+        Raises:
+          DatabaseError: always, for testing.
+        """
+        raise sqlite3.DatabaseError("Test error.")
+
+
+class _TestFileWithWriteError(io.FileIO):
+    """File whose write method raises OSError after a part of the data is written."""
+
+    # pylint: disable=invalid-name
+    def write(self, data):
+        """Writes a part of the data.
+
+        Args:
+          data (bytes): data to write.
+
+        Raises:
+          OSError: always, for testing.
+        """
+        super().write(data[:16])
+        raise OSError("Test error.")
 
 
 class _TestSQLiteStorageFileV20220716(sqlite_file.SQLiteStorageFile):
@@ -1669,6 +1700,82 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
                 with self.assertRaises(OSError):
                     test_store.Close()
+
+    def testMoveInMemoryDatabaseToExistingFileWithError(self):
+        """Tests that _MoveInMemoryDatabaseToFile keeps a file that already existed."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = _TestSQLiteStorageFileWithoutInMemorySize()
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
+
+            file_data = b"This is not a storage file."
+            with open(test_path, "wb") as file_object:
+                file_object.write(file_data)
+
+            try:
+                with self.assertRaises(OSError):
+                    test_store._MoveInMemoryDatabaseToFile()
+
+            finally:
+                # Prevent that the in-memory database is written on close.
+                test_store._in_memory_path = None
+                test_store.Close()
+
+            with open(test_path, "rb") as file_object:
+                self.assertEqual(file_object.read(), file_data)
+
+    @unittest.skipUnless(
+        hasattr(sqlite3.Connection, "serialize"), "requires Python 3.11 or later"
+    )
+    def testWriteInMemoryDatabaseWithError(self):
+        """Tests the _WriteInMemoryDatabase function with errors."""
+
+        def _OpenWithPermissionError(*unused_args, **unused_kwargs):
+            raise PermissionError("Test error.")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
+
+            try:
+                # Override the built-in open function in the module.
+                setattr(sqlite_file, "open", _TestFileWithWriteError)
+                try:
+                    with self.assertRaisesRegex(OSError, "Test error."):
+                        test_store._WriteInMemoryDatabase()
+
+                    # The partially written file should be removed.
+                    self.assertFalse(os.path.exists(test_path))
+
+                    with open(test_path, "wb") as file_object:
+                        file_object.write(b"test")
+
+                    setattr(sqlite_file, "open", _OpenWithPermissionError)
+                    with self.assertRaisesRegex(OSError, "Test error."):
+                        test_store._WriteInMemoryDatabase()
+
+                finally:
+                    delattr(sqlite_file, "open")
+
+                # A file that cannot be opened should not be removed.
+                self.assertTrue(os.path.exists(test_path))
+
+                test_store._connection.close()
+                test_store._connection = _TestSQLiteConnectionWithSerializeError(
+                    ":memory:"
+                )
+                with self.assertRaisesRegex(OSError, "Test error."):
+                    test_store._WriteInMemoryDatabase()
+
+                # The file should not be changed if the database cannot be serialized.
+                with open(test_path, "rb") as file_object:
+                    self.assertEqual(file_object.read(), b"test")
+
+            finally:
+                # Prevent that the in-memory database is written on close.
+                test_store._in_memory_path = None
+                test_store.Close()
 
     def testOpenInMemoryWithError(self):
         """Tests the Open function with an in-memory database that fails to open."""

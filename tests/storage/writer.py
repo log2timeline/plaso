@@ -12,6 +12,19 @@ from plaso.storage.fake import fake_store
 from tests.storage import test_lib
 
 
+class _TestFakeStoreWithCloseError(fake_store.FakeStore):
+    """Test store whose Close method raises OSError."""
+
+    def Close(self):
+        """Closes the store.
+
+        Raises:
+          OSError: always, for testing.
+        """
+        super().Close()
+        raise OSError("Test error.")
+
+
 class StorageWriterTest(test_lib.StorageTestCase):
     """Tests for the storage writer."""
 
@@ -183,6 +196,25 @@ class StorageWriterTest(test_lib.StorageTestCase):
 
         with self.assertRaises(OSError):
             storage_writer.Close()
+
+    def testCloseWithError(self):
+        """Tests the Close function with a store that fails to close."""
+        storage_writer = writer.StorageWriter()
+        storage_writer._store = _TestFakeStoreWithCloseError()
+        storage_writer._store.Open()
+
+        event_identifier = events.EventObject().GetIdentifier()
+        storage_writer._CacheEventTagByEventIdentifier(
+            events.EventTag(), event_identifier
+        )
+        storage_writer._event_tag_cache_complete = True
+
+        with self.assertRaisesRegex(OSError, "Test error."):
+            storage_writer.Close()
+
+        self.assertIsNone(storage_writer._store)
+        self.assertIsNone(storage_writer._event_tag_cache_complete)
+        self.assertEqual(len(storage_writer._event_tag_per_event_identifier), 0)
 
     def testUpdateAttributeContainer(self):
         """Tests the UpdateAttributeContainer function."""
