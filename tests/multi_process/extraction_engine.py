@@ -312,6 +312,15 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     [source_path_spec],
                     storage_file_path=temp_directory,
                 )
+                number_of_event_sources = storage_writer.GetNumberOfAttributeContainers(
+                    "event_source"
+                )
+                event_source_locations = sorted(
+                    event_source.path_spec.location
+                    for event_source in storage_writer.GetAttributeContainers(
+                        "event_source"
+                    )
+                )
                 number_of_events = storage_writer.GetNumberOfAttributeContainers(
                     "event"
                 )
@@ -335,6 +344,18 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
         self.assertFalse(processing_status.aborted)
 
+        self.assertEqual(number_of_event_sources, 6)
+        self.assertEqual(
+            event_source_locations,
+            [
+                "/",
+                "/a_directory",
+                "/a_directory/a_file",
+                "/a_directory/another_file",
+                "/lost+found",
+                "/passwords.txt",
+            ],
+        )
         self.assertEqual(number_of_events, 15)
         self.assertEqual(number_of_extraction_warnings, 0)
         self.assertEqual(number_of_recovery_warnings, 0)
@@ -962,7 +983,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         )
 
     def testInternalMergeTaskStorageWithLocalSources(self):
-        """Tests _MergeTaskStorage counts locally processed sources from tasks."""
+        """Tests _MergeTaskStorage merges locally processed sources from tasks."""
         # pylint: disable=protected-access
         session = sessions.Session()
 
@@ -982,11 +1003,20 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 task.identifier
             )
 
+            local_path_specs = [
+                path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location="/dir1"
+                ),
+                path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location="/dir2"
+                ),
+            ]
+
             task_storage_path = test_engine._GetProcessedStorageFilePath(task)
             task_storage_writer = sqlite_writer.SQLiteStorageWriter()
             task_storage_writer.Open(path=task_storage_path)
             try:
-                task.number_of_local_sources = 3
+                task.local_directory_path_specs = local_path_specs
                 task_storage_writer.AddAttributeContainer(task)
 
                 event_source = event_sources.EventSource(
@@ -1003,11 +1033,41 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             storage_writer.Open(path=test_engine._storage_file_path)
             try:
                 test_engine._MergeTaskStorage(storage_writer, session.identifier)
+
+                stored_event_sources = list(
+                    storage_writer.GetAttributeContainers("event_source")
+                )
+                self.assertEqual(
+                    [
+                        (
+                            stored_event_source.file_entry_type,
+                            stored_event_source.path_spec.location,
+                        )
+                        for stored_event_source in stored_event_sources
+                    ],
+                    [
+                        (dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY, "/dir1"),
+                        (dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY, "/dir2"),
+                        (dfvfs_definitions.FILE_ENTRY_TYPE_FILE, "/test.txt"),
+                    ],
+                )
+
+                # Locally processed directory event sources are stored, but not
+                # re-queued onto the event source heap for processing.
+                event_source_heap = extraction_engine._EventSourceHeap()
+                has_added = test_engine._FillEventSourceHeap(
+                    storage_writer, event_source_heap, start_with_first=True
+                )
+                self.assertTrue(has_added)
+                self.assertEqual(len(event_source_heap), 1)
+                queued_event_source = event_source_heap.PopEventSource()
+                self.assertEqual(queued_event_source.path_spec.location, "/test.txt")
+                self.assertEqual(test_engine._processed_event_source_identifiers, set())
             finally:
                 storage_writer.Close()
 
-            self.assertEqual(test_engine._number_of_produced_sources, 4)
-            self.assertEqual(test_engine._number_of_consumed_sources, 3)
+            self.assertEqual(test_engine._number_of_produced_sources, 3)
+            self.assertEqual(test_engine._number_of_consumed_sources, 2)
 
             test_engine._StopTaskStorage(
                 definitions.STORAGE_FORMAT_SQLITE, session.identifier

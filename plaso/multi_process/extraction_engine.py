@@ -225,6 +225,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._number_of_produced_sources = 0
         self._number_of_worker_processes = number_of_worker_processes
         self._path_spec_extractor = extractors.PathSpecExtractor()
+        self._processed_event_source_identifiers = set()
         self._resolver_context = context.Context()
         self._status = definitions.STATUS_INDICATOR_IDLE
         self._status_update_callback = status_update_callback
@@ -456,11 +457,16 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             self._processing_profiler.StopTiming("get_event_source")
 
         while event_source:
-            event_source_heap.PushEventSource(event_source)
-            has_added_event_sources = True
-            if event_source_heap.IsFull():
-                logger.debug("Event source heap is full.")
-                break
+            identifier = event_source.GetIdentifier()
+            identifier_string = identifier.CopyToString() if identifier else None
+            if identifier_string in self._processed_event_source_identifiers:
+                self._processed_event_source_identifiers.discard(identifier_string)
+            else:
+                event_source_heap.PushEventSource(event_source)
+                has_added_event_sources = True
+                if event_source_heap.IsFull():
+                    logger.debug("Event source heap is full.")
+                    break
 
             if self._processing_profiler:
                 self._processing_profiler.StartTiming("get_event_source")
@@ -681,6 +687,36 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         return number_of_containers
 
+    def _MergeLocalDirectoryEventSources(self, storage_writer, task_storage_reader):
+        """Merges event sources of locally processed sub directories.
+
+        Args:
+          storage_writer (StorageWriter): storage writer for a session storage.
+          task_storage_reader (StorageReader): task storage reader.
+        """
+        if not hasattr(task_storage_reader, "GetAttributeContainerByIndex"):
+            return
+
+        stored_task = task_storage_reader.GetAttributeContainerByIndex(
+            self._CONTAINER_TYPE_TASK, 0
+        )
+        local_directory_path_specs = (
+            getattr(stored_task, "local_directory_path_specs", None) or []
+        )
+        for path_spec in local_directory_path_specs:
+            event_source = event_sources.EventSource(
+                file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                path_spec=path_spec,
+            )
+            storage_writer.AddAttributeContainer(event_source)
+
+            identifier = event_source.GetIdentifier()
+            if identifier:
+                self._processed_event_source_identifiers.add(identifier.CopyToString())
+
+            self._number_of_consumed_sources += 1
+            self._number_of_produced_sources += 1
+
     def _MergeTaskStorage(self, storage_writer, session_identifier):
         """Merges a task storage with the session storage.
 
@@ -758,19 +794,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                         if task.file_entry_type in (
                             None,
                             dfvfs_definitions.FILE_ENTRY_TYPE_DIRECTORY,
-                        ) and hasattr(
-                            task_storage_reader, "GetAttributeContainerByIndex"
                         ):
-                            stored_task = (
-                                task_storage_reader.GetAttributeContainerByIndex(
-                                    self._CONTAINER_TYPE_TASK, 0
-                                )
+                            self._MergeLocalDirectoryEventSources(
+                                storage_writer, task_storage_reader
                             )
-                            number_of_local_sources = (
-                                getattr(stored_task, "number_of_local_sources", 0) or 0
-                            )
-                            self._number_of_consumed_sources += number_of_local_sources
-                            self._number_of_produced_sources += number_of_local_sources
 
                         self._task_merge_helper = (
                             merge_helpers.ExtractionTaskMergeHelper(
@@ -961,6 +988,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         logger.debug("Task scheduler started")
 
         self._status = definitions.STATUS_INDICATOR_RUNNING
+        self._processed_event_source_identifiers.clear()
 
         # TODO: make tasks persistent.
 

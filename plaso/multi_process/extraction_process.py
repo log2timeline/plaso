@@ -399,7 +399,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             task_identifier=task.identifier,
         )
         try:
-            number_of_local_directories = 0
+            local_directory_path_specs = []
             try:
                 task_storage_writer.AddAttributeContainer(task)
 
@@ -420,7 +420,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 while (
                     not self._abort
                     and not task.number_of_retries
-                    and number_of_local_directories
+                    and len(local_directory_path_specs)
                     < self._MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES
                 ):
                     path_spec = self._extraction_worker.PopLocalDirectoryPathSpec()
@@ -442,7 +442,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
                     self._number_of_consumed_sources += 1
                     self._number_of_local_sources += 1
-                    number_of_local_directories += 1
+                    local_directory_path_specs.append(path_spec)
 
                 # Sub directories that were not processed are produced as event
                 # sources, so that they are processed by other tasks.
@@ -452,7 +452,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
             finally:
                 task.aborted = self._abort
-                task.number_of_local_sources = number_of_local_directories
+                task.local_directory_path_specs = local_directory_path_specs
                 try:
                     task_identifier = task.GetIdentifier()
                     if (

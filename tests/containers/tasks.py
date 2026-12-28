@@ -28,8 +28,8 @@ class TaskTest(shared_test_lib.BaseTestCase):
             "has_retry",
             "identifier",
             "last_processing_time",
+            "local_directory_path_specs",
             "merge_priority",
-            "number_of_local_sources",
             "number_of_retries",
             "path_specs",
             "session_identifier",
@@ -47,11 +47,11 @@ class TaskTest(shared_test_lib.BaseTestCase):
         session_identifier = f"{uuid.uuid4().hex:s}"
         task = tasks.Task(session_identifier=session_identifier)
         task.path_specs = ["test_path_spec", "test_path_spec2"]
-        task.number_of_local_sources = 5
+        task.local_directory_path_specs = ["local_dir_path_spec"]
 
         retry_task = task.CreateRetryTask()
         self.assertNotEqual(retry_task.identifier, task.identifier)
-        self.assertEqual(retry_task.number_of_local_sources, 0)
+        self.assertEqual(retry_task.local_directory_path_specs, [])
         self.assertEqual(retry_task.number_of_retries, task.number_of_retries + 1)
         self.assertEqual(retry_task.path_specs, task.path_specs)
         self.assertIsNot(retry_task.path_specs, task.path_specs)
