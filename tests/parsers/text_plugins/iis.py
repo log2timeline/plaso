@@ -401,6 +401,30 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(valid_event.requested_uri_stem, "/valid.aspx")
         self.assertFalse(getattr(valid_event, "_corrupted"))
 
+    def testProcessSkipsOversizedLine(self):
+        """Tests Process warns and continues past lines exceeding max size."""
+        plugin = iis.WinIISTextPlugin()
+        # pylint: disable=protected-access
+        oversized_line = b"A" * (plugin._MAXIMUM_LINE_SIZE + 128) + b"\n"
+        log_data = (
+            b"#Software: Microsoft Internet Information Services 10.0\n"
+            b"#Version: 1.0\n"
+            b"#Date: 2026-03-04 00:00:00\n"
+            b"#Fields: date time c-ip cs-method cs-uri-stem sc-status\n"
+            + oversized_line
+            + b"2026-03-04 11:00:01 198.51.100.23 GET /after-oversized.aspx 200\n"
+        )
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=io.BytesIO(log_data))
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.requested_uri_stem, "/after-oversized.aspx")
+
     def testProcessWithScannerAndNonASCIIPayloads(self):
         """Tests URI, query, User-Agent, and Referer scanner/non-ASCII edge cases."""
         plugin = iis.WinIISTextPlugin()

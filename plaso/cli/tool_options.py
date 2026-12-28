@@ -202,10 +202,16 @@ class OutputModuleOptions:
                 f"output module: {self._output_format:s} does not support custom fields"
             )
 
-        if output_module.WRITES_OUTPUT_FILE:
-            output_module.Open(path=self._output_filename)
-        else:
-            output_module.Open()
+        try:
+            if output_module.WRITES_OUTPUT_FILE:
+                output_module.Open(path=self._output_filename)
+            else:
+                output_module.Open()
+        except OSError as exception:
+            raise errors.BadConfigOption(
+                f"Unable to open output module: {self._output_format:s} with "
+                f"error: {exception!s}"
+            )
 
         return output_module
 
