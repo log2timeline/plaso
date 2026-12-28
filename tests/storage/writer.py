@@ -184,6 +184,20 @@ class StorageWriterTest(test_lib.StorageTestCase):
         with self.assertRaises(OSError):
             storage_writer.Close()
 
+        # Close still clears _store if the underlying store raises on Close.
+        class _FailingCloseStore(fake_store.FakeStore):
+            def Close(self):
+                super().Close()
+                raise OSError("flush failed")
+
+        storage_writer = writer.StorageWriter()
+        storage_writer._store = _FailingCloseStore()
+        storage_writer._store.Open()
+
+        with self.assertRaises(OSError):
+            storage_writer.Close()
+        self.assertIsNone(storage_writer._store)
+
     def testUpdateAttributeContainer(self):
         """Tests the UpdateAttributeContainer function."""
         event_data_stream = events.EventDataStream()

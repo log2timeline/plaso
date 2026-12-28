@@ -52,6 +52,20 @@ class StorageReaderTest(test_lib.StorageTestCase):
         # Calling Close a second time must be a safe no-op.
         test_reader.Close()
 
+        # Close still clears _store if the underlying store raises on Close.
+        class _FailingCloseStore(fake_store.FakeStore):
+            def Close(self):
+                super().Close()
+                raise OSError("close failed")
+
+        test_reader = reader.StorageReader()
+        test_reader._store = _FailingCloseStore()
+        test_reader._store.Open()
+
+        with self.assertRaises(OSError):
+            test_reader.Close()
+        self.assertIsNone(test_reader._store)
+
     def testGetAttributeContainerByIdentifier(self):
         """Tests the GetAttributeContainerByIdentifier function."""
         test_reader = reader.StorageReader()

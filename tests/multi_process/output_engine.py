@@ -954,6 +954,55 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
         self.assertEqual(len(output_module.macb_groups), 1)
         self.assertEqual(len(output_module.events), 2)
 
+    def testExportEventsAbortCleanup(self):
+        """Tests ExportEvents closes mediator without masking KeyboardInterrupt."""
+
+        class _FailingMediator:
+            def __init__(self):
+                self.close_count = 0
+
+            def Close(self):
+                """Raises OSError on close."""
+                self.close_count += 1
+                raise OSError("mediator close failed")
+
+        class _InterruptingOutputModule:
+            def WriteHeader(self, unused_mediator):
+                """Raises KeyboardInterrupt."""
+                raise KeyboardInterrupt()
+
+        class _EmptyReader:
+            def HasAttributeContainers(self, unused_container_type):
+                """Returns False."""
+                return False
+
+        class _EngineWithMediator(output_engine.OutputAndFormattingMultiProcessEngine):
+            def __init__(self, test_mediator):
+                super().__init__()
+                self._test_mediator = test_mediator
+
+            def _CreateOutputMediator(
+                self, unused_storage_reader, unused_processing_configuration
+            ):
+                return self._test_mediator
+
+        mediator = _FailingMediator()
+        test_engine = _EngineWithMediator(mediator)
+
+        with self.assertLogs("multi_process", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_engine.ExportEvents(
+                    _EmptyReader(),
+                    _InterruptingOutputModule(),
+                    configurations.ProcessingConfiguration(),
+                )
+
+        self.assertEqual(mediator.close_count, 1)
+        self.assertIsNone(test_engine._output_mediator)
+        self.assertTrue(
+            any("Unable to close output mediator" in msg for msg in log_context.output)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
