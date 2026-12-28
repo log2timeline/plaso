@@ -5,6 +5,7 @@ import os
 import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -19,6 +20,7 @@ from plaso.lib import errors
 from plaso.multi_process import extraction_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
+from plaso.storage import factory as storage_factory
 
 from tests import test_lib as shared_test_lib
 from tests.multi_process import test_lib
@@ -248,6 +250,40 @@ class TestFileEntryRecordingExtractionWorker(worker.EventExtractionWorker):
             self._process_to_abort.SignalAbort()
 
 
+class TestEventExtractionWorkerWithMissingDirectory(worker.EventExtractionWorker):
+    """Event extraction worker for testing with a missing local directory."""
+
+    def __init__(self, missing_path_spec):
+        """Initializes an event extraction worker for testing.
+
+        Args:
+          missing_path_spec (dfvfs.PathSpec): path specification of a local
+              directory that does not exist.
+        """
+        super().__init__()
+        self._missing_path_spec = missing_path_spec
+
+    def PopLocalDirectoryPathSpec(self):
+        """Pops the path specification of a sub directory to process locally.
+
+        Returns:
+          dfvfs.PathSpec: path specification of a sub directory or None if there
+              are no more sub directories to process locally.
+        """
+        if self._missing_path_spec:
+            path_spec = self._missing_path_spec
+            self._missing_path_spec = None
+            return path_spec
+
+        return super().PopLocalDirectoryPathSpec()
+
+
+class TestExtractionWorkerProcess(extraction_process.ExtractionWorkerProcess):
+    """Extraction worker process for testing."""
+
+    _MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES = 1
+
+
 class WorkerProcessTest(test_lib.MultiProcessingTestCase):
     """Tests the multi-processing worker process."""
 
@@ -384,6 +420,247 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             )
             task = tasks.Task(session_identifier=session.identifier)
             test_process._ProcessTask(task)
+
+    def testProcessTaskWithLocalDirectories(self):
+        """Tests the _ProcessTask function with local directory processing."""
+        test_file_path = self._GetTestFilePath(["ext4.raw"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_EXT, location="/", parent=os_path_spec
+        )
+
+        session = sessions.Session()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            test_process = TestExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._extraction_worker = worker.EventExtractionWorker()
+            test_process._extraction_worker.SetLocalDirectoryProcessing(True)
+
+            task_storage_writer = self._CreateStorageWriter()
+            test_process._parser_mediator = self._CreateParserMediator(
+                task_storage_writer
+            )
+            task = tasks.Task(session_identifier=session.identifier)
+            task.path_specs = [path_spec]
+            test_process._ProcessTask(task)
+
+            self.assertEqual(test_process._number_of_consumed_sources, 2)
+            self.assertIsNone(
+                test_process._extraction_worker.PopLocalDirectoryPathSpec()
+            )
+
+            storage_file_path = test_process._GetProcessedStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                storage_file_path
+            )
+            try:
+                event_source_locations = sorted(
+                    event_source.path_spec.location
+                    for event_source in storage_reader.GetAttributeContainers(
+                        "event_source"
+                    )
+                )
+            finally:
+                storage_reader.Close()
+
+        # The sub directories are processed depth-first, where "/a_directory" is
+        # processed as part of the task and "/lost+found" is produced as an event
+        # source, since only 1 sub directory is processed as part of the task.
+        self.assertEqual(
+            event_source_locations,
+            [
+                "/a_directory/a_file",
+                "/a_directory/another_file",
+                "/a_link",
+                "/lost+found",
+                "/passwords.txt",
+            ],
+        )
+
+    def _ProcessTaskWithDirectory(self, number_of_retries=0):
+        """Processes a task with the root directory of a test image.
+
+        Args:
+          number_of_retries (Optional[int]): number of retries of the task.
+
+        Returns:
+          tuple[int, list[str], list[ExtractionWarning]]: number of consumed
+              sources, sorted locations of the event sources and extraction
+              warnings.
+        """
+        test_file_path = self._GetTestFilePath(["ext4.raw"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_EXT, location="/", parent=os_path_spec
+        )
+
+        session = sessions.Session()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._extraction_worker = worker.EventExtractionWorker()
+            test_process._extraction_worker.SetLocalDirectoryProcessing(True)
+
+            task_storage_writer = self._CreateStorageWriter()
+            test_process._parser_mediator = self._CreateParserMediator(
+                task_storage_writer
+            )
+            task = tasks.Task(session_identifier=session.identifier)
+            task.number_of_retries = number_of_retries
+            task.path_specs = [path_spec]
+            test_process._ProcessTask(task)
+
+            storage_file_path = test_process._GetProcessedStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                storage_file_path
+            )
+            try:
+                event_source_locations = sorted(
+                    event_source.path_spec.location
+                    for event_source in storage_reader.GetAttributeContainers(
+                        "event_source"
+                    )
+                )
+                extraction_warnings = list(
+                    storage_reader.GetAttributeContainers("extraction_warning")
+                )
+            finally:
+                storage_reader.Close()
+
+        return (
+            test_process._number_of_consumed_sources,
+            event_source_locations,
+            extraction_warnings,
+        )
+
+    def testProcessTaskWithLocalDirectoryError(self):
+        """Tests the _ProcessTask function with a local directory that fails."""
+        open_file_entry = path_spec_resolver.Resolver.OpenFileEntry
+        opened_locations = []
+
+        def _OpenFileEntry(path_spec, resolver_context=None):
+            opened_locations.append(path_spec.location)
+            if path_spec.location == "/a_directory":
+                raise dfvfs_errors.BackEndError("Unable to open directory.")
+
+            return open_file_entry(path_spec, resolver_context=resolver_context)
+
+        with _AttributePatch(
+            path_spec_resolver.Resolver, "OpenFileEntry", _OpenFileEntry
+        ):
+            number_of_consumed_sources, event_source_locations, extraction_warnings = (
+                self._ProcessTaskWithDirectory()
+            )
+
+        # The other sub directory is still processed and every directory is opened
+        # once.
+        self.assertEqual(number_of_consumed_sources, 3)
+        self.assertEqual(sorted(opened_locations), ["/", "/a_directory", "/lost+found"])
+        self.assertEqual(event_source_locations, ["/a_link", "/passwords.txt"])
+
+        self.assertEqual(len(extraction_warnings), 1)
+        self.assertEqual(extraction_warnings[0].path_spec.location, "/a_directory")
+        self.assertEqual(
+            extraction_warnings[0].message,
+            "unable to process path specification with error: Unable to open "
+            "directory.",
+        )
+
+    def testProcessTaskWithRetryTask(self):
+        """Tests the _ProcessTask function with a retry task."""
+        number_of_consumed_sources, event_source_locations, extraction_warnings = (
+            self._ProcessTaskWithDirectory(number_of_retries=1)
+        )
+
+        # The sub directories are produced as event sources instead of being
+        # processed as part of the task.
+        self.assertEqual(number_of_consumed_sources, 1)
+        self.assertEqual(
+            event_source_locations,
+            ["/a_directory", "/a_link", "/lost+found", "/passwords.txt"],
+        )
+        self.assertEqual(extraction_warnings, [])
+
+    def testProcessTaskWithMissingLocalDirectory(self):
+        """Tests the _ProcessTask function with a missing local directory."""
+        session = sessions.Session()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            missing_path = os.path.join(temp_directory, "missing")
+            missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=missing_path
+            )
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS,
+                location=os.path.join(temp_directory, "processed"),
+            )
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._extraction_worker = (
+                TestEventExtractionWorkerWithMissingDirectory(missing_path_spec)
+            )
+            test_process._extraction_worker.SetLocalDirectoryProcessing(True)
+
+            task_storage_writer = self._CreateStorageWriter()
+            test_process._parser_mediator = self._CreateParserMediator(
+                task_storage_writer
+            )
+            task = tasks.Task(session_identifier=session.identifier)
+            task.path_specs = [path_spec]
+            test_process._ProcessTask(task)
+
+            storage_file_path = test_process._GetProcessedStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                storage_file_path
+            )
+            try:
+                event_source_locations = [
+                    event_source.path_spec.location
+                    for event_source in storage_reader.GetAttributeContainers(
+                        "event_source"
+                    )
+                ]
+            finally:
+                storage_reader.Close()
+
+        # A local directory that cannot be opened is produced as an event source,
+        # so that the foreman produces an extraction warning for it.
+        self.assertEqual(event_source_locations, [missing_path])
 
     def testProcessTaskWithMultiplePathSpecs(self):
         """Tests the _ProcessTask function with multiple path specifications."""
