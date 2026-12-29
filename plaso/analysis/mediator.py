@@ -26,22 +26,23 @@ class AnalysisMediator:
       number_of_produced_event_tags (int): number of produced event tags.
     """
 
-    def __init__(self, data_location=None, user_accounts=None):
+    def __init__(
+        self, data_location=None, event_filter_expression=None, user_accounts=None
+    ):
         """Initializes an analysis plugin mediator.
 
         Args:
           data_location (Optional[str]): location of data files used during
               analysis.
+          event_filter_expression (Optional[str]): event filter expression.
           user_accounts (Optional[list[UserAccountArtifact]]): user accounts.
         """
         super().__init__()
         self._abort = False
         self._data_location = data_location
-        self._event_filter_expression = None
-        self._number_of_warnings = 0
+        self._event_filter_expression = event_filter_expression
         self._storage_writer = None
         self._user_accounts = user_accounts
-        self._username_by_user_directory = {}
 
         self.analysis_reports_counter = collections.Counter()
         self.event_labels_counter = collections.Counter()
@@ -70,6 +71,29 @@ class AnalysisMediator:
         """
         return path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
 
+    @classmethod
+    def _NormalizeUserPath(cls, path):
+        """Normalizes a path for user directory prefix matching.
+
+        Converts backslashes to forward slashes, strips a leading Windows drive
+        letter prefix (such as "c:"), and lowercases the path so disk-image
+        paths (without drive letters) match Registry ProfileImagePath entries.
+
+        Args:
+          path (str): path to normalize.
+
+        Returns:
+          str: normalized path.
+        """
+        normalized_path = path.replace("\\", "/").lower()
+        if (
+            len(normalized_path) >= 2
+            and normalized_path[1] == ":"
+            and normalized_path[0].isalpha()
+        ):
+            normalized_path = normalized_path[2:]
+        return normalized_path
+
     def GetUsernameForPath(self, path):
         """Retrieves a username for a specific path.
 
@@ -83,19 +107,22 @@ class AnalysisMediator:
           str: username or None if the path does not appear to be within a user's
               directory.
         """
-        path = path.lower()
+        normalized_path = self._NormalizeUserPath(path)
 
-        username = self._username_by_user_directory.get(path)
-        if not username and self._user_accounts:
+        if self._user_accounts:
             for user_account in self._user_accounts:
                 if user_account.user_directory:
-                    user_directory = user_account.user_directory.lower()
-                    if path.startswith(user_directory):
-                        username = user_account.username
-                        self._username_by_user_directory[path] = username
-                        break
+                    user_directory = self._NormalizeUserPath(
+                        user_account.user_directory
+                    ).rstrip("/")
+                    if not user_directory:
+                        continue
+                    if normalized_path == user_directory or normalized_path.startswith(
+                        f"{user_directory:s}/"
+                    ):
+                        return user_account.username
 
-        return username
+        return None
 
     def ProduceAnalysisResult(self, analysis_result):
         """Produces an analysis result attribute.
@@ -106,6 +133,8 @@ class AnalysisMediator:
         if self._storage_writer:
             self._storage_writer.AddAttributeContainer(analysis_result)
 
+        self.last_activity_timestamp = time.time()
+
     def ProduceAnalysisReport(self, plugin):
         """Produces an analysis report.
 
@@ -114,7 +143,9 @@ class AnalysisMediator:
         """
         analysis_report = plugin.CompileReport(self)
         if not analysis_report:
-            # TODO: produce AnalysisWarning that no report can be generated.
+            self.ProduceAnalysisWarning(
+                "Unable to generate analysis report.", plugin.plugin_name
+            )
             return
 
         analysis_report.event_filter = self._event_filter_expression
@@ -140,8 +171,6 @@ class AnalysisMediator:
         if self._storage_writer:
             warning = warnings.AnalysisWarning(message=message, plugin_name=plugin_name)
             self._storage_writer.AddAttributeContainer(warning)
-
-        self._number_of_warnings += 1
 
         self.last_activity_timestamp = time.time()
 

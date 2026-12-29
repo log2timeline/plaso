@@ -60,12 +60,21 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
               bool: value to indicate the date and time string was corrupted.
         """
         iso8601_string = self._GetJSONValue(json_dict, name)
-        if not iso8601_string:
+        if iso8601_string is None:
             return None, False
 
-        # A FinishedAt date and time value of 0001-01-01T00:00:00Z represents
-        # that the container is still running.
-        if name == "FinishedAt" and iso8601_string == "0001-01-01T00:00:00Z":
+        if not isinstance(iso8601_string, str):
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s}"
+            )
+            return None, True
+
+        # A FinishedAt or StartedAt date and time value of 0001-01-01T00:00:00Z
+        # represents an unset Go zero time (e.g. still running or never started).
+        if (
+            name in ("FinishedAt", "StartedAt")
+            and iso8601_string == "0001-01-01T00:00:00Z"
+        ):
             return None, False
 
         try:
@@ -73,7 +82,7 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
             date_time.CopyFromStringISO8601(iso8601_string)
         except ValueError as exception:
             parser_mediator.ProduceWarning(
-                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string:s} "
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s} "
                 f"with error: {exception!s}"
             )
             return None, True
@@ -91,7 +100,12 @@ class DockerContainerConfigurationJSONLPlugin(interface.JSONLPlugin):
         corrupted = False
 
         json_state = self._GetJSONValue(json_dict, "State", default_value={})
+        if not isinstance(json_state, dict):
+            json_state = {}
+
         configuration = self._GetJSONValue(json_dict, "Config", default_value={})
+        if not isinstance(configuration, dict):
+            configuration = {}
 
         event_data = DockerContainerConfigurationEventData()
         event_data.container_identifier = self._GetJSONValue(json_dict, "ID")
