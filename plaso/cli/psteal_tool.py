@@ -131,6 +131,28 @@ class PstealTool(
 
         return configuration
 
+    def _GetStorageReader(self):
+        """Retrieves a storage reader.
+
+        The output module is closed if the storage reader cannot be created.
+
+        Returns:
+          StorageReader: storage reader.
+
+        Raises:
+          BadConfigOption: if the storage file format is not supported.
+        """
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            self._storage_file_path
+        )
+        if not storage_reader:
+            self.Close()
+            raise errors.BadConfigOption(
+                f"Format of storage file: {self._storage_file_path:s} not supported"
+            )
+
+        return storage_reader
+
     def AddStorageOptions(self, argument_group):  # pylint: disable=arguments-renamed
         """Adds the storage options to the argument group.
 
@@ -379,15 +401,7 @@ class PstealTool(
               storage file cannot be opened with read access.
           RuntimeError: if a non-recoverable situation is encountered.
         """
-        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-            self._storage_file_path
-        )
-        if not storage_reader:
-            self.Close()
-            raise errors.BadConfigOption(
-                f"Format of storage file: {self._storage_file_path:s} not supported"
-            )
-
+        storage_reader = self._GetStorageReader()
         try:
             self._number_of_stored_analysis_reports = (
                 storage_reader.GetNumberOfAttributeContainers(
@@ -414,14 +428,8 @@ class PstealTool(
             )
 
         if self._output_format != "null":
-            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-                self._storage_file_path
-            )
-            if not storage_reader:
-                self.Close()
-                raise errors.BadConfigOption(
-                    f"Format of storage file: {self._storage_file_path:s} not supported"
-                )
+            storage_reader = self._GetStorageReader()
+
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
@@ -473,9 +481,7 @@ class PstealTool(
         self._output_writer.Write(f"Storage file is: {self._storage_file_path:s}\n")
 
         if self._analysis_plugins:
-            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-                self._storage_file_path
-            )
+            storage_reader = self._GetStorageReader()
             try:
                 self._PrintAnalysisReportsDetails(storage_reader)
             finally:
