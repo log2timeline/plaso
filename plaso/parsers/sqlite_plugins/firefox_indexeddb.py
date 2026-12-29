@@ -3,6 +3,7 @@
 import dataclasses
 import datetime
 import io
+import itertools
 import json
 import math
 import struct
@@ -230,6 +231,12 @@ if dfindexeddb_gecko:
 
         # pylint: disable=abstract-method
 
+        # Maximum number of array elements without a value in a serialized value.
+        _MAXIMUM_NUMBER_OF_EMPTY_ELEMENTS = 100000
+
+        # Minimum size of an array element, which consists of an index and a value.
+        _MINIMUM_ELEMENT_SIZE = 16
+
         _REGULAR_EXPRESSION_FLAGS = (
             (0x40, "d"),
             (0x02, "g"),
@@ -243,6 +250,19 @@ if dfindexeddb_gecko:
 
         # Size of an element per type of typed array.
         _TYPED_ARRAY_ELEMENT_SIZES = (1, 1, 2, 2, 4, 4, 4, 8, 1, 8, 8, 2)
+
+        def __init__(self, decoder):
+            """Initializes a structured clone decoder.
+
+            Args:
+              decoder (StreamDecoder): stream decoder.
+            """
+            super().__init__(decoder)
+            # Number of elements that the arrays in the value can have in total.
+            self._number_of_available_elements = (
+                self._MAXIMUM_NUMBER_OF_EMPTY_ELEMENTS
+                + decoder.NumRemainingBytes() // self._MINIMUM_ELEMENT_SIZE
+            )
 
         def _DecodeBigInt(self, data):
             """Decodes a BigInt.
@@ -462,12 +482,22 @@ if dfindexeddb_gecko:
 
             Returns:
               object: decoded JavaScript value.
+
+            Raises:
+              ParserError: if the value cannot be decoded.
             """
             object_index = len(self.all_objects)
 
-            tag, _ = self._PeekTagAndData()
+            tag, data = self._PeekTagAndData()
             if tag == dfindexeddb_definitions.StructuredDataType.DATE_OBJECT:
                 return self._DecodeDate()
+
+            if tag == dfindexeddb_definitions.StructuredDataType.ARRAY_OBJECT:
+                self._number_of_available_elements -= data
+                if self._number_of_available_elements < 0:
+                    raise dfindexeddb_errors.ParserError(
+                        "Array length exceeds the supported maximum"
+                    )
 
             value = super()._StartRead()
 
@@ -664,11 +694,36 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             NotImplementedError,
             OSError,
             OverflowError,
+            RecursionError,
             TypeError,
             ValueError,
             struct.error,
         ) as exception:
             raise errors.ParseError(exception)
+
+    def _FormatJavaScriptItems(self, items, javascript_dates, visited, depth):
+        """Formats keys and values of a decoded JavaScript value.
+
+        Args:
+          items (iterator[tuple[object, object]]): keys and values.
+          javascript_dates (list[datetime.datetime]): JavaScript Date values
+              found in the value.
+          visited (set[int]): identifiers of the objects that have been
+              formatted.
+          depth (int): depth of the keys and values in the nested JavaScript
+              values.
+
+        Yields:
+          str: formatted key and value.
+        """
+        for key, value in items:
+            formatted_key = self._FormatJavaScriptValue(
+                key, javascript_dates, visited, depth
+            )
+            formatted_value = self._FormatJavaScriptValue(
+                value, javascript_dates, visited, depth
+            )
+            yield f"{formatted_key:s}: {formatted_value:s}"
 
     def _FormatJavaScriptValue(self, value, javascript_dates, visited, depth=0):
         """Formats a decoded JavaScript value as a string.
@@ -749,7 +804,7 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
 
         if isinstance(value, dfindexeddb_types.JSArray):
             # An element without a value is None, where null is of type Null.
-            formatted_values = [
+            formatted_elements = (
                 (
                     "<empty>"
                     if element_value is None
@@ -758,17 +813,13 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
                     )
                 )
                 for element_value in value.values
-            ]
-            for name, property_value in value.properties.items():
-                formatted_name = self._FormatJavaScriptValue(
-                    name, javascript_dates, visited, depth + 1
-                )
-                formatted_value = self._FormatJavaScriptValue(
-                    property_value, javascript_dates, visited, depth + 1
-                )
-                formatted_values.append(f"{formatted_name:s}: {formatted_value:s}")
-
-            formatted_values = ", ".join(formatted_values)
+            )
+            formatted_properties = self._FormatJavaScriptItems(
+                value.properties.items(), javascript_dates, visited, depth + 1
+            )
+            formatted_values = self._JoinFormattedValues(
+                itertools.chain(formatted_elements, formatted_properties)
+            )
             return f"[{formatted_values:s}]"
 
         if isinstance(value, dfindexeddb_types.JSSet):
@@ -777,27 +828,18 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
         if isinstance(value, (dict, FirefoxJavaScriptMap)):
             items = value.items() if isinstance(value, dict) else value.items
 
-            formatted_values = []
-            for key, element_value in items:
-                formatted_key = self._FormatJavaScriptValue(
-                    key, javascript_dates, visited, depth + 1
-                )
-                formatted_value = self._FormatJavaScriptValue(
-                    element_value, javascript_dates, visited, depth + 1
-                )
-                formatted_values.append(f"{formatted_key:s}: {formatted_value:s}")
-
-            formatted_values = ", ".join(formatted_values)
+            formatted_values = self._JoinFormattedValues(
+                self._FormatJavaScriptItems(items, javascript_dates, visited, depth + 1)
+            )
             return f"{{{formatted_values:s}}}"
 
         if isinstance(value, (list, tuple)):
-            formatted_values = [
+            formatted_values = self._JoinFormattedValues(
                 self._FormatJavaScriptValue(
                     element_value, javascript_dates, visited, depth + 1
                 )
                 for element_value in value
-            ]
-            formatted_values = ", ".join(formatted_values)
+            )
             return f"[{formatted_values:s}]"
 
         if dataclasses.is_dataclass(value):
@@ -828,6 +870,26 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
         date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
         date_time.CopyFromDatetime(javascript_date)
         return date_time
+
+    def _JoinFormattedValues(self, formatted_values):
+        """Joins formatted values.
+
+        Args:
+          formatted_values (iterator[str]): formatted values. Note that all values
+              are read, since formatting a value also collects its dates.
+
+        Returns:
+          str: formatted values up to the first one that exceeds the maximum string
+              length, separated by a comma.
+        """
+        joined_values = []
+        joined_length = 0
+        for formatted_value in formatted_values:
+            if joined_length <= self._MAXIMUM_STRING_LENGTH + 2:
+                joined_values.append(formatted_value)
+                joined_length += len(formatted_value) + 2
+
+        return ", ".join(joined_values)
 
     def _TruncateString(self, string):
         """Truncates a string to the maximum string length.
@@ -876,6 +938,8 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             )
             key = f"0x{encoded_key.hex():s}"
 
+        key = self._TruncateString(key)
+
         encoded_value = self._GetRowValue(query_hash, row, "data")
 
         # Firefox stores a large value in an external file, in which case the data
@@ -904,7 +968,7 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             self._GetDateTimeValue(javascript_date)
             for javascript_date in javascript_dates
         ] or None
-        event_data.key = self._TruncateString(key)
+        event_data.key = key
         event_data.object_store_name = object_store_name
         event_data.origin = self._GetRowValue(query_hash, row, "origin")
         event_data.query = query

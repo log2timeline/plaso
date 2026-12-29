@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """Tests for the Mozilla Firefox IndexedDB database plugin."""
 
+import datetime
 import io
 import sqlite3
 import struct
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import firefox_indexeddb
 
 from tests.parsers.sqlite_plugins import test_lib
+
+
+class FirefoxIndexedDBTestPlugin(firefox_indexeddb.FirefoxIndexedDBPlugin):
+    """Firefox IndexedDB plugin with a larger maximum string length for testing."""
+
+    _MAXIMUM_STRING_LENGTH = 50000
 
 
 @unittest.skipIf(
@@ -34,10 +42,18 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         value_data = b"".join(
             [struct.pack("<II", data, tag) for tag, data in ((0xFFF10000, 0), *pairs)]
         )
-        # Snappy data that consists of the uncompressed size, of up to 127 bytes, and
-        # a single literal.
+        # Snappy data that consists of the uncompressed size, stored as 3 groups of 7
+        # bits, and a single literal of up to 65536 bytes.
         value_data_size = len(value_data)
-        return (bytes([value_data_size, 0xF0, value_data_size - 1]) + value_data).hex()
+        snappy_header = struct.pack(
+            "<BBBBH",
+            0x80 | (value_data_size & 0x7F),
+            0x80 | ((value_data_size >> 7) & 0x7F),
+            value_data_size >> 14,
+            0xF4,
+            value_data_size - 1,
+        )
+        return (snappy_header + value_data).hex()
 
     def _ParseRecordRow(self, encoded_key, encoded_value):
         """Parses a row of a record.
@@ -130,7 +146,7 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         for typed_array in value.values:
             self.assertIs(typed_array.obj, array_buffer)
 
-        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+        plugin = FirefoxIndexedDBTestPlugin()
         formatted_value = plugin._FormatJavaScriptValue(value, [], set())
 
         expected_formatted_value = ", ".join(
@@ -138,15 +154,79 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         )
         self.assertEqual(formatted_value, f"[{expected_formatted_value:s}]")
 
-    def testFormatJavaScriptValueWithRepeatedString(self):
-        """Tests the _FormatJavaScriptValue function with a repeated long string."""
+    def testDecodeWithArrayLength(self):
+        """Tests the length of arrays that is supported."""
+
+        class TestDecoder(firefox_indexeddb.FirefoxStructuredCloneDecoder):
+            """Structured clone decoder with a smaller maximum for testing."""
+
+            _MAXIMUM_NUMBER_OF_EMPTY_ELEMENTS = 8
+
         plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
 
-        formatted_value = plugin._FormatJavaScriptValue(["A" * 5000] * 3, [], set())
+        end_of_keys = (0xFFFF0013, 0)
 
-        expected_string = "A" * 1024
-        expected_formatted_value = ", ".join([f'"{expected_string:s}"'] * 3)
-        self.assertEqual(formatted_value, f"[{expected_formatted_value:s}]")
+        # Two arrays of 4 elements without a value, in an array of 2 elements.
+        nested_arrays = [(0xFFFF0007, 2)]
+        for index in range(2):
+            nested_arrays.extend([(0xFFFF0003, index), (0xFFFF0007, 4), end_of_keys])
+        nested_arrays.append(end_of_keys)
+
+        # An array of which all 20 elements have a value.
+        filled_array = [(0xFFFF0007, 20)]
+        for index in range(20):
+            filled_array.extend([(0xFFFF0003, index), (0xFFFF0003, 1)])
+        filled_array.append(end_of_keys)
+
+        empty_array = ", ".join(["<empty>"] * 4)
+        for pairs, expected_value in (
+            ([(0xFFFF0007, 4), end_of_keys], f"[{empty_array:s}]"),
+            (nested_arrays, f"[[{empty_array:s}], [{empty_array:s}]]"),
+            (filled_array, "[" + ", ".join(["1"] * 20) + "]"),
+        ):
+            encoded_value = bytes.fromhex(self._CreateEncodedValue(*pairs))
+            value = plugin._DecodeJavaScriptValue(TestDecoder, encoded_value, [])
+            self.assertEqual(value, expected_value)
+
+        # Three arrays of 6 elements without a value, in an array of 3 elements.
+        nested_arrays = [(0xFFFF0007, 3)]
+        for index in range(3):
+            nested_arrays.extend([(0xFFFF0003, index), (0xFFFF0007, 6), end_of_keys])
+        nested_arrays.append(end_of_keys)
+
+        for pairs in ([(0xFFFF0007, 20), end_of_keys], nested_arrays):
+            encoded_value = bytes.fromhex(self._CreateEncodedValue(*pairs))
+            with self.assertRaises(errors.ParseError):
+                plugin._DecodeJavaScriptValue(TestDecoder, encoded_value, [])
+
+    def testFormatJavaScriptValueWithLongValues(self):
+        """Tests the _FormatJavaScriptValue function with long values."""
+        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+
+        date_time = datetime.datetime(2026, 11, 26, tzinfo=datetime.timezone.utc)
+
+        for value in (
+            ["A" * 5000] * 3 + [date_time],
+            {"a": ["A" * 5000] * 3, "b": date_time},
+            [["<", ["A" * 100] * 30], date_time],
+        ):
+            javascript_dates = []
+            formatted_value = plugin._FormatJavaScriptValue(
+                value, javascript_dates, set()
+            )
+            self.assertEqual(javascript_dates, [date_time])
+            self.assertLess(len(formatted_value), 1200)
+
+            # The part that is used does not depend on the maximum string length.
+            other_plugin = FirefoxIndexedDBTestPlugin()
+            other_formatted_value = other_plugin._FormatJavaScriptValue(
+                value, [], set()
+            )
+            self.assertGreater(len(other_formatted_value), 3000)
+            self.assertEqual(
+                plugin._TruncateString(formatted_value),
+                plugin._TruncateString(other_formatted_value),
+            )
 
     def testParseRecordRowWithDates(self):
         """Tests the ParseRecordRow function with a Date next to unusual values."""
@@ -478,6 +558,8 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             [(0xFFFF0020, 1), (0, 1), (0xFFFF0003, 1), (0, 0)],
             # A Date with a value that is not valid in JavaScript.
             [(0xFFFF0005, 0), (0x7FF00000, 0)],
+            # Typed arrays with a typed array as buffer.
+            [(0xFFFF0020, 1), (0, 1)] * 1000,
             # A DataView.
             [
                 (0xFFFF0021, 0x0),
