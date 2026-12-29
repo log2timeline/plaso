@@ -68,6 +68,14 @@ plaso.parsers.winreg\_plugins.interface module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.winreg\_plugins.landesk module
+--------------------------------------------
+
+.. automodule:: plaso.parsers.winreg_plugins.landesk
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.winreg\_plugins.lfu module
 ----------------------------------------
 
