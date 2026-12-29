@@ -176,6 +176,11 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
         ]
     )
 
+    # The supported range of an OLE automation date, which is from 0100-01-01 up
+    # to and including 9999-12-31.
+    _OLE_AUTOMATION_DATE_LOWER_BOUND = -657435.0
+    _OLE_AUTOMATION_DATE_UPPER_BOUND = 2958466.0
+
     _UPDATES_TABLE_COLUMN_NAMES = frozenset(
         [
             "IdLocal",
@@ -227,9 +232,13 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
           column_names (set[str]): names of the columns to retrieve.
 
         Returns:
-          dict[str,object]: values per column name, where a value that holds
-              multiple values is not set.
+          tuple: containing:
+
+              dict[str,object]: values per column name, where a value that holds
+                  multiple values is not set.
+              bool: value to indicate the record values were corrupted.
         """
+        corrupted = False
         record_values = {}
 
         for value_entry in range(0, record.number_of_values):
@@ -240,13 +249,15 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
             if column_name not in column_names or column_name in record_values:
                 continue
 
-            if record.is_multi_value(value_entry):
-                continue
-
             try:
+                if record.is_multi_value(value_entry):
+                    continue
+
                 value = self._GetRecordValue(record, value_entry)
-            except ValueError as exception:
+
+            except (OSError, UnicodeDecodeError, ValueError) as exception:
                 value = None
+                corrupted = True
                 parser_mediator.ProduceWarning(
                     f"unable to parse value: {column_name:s} in record: "
                     f"{record_index:d} in table: {table_name:s} with error: "
@@ -255,7 +266,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
 
             record_values[column_name] = value
 
-        return record_values
+        return record_values, corrupted
 
     def _GetFiletimeBinaryDataRecordValue(self, record_values, value_name):
         """Retrieves a FILETIME record value stored as binary data.
@@ -344,7 +355,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
           ParseError: if the OLE automation date value cannot be parsed.
         """
         value = record_values.get(value_name)
-        if not value:
+        if not isinstance(value, int) or isinstance(value, bool) or not value:
             return None
 
         value &= 0xFFFFFFFFFFFFFFFF
@@ -360,6 +371,16 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
                 f"Unable to parse OLE automation date with error: {exception!s}"
             )
 
+        # Note that the comparison is also false for not a number (NaN).
+        if not (
+            self._OLE_AUTOMATION_DATE_LOWER_BOUND
+            < timestamp
+            < self._OLE_AUTOMATION_DATE_UPPER_BOUND
+        ):
+            raise errors.ParseError(
+                f"Unsupported OLE automation date: {timestamp!s} value out of bounds"
+            )
+
         return dfdatetime_ole_automation_date.OLEAutomationDate(timestamp=timestamp)
 
     def _GetUnsignedIntegerRecordValue(self, record_values, value_name):
@@ -373,7 +394,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
           int: unsigned integer or None if not set.
         """
         value = record_values.get(value_name)
-        if value is None:
+        if not isinstance(value, int) or isinstance(value, bool):
             return None
 
         return value & 0xFFFFFFFF
@@ -402,7 +423,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
             if parser_mediator.abort:
                 break
 
-            record_values = self._GetColumnValues(
+            record_values, corrupted = self._GetColumnValues(
                 parser_mediator,
                 table.name,
                 record_index,
@@ -428,6 +449,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
                     record_values, "Modified"
                 )
             except errors.ParseError as exception:
+                corrupted = True
                 parser_mediator.ProduceWarning(
                     f"unable to parse value: Modified in record: {record_index:d} "
                     f"in table: {table.name:s} with error: {exception!s}"
@@ -444,7 +466,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
                 event_data.server_identifier = self._GetGUIDString(urls)
                 event_data.url = url.split("\x00", maxsplit=1)[0] or None
 
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def ParseHistoryTable(
         self, parser_mediator, database=None, table=None, **unused_kwargs
@@ -470,7 +492,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
             if parser_mediator.abort:
                 break
 
-            record_values = self._GetColumnValues(
+            record_values, corrupted = self._GetColumnValues(
                 parser_mediator,
                 table.name,
                 record_index,
@@ -507,6 +529,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
                     record_values, "Date"
                 )
             except errors.ParseError as exception:
+                corrupted = True
                 parser_mediator.ProduceWarning(
                     f"unable to parse value: Date in record: {record_index:d} "
                     f"in table: {table.name:s} with error: {exception!s}"
@@ -523,7 +546,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
                 )
                 event_data.update_identifier = self._GetGUIDString(update_identifier)
 
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def ParseUpdatesTable(
         self, parser_mediator, database=None, table=None, **unused_kwargs
@@ -549,7 +572,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
             if parser_mediator.abort:
                 break
 
-            record_values = self._GetColumnValues(
+            record_values, corrupted = self._GetColumnValues(
                 parser_mediator,
                 table.name,
                 record_index,
@@ -573,7 +596,7 @@ class WindowsUpdateDatastoreESEDBPlugin(interface.ESEDBPlugin):
             )
             event_data.update_type = record_values.get("UpdateType")
 
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 esedb.ESEDBParser.RegisterPlugin(WindowsUpdateDatastoreESEDBPlugin)
