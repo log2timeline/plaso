@@ -636,6 +636,12 @@ class JSONAttributeContainerSerializerTest(JSONSerializerTestCase):
         with self.assertRaises(ValueError):
             serializer._ConvertJSONToValue({"__type__": "UnsupportedType"})
 
+        with self.assertRaises(ValueError):
+            serializer._ConvertJSONToValue({"__type__": "dict"})
+
+        with self.assertRaises(ValueError):
+            serializer._ConvertJSONToValue({"__type__": "dict", "values": 123})
+
         nested_list = serializer._ConvertListToValue(
             [{"__type__": "tuple", "values": [1]}, [1, 2], "text"]
         )

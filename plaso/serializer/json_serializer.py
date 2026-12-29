@@ -303,8 +303,15 @@ class JSONAttributeContainerSerializer(
 
         Returns:
           dict[str, object]: a dictionary value.
+
+        Raises:
+          ValueError: if the values are missing or not a dictionary.
         """
-        return json_dict["values"]
+        values = json_dict.get("values")
+        if not isinstance(values, dict):
+            raise ValueError("Unsupported dictionary value: missing or invalid values")
+
+        return values
 
     @classmethod
     def _ConvertJSONToTuple(cls, json_dict):
