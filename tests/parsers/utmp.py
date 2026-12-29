@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
 """Parser test for utmp files."""
 
+import types
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import utmp
 
 from tests.parsers import test_lib
+
+
+class _TestUtmpParserWithReadError(utmp.UtmpParser):
+    """Test utmp parser whose _ReadStructureFromFileObject raises ParseError."""
+
+    # pylint: disable=unused-argument
+    def _ReadStructureFromFileObject(self, file_object, file_offset, data_type_map):
+        """Raises ParseError to simulate a structure read failure."""
+        raise errors.ParseError("read error")
 
 
 class UtmpParserTest(test_lib.ParserTestCase):
@@ -135,8 +146,8 @@ class UtmpParserTest(test_lib.ParserTestCase):
     def testParseWith64bitUtmpFile(self):
         """Tests the Parse function on a 64-bit little-endian (aarch64) file.
 
-        On 64-bit builds without 32-bit time compatibility (e.g. aarch64) the libc6
-        utmp record is 400 bytes in contrast to 384 bytes on x86-64.
+        On 64-bit builds without 32-bit time compatibility (for example aarch64)
+        the libc6 utmp record is 400 bytes in contrast to 384 bytes on x86-64.
 
         The file "utmp_aarch64" contains:
         * an empty record
@@ -299,6 +310,85 @@ class UtmpParserTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseWindowsShimDatabaseFile(self):
+        """Tests the Parse function on a Windows shim database (SDB) file.
+
+        The test file is a synthetic SDB file, with a format version 3.0 header,
+        an index, a database with executable entries and a string table, that is
+        laid out such that its first two 384-byte blocks resemble utmp records.
+        """
+        parser = utmp.UtmpParser()
+
+        with self.assertRaises(errors.WrongParser):
+            self._ParseFile(["utmp", "shim_database.sdb"], parser)
+
+    def testParseEdgeCasesAndErrors(self):
+        """Tests decode errors, IPv6 formatting, validation, and abort."""
+        # pylint: disable=protected-access
+        parser = utmp.UtmpParser()
+
+        test_file_path = self._GetTestFilePath(["utmp", "utmp_x86_64"])
+        with open(test_file_path, "rb") as file_object:
+            file_data = bytearray(file_object.read())
+
+        # Corrupt terminal, username, and hostname bytes in record 1 (offset 384)
+        # and set IPv6 address bytes beyond the first 4 bytes.
+        file_data[384 + 8] = 0x81
+        file_data[384 + 44] = 0x81
+        file_data[384 + 76] = 0x81
+        file_data[384 + 348 : 384 + 364] = (
+            b"\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
+        )
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("utmp_x86_64", bytes(file_data))
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 6)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(
+            event_data.ip_address, "2001:0db8:0000:0000:0000:0000:0000:0001"
+        )
+        self.assertIsNone(event_data.username)
+        self.assertIsNone(event_data.terminal)
+        self.assertEqual(event_data.hostname, "localhost")
+
+        # Non-empty entry without terminal or terminal_identifier is invalid.
+        invalid_entry = types.SimpleNamespace(
+            login_type=7,
+            microseconds=0,
+            terminal_identifier=0,
+            terminal=b"\x00" * 32,
+        )
+        self.assertFalse(parser._IsValidEntry(invalid_entry))
+
+        # ParseError inside _CountValidEntries and _GetEntryFormat are skipped.
+        error_parser = _TestUtmpParserWithReadError()
+        entry_map = error_parser._GetDataTypeMap(
+            "linux_libc6_utmp_entry_32bit_little_endian"
+        )
+        self.assertEqual(
+            error_parser._CountValidEntries(file_object, entry_map, 384, 768), 0
+        )
+        self.assertEqual(error_parser._GetEntryFormat(file_object, 768), (None, None))
+
+        # File too small raises WrongParser.
+        short_file = self._CreateFileObject("short", b"\x00" * 16)
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, short_file)
+
+        # Abort stops loop immediately.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+        file_object = self._CreateFileObject("utmp_x86_64", bytes(file_data))
+        parser.ParseFileObject(parser_mediator, file_object)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

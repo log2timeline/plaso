@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plaso"
-version = "20261225"
+version = "20261229"
 description = "Plaso (log2timeline) - Super timeline all the things"
 maintainers = [
     { name = "Log2Timeline maintainers", email = "log2timeline-maintainers@googlegroups.com" },
@@ -109,7 +109,7 @@ include = "\\.pyi?$"
 
 [tool.docformatter]
 black = true
-non-cap = ["bool:", "dfDateTime", "dfVFS", "dfWinReg", "dtFabric", "int:", "iMessage", "iOS", "iPod", "iterator:", "mDNS", "str:", "uTorrent"]
+non-cap = ["bool:", "dfDateTime", "dfVFS", "dfWinReg", "dtFabric", "int:", "iMessage", "iOS", "iPod", "iterator:", "list[str]:", "mDNS", "set[str]:", "str:", "tuple[int]:", "uTorrent"]
 non-strict = true
 
 [tool.l2tdevtools]

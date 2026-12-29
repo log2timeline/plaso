@@ -95,7 +95,9 @@ class AtlassianJiraTextPlugin(interface.TextPlugin):
     # [com.atlassian.jira.startup.JiraStartupLogger]
     _JIRA_LOGGER = (
         pyparsing.Suppress("[")
-        + pyparsing.SkipTo("]").set_results_name("logger_class")
+        + pyparsing.SkipTo("]", fail_on=pyparsing.LineEnd()).set_results_name(
+            "logger_class"
+        )
         + pyparsing.Suppress("]")
     )
 
@@ -118,6 +120,7 @@ class AtlassianJiraTextPlugin(interface.TextPlugin):
         + _JIRA_LOGGER
         + _JIRA_LOGGER_METHOD
         + _JIRA_LOG_MESSAGE
+        + pyparsing.Suppress(pyparsing.LineEnd())
     )
 
     _LINE_STRUCTURES = [("log_entry", _JIRA_LOG_LINE)]

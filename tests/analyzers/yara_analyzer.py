@@ -69,6 +69,34 @@ class YaraAnalyzerTest(shared_test_lib.BaseTestCase):
         self.assertEqual(first_result.analyzer_name, "yara")
         self.assertEqual(first_result.attribute_value, ["PEfileBasic", "PEfile"])
 
+        # Reset clears matches; Analyze without rules is a no-op.
+        analyzer.Reset()
+        self.assertEqual(analyzer.GetResults()[0].attribute_value, [])
+
+        empty_analyzer = yara_analyzer.YaraAnalyzer()
+        empty_analyzer.Analyze(b"data")
+        self.assertEqual(empty_analyzer.GetResults()[0].attribute_value, [])
+
+        # Timeout and Yara errors are logged without crashing.
+        class _RaisingRules:
+            """Rules double raising a configured Yara exception."""
+
+            def __init__(self, exception):
+                self._exception = exception
+
+            # pylint: disable=invalid-name
+            def match(self, **unused_kwargs):
+                """Raises configured exception."""
+                raise self._exception
+
+        analyzer._rules = _RaisingRules(yara_analyzer._YaraTimeoutError("timeout"))
+        with self.assertLogs("analyzers", level="ERROR"):
+            analyzer.Analyze(b"data")
+
+        analyzer._rules = _RaisingRules(yara_analyzer._YaraError("error"))
+        with self.assertLogs("analyzers", level="ERROR"):
+            analyzer.Analyze(b"data")
+
 
 if __name__ == "__main__":
     unittest.main()

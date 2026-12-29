@@ -28,14 +28,6 @@ plaso.lib.dateless\_helper module
    :show-inheritance:
    :undoc-members:
 
-plaso.lib.decorators module
----------------------------
-
-.. automodule:: plaso.lib.decorators
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 plaso.lib.definitions module
 ----------------------------
 
