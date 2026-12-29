@@ -757,7 +757,7 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     "parser_count"
                 )
             }
-            total_number_of_events = parsers_counter["total"]
+            total_number_of_events = parsers_counter.get("total", 0)
 
         self._events_status.total_number_of_events = total_number_of_events
 

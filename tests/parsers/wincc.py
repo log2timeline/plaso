@@ -190,6 +190,42 @@ class WinCCSyslogTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 5)
 
+        # Blank line between valid records must not drop later entries.
+        blank_storage_writer = self._CreateStorageWriter()
+        blank_mediator = self._CreateParserMediator(blank_storage_writer)
+        blank_line = "\r\n".encode("utf-16-le")
+        parser.ParseFileObject(
+            blank_mediator,
+            self._CreateFileObject(
+                "wincc_sys.log", valid_line + blank_line + valid_line
+            ),
+        )
+        self.assertEqual(
+            blank_storage_writer.GetNumberOfAttributeContainers("event_data"), 2
+        )
+
+        # File with only blank lines or end-of-log markers raises WrongParser.
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                blank_mediator,
+                self._CreateFileObject("blank.log", blank_line + blank_line),
+            )
+
+        end_marker = "======> next.log\r\n".encode("utf-16-le")
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                blank_mediator,
+                self._CreateFileObject("marker_only.log", end_marker),
+            )
+
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(
+                blank_mediator,
+                self._CreateFileObject(
+                    "marker_then_bad.log", end_marker + bad_second_line
+                ),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
