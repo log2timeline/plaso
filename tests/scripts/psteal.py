@@ -18,6 +18,7 @@ class TestPstealTool:
       called_list_methods (list[str]): names of list methods invoked.
       check_outdated_exception (Optional[BaseException]): exception raised by
           CheckOutDated.
+      close_calls (int): number of calls to Close.
       dependencies_check (bool): True if dependencies should be checked.
       extract_events_calls (int): number of calls to ExtractEventsFromSources.
       extract_events_exception (Optional[BaseException]): exception raised by
@@ -44,6 +45,8 @@ class TestPstealTool:
         super().__init__()
         self.called_list_methods = []
         self.check_outdated_exception = None
+        self.close_calls = 0
+        self.close_exception = None
         self.dependencies_check = False
         self.extract_events_calls = 0
         self.extract_events_exception = None
@@ -66,7 +69,9 @@ class TestPstealTool:
 
     def Close(self):
         """Closes any output module opened by the tool."""
-        return
+        self.close_calls += 1
+        if self.close_exception is not None:
+            raise self.close_exception
 
     def ExtractEventsFromSources(self):
         """Records a call to ExtractEventsFromSources or raises an exception."""
@@ -246,6 +251,7 @@ class PstealScriptTest(shared_test_lib.BaseTestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(check_dependencies_calls, [False])
         self.assertEqual(test_tool.extract_events_calls, 0)
+        self.assertEqual(test_tool.close_calls, 1)
 
         exit_code = self._RunMain(test_tool, check_dependencies_result=True)
 
@@ -295,6 +301,19 @@ class PstealScriptTest(shared_test_lib.BaseTestCase):
 
             self.assertEqual(exit_code, expected_code)
             self.assertEqual(stdout.getvalue(), expected_output)
+
+        # Secondary Close error after KeyboardInterrupt must not crash Main.
+        test_tool = TestPstealTool()
+        test_tool.extract_events_exception = KeyboardInterrupt()
+        test_tool.close_exception = OSError("close failed")
+
+        with self.assertLogs(level="WARNING") as log_context:
+            exit_code = self._RunMain(test_tool)
+
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(
+            any("Unable to close tool" in msg for msg in log_context.output)
+        )
 
 
 if __name__ == "__main__":
