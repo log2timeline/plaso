@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Containers related functions and classes for testing."""
 
 from dfdatetime import posix_time as dfdatetime_posix_time

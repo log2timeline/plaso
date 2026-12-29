@@ -69,7 +69,7 @@ class SafariHistoryPlugin(interface.PlistPlugin):
             timestamp = float(timestamp_string)
         except (TypeError, ValueError):
             parser_mediator.ProduceWarning(
-                f"unable to convert Cocoa timestamp: {timestamp_string:s} to a "
+                f"unable to convert Cocoa timestamp: {timestamp_string!s} to a "
                 f"floating-point value"
             )
             return None, True
@@ -93,7 +93,13 @@ class SafariHistoryPlugin(interface.PlistPlugin):
             )
             return
 
-        for history_entry in match.get("WebHistoryDates", {}):
+        web_history_dates = match.get("WebHistoryDates")
+        if not isinstance(web_history_dates, list):
+            return
+
+        for history_entry in web_history_dates:
+            if not isinstance(history_entry, dict):
+                continue
             display_title = history_entry.get("displayTitle")
             title = history_entry.get("title")
 

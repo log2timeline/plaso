@@ -1,11 +1,15 @@
 """The processing engine."""
 
 import os
+import re
+
+import yaml
 
 from artifacts import errors as artifacts_errors
 from artifacts import reader as artifacts_reader
 from artifacts import registry as artifacts_registry
 
+from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -190,8 +194,8 @@ class BaseEngine:
         environment_variables,
         user_accounts,
         artifact_filter_names=None,
-        filter_file_path=None,
         enable_artifacts_map=False,
+        filter_file_path=None,
     ):
         """Builds collection filters from artifacts or filter file if available.
 
@@ -202,9 +206,9 @@ class BaseEngine:
           artifact_filter_names (Optional[list[str]]): names of artifact
               definitions that are used for filtering file system and Windows
               Registry key paths.
-          filter_file_path (Optional[str]): path of filter file.
           enable_artifacts_map (Optional[bool]): True if the artifacts path map
               should be generated. Defaults to False.
+          filter_file_path (Optional[str]): path of filter file.
 
         Raises:
           InvalidFilter: if no valid file system find specifications are built.
@@ -233,7 +237,7 @@ class BaseEngine:
                     environment_variables=environment_variables,
                     user_accounts=user_accounts,
                     enable_artifacts_map=enable_artifacts_map,
-                    original_registry_artifact_filter_names=(
+                    original_registry_artifact_filter_names=set(
                         filters_helper.registry_find_specs_artifact_names
                     ),
                 )
@@ -260,12 +264,27 @@ class BaseEngine:
             )
 
             filter_file_object = yaml_filter_file.YAMLFilterFile()
-            filter_file_path_filters = filter_file_object.ReadFromFile(filter_file_path)
-
             filters_helper = path_filters.PathCollectionFiltersHelper()
-            filters_helper.BuildFindSpecs(
-                filter_file_path_filters, environment_variables=environment_variables
-            )
+            try:
+                filter_file_path_filters = filter_file_object.ReadFromFile(
+                    filter_file_path
+                )
+                filters_helper.BuildFindSpecs(
+                    filter_file_path_filters,
+                    environment_variables=environment_variables,
+                )
+            except (
+                OSError,
+                UnicodeDecodeError,
+                ValueError,
+                errors.ParseError,
+                re.error,
+                yaml.YAMLError,
+            ) as exception:
+                raise errors.InvalidFilter(
+                    f"Unable to build find specifications from filter file: "
+                    f"{filter_file_path:s} with error: {exception!s}"
+                )
 
             if (
                 not filters_helper.excluded_file_system_find_specs
@@ -389,9 +408,6 @@ class BaseEngine:
           list[SystemConfigurationArtifact]: system configurations found in
               the source.
         """
-        mediator = preprocess_mediator.PreprocessMediator(storage_writer)
-
-        detected_operating_systems = []
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -402,6 +418,10 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
+            # Use a mediator per volume so that values do not carry over to
+            # the next volume.
+            mediator = preprocess_mediator.PreprocessMediator(storage_writer)
+
             preprocess_manager.PreprocessPluginsManager.RunPlugins(
                 self._artifacts_registry, file_system, mount_point, mediator
             )
@@ -409,8 +429,6 @@ class BaseEngine:
             operating_system = mediator.GetValue("operating_system")
             if not operating_system:
                 continue
-
-            detected_operating_systems.append(operating_system)
 
             system_configuration = artifacts.SystemConfigurationArtifact(
                 code_page=mediator.code_page, language=mediator.language
@@ -439,17 +457,68 @@ class BaseEngine:
 
             system_configurations.append(system_configuration)
 
-            mediator.Reset()
-
         if system_configurations:
             # TODO: kept for backwards compatibility.
             self.knowledge_base.ReadSystemConfigurationArtifact(
                 system_configurations[0]
             )
-            for environment_variable in system_configuration.environment_variables:
+            for environment_variable in system_configurations[0].environment_variables:
                 self.knowledge_base.AddEnvironmentVariable(environment_variable)
 
         return system_configurations
+
+    @classmethod
+    def SetPreferredVFSBackEnd(cls, vfs_back_end):
+        """Sets the preferred dfVFS back-end.
+
+        The preferred back-ends are stored as module-level values in dfVFS and
+        therefore need to be set in every process that uses dfVFS.
+
+        Args:
+          vfs_back_end (str): preferred dfVFS back-end, such as "auto", "fsext",
+              "fsfat", "fshfs", "fsntfs", "tsk" or "vsgpt".
+        """
+        if vfs_back_end == "fsext":
+            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_EXT
+            )
+
+        elif vfs_back_end == "fsfat":
+            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_FAT
+            )
+
+        elif vfs_back_end == "fshfs":
+            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_HFS
+            )
+
+        elif vfs_back_end == "fsntfs":
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_NTFS
+            )
+
+        elif vfs_back_end == "tsk":
+            dfvfs_definitions.PREFERRED_EXT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+            dfvfs_definitions.PREFERRED_FAT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION
+            )
+            dfvfs_definitions.PREFERRED_HFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+            dfvfs_definitions.PREFERRED_NTFS_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_TSK
+            )
+
+        elif vfs_back_end == "vsgpt":
+            dfvfs_definitions.PREFERRED_GPT_BACK_END = (
+                dfvfs_definitions.TYPE_INDICATOR_GPT
+            )
 
     def SetStatusUpdateInterval(self, status_update_interval):
         """Sets the status update interval.
