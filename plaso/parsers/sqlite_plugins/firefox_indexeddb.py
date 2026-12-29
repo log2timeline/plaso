@@ -780,6 +780,9 @@ class FirefoxIndexedDBPlugin(interface.SQLitePlugin):
             return f"<{len(value):d} bytes>"
 
         if isinstance(value, datetime.datetime):
+            if value.tzinfo:
+                value = value.astimezone(datetime.timezone.utc)
+
             # A JavaScript Date has a precision of milliseconds, a difference is due to
             # the floating-point conversion.
             value += datetime.timedelta(microseconds=500)

@@ -59,7 +59,8 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         """Parses a row of a record.
 
         Args:
-          encoded_key (str): hexadecimal representation of the encoded key.
+          encoded_key (int|str): hexadecimal representation of the encoded key or
+              an integer to test an unsupported key.
           encoded_value (int|str): identifier of an external file or
               the hexadecimal representation of the encoded value.
 
@@ -73,12 +74,15 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         parser_mediator = parsers_mediator.ParserMediator()
         parser_mediator.SetStorageWriter(storage_writer)
 
+        if isinstance(encoded_key, str):
+            encoded_key = f"X'{encoded_key:s}'"
+
         if isinstance(encoded_value, str):
             encoded_value = f"X'{encoded_value:s}'"
 
         query = (
             f"SELECT 'testdb' AS database_name, 'http://127.0.0.1' AS origin, "
-            f"'notes' AS object_store_name, X'{encoded_key:s}' AS key, "
+            f"'notes' AS object_store_name, {encoded_key!s} AS key, "
             f"{encoded_value!s} AS data"
         )
 
@@ -198,6 +202,29 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             encoded_value = bytes.fromhex(self._CreateEncodedValue(*pairs))
             with self.assertRaises(errors.ParseError):
                 plugin._DecodeJavaScriptValue(TestDecoder, encoded_value, [])
+
+    def testFormatJavaScriptValueWithDates(self):
+        """Tests the _FormatJavaScriptValue function with datetime values."""
+        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+
+        time_zone = datetime.timezone(datetime.timedelta(hours=2))
+        for tzinfo, expected_value in (
+            (None, "2026-11-26T01:30:00.000Z"),
+            (datetime.timezone.utc, "2026-11-26T01:30:00.000Z"),
+            (time_zone, "2026-11-25T23:30:00.000Z"),
+        ):
+            value = datetime.datetime(2026, 11, 26, 1, 30, tzinfo=tzinfo)
+            javascript_dates = []
+            formatted_value = plugin._FormatJavaScriptValue(
+                value, javascript_dates, set()
+            )
+            self.assertEqual(formatted_value, expected_value)
+
+            date_time = plugin._GetDateTimeValue(javascript_dates[0])
+            self.assertEqual(
+                date_time.CopyToDateTimeString(),
+                expected_value.replace("T", " ").replace("Z", "000"),
+            )
 
     def testFormatJavaScriptValueWithLongValues(self):
         """Tests the _FormatJavaScriptValue function with long values."""
@@ -391,6 +418,23 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             # Ensure the key can be written as UTF-8.
             event_data.key.encode("utf-8")
 
+    def testParseRecordRowWithMaximumDepth(self):
+        """Tests the ParseRecordRow function with deeply nested arrays."""
+        for number_of_arrays, expected_value in (
+            (32, "[" * 32 + "1" + "]" * 32),
+            (33, "[" * 33 + "..." + "]" * 33),
+            (40, "[" * 33 + "..." + "]" * 33),
+        ):
+            pairs = [(0xFFFF0007, 1), (0xFFFF0003, 0)] * number_of_arrays
+            pairs.append((0xFFFF0003, 1))
+            pairs.extend([(0xFFFF0013, 0)] * number_of_arrays)
+
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, {"value": expected_value})
+
     def testParseRecordRowWithNumbers(self):
         """Tests the ParseRecordRow function with number values."""
         for pairs, expected_value in (
@@ -515,6 +559,94 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRecordRowWithReferences(self):
+        """Tests the ParseRecordRow function with references to objects."""
+        for pairs, expected_value in (
+            # An object with itself as property "a".
+            (
+                [
+                    (0xFFFF0008, 0),
+                    (0xFFFF0004, 0x80000001),
+                    (0, 0x61),
+                    (0xFFFF000D, 0),
+                    (0xFFFF0013, 0),
+                ],
+                '{"a": <object reference>}',
+            ),
+            # An array with an array that contains the first array.
+            (
+                [
+                    (0xFFFF0007, 1),
+                    (0xFFFF0003, 0),
+                    (0xFFFF0007, 1),
+                    (0xFFFF0003, 0),
+                    (0xFFFF000D, 0),
+                    (0xFFFF0013, 0),
+                    (0xFFFF0013, 0),
+                ],
+                "[[<object reference>]]",
+            ),
+        ):
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow("306c33", encoded_value)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, {"value": expected_value})
+
+    def testParseRecordRowWithTruncatedValues(self):
+        """Tests the ParseRecordRow function with a long key and value."""
+        # The maximum length of 1024 includes the quotes.
+        for string_length, expected_string in (
+            (1022, '"' + "A" * 1022 + '"'),
+            (1023, '"' + "A" * 1020 + "..."),
+            (5000, '"' + "A" * 1020 + "..."),
+        ):
+            encoded_key = "30" + "42" * string_length
+
+            encoded_string = b"A" * string_length
+            encoded_string += b"\0" * (-string_length % 8)
+            pairs = [(0xFFFF0004, 0x80000000 | string_length)]
+            pairs.extend(
+                (tag, data) for data, tag in struct.iter_unpack("<II", encoded_string)
+            )
+            encoded_value = self._CreateEncodedValue(*pairs)
+            storage_writer = self._ParseRecordRow(encoded_key, encoded_value)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            expected_event_values = {"key": expected_string, "value": expected_string}
+            self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRecordRowWithUnsupportedKeys(self):
+        """Tests the ParseRecordRow function with keys that are not supported."""
+        encoded_value = self._CreateEncodedValue((0xFFFF0003, 1))
+
+        for encoded_key, expected_number_of_event_data, expected_key in (
+            # A key that is not binary data.
+            (1, 0, None),
+            # An empty key, a key of an unknown type and arrays with one.
+            ("", 1, "0x"),
+            ("05", 1, "0x05"),
+            ("7005", 1, "0x7005"),
+            ("8062000501", 1, "0x8062000501"),
+        ):
+            storage_writer = self._ParseRecordRow(encoded_key, encoded_value)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, expected_number_of_event_data)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            if expected_key:
+                event_data = storage_writer.GetAttributeContainerByIndex(
+                    "event_data", 0
+                )
+                self.CheckEventData(event_data, {"key": expected_key, "value": "1"})
 
     def testParseRecordRowWithUnsupportedValues(self):
         """Tests the ParseRecordRow function with values that are not supported."""
