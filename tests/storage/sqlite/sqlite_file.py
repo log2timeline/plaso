@@ -1218,8 +1218,8 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             finally:
                 test_store.Close()
 
-            # The in-memory database exceeds the maximum in-memory size when the
-            # cached attribute containers are written on close.
+            # The in-memory database is written to the storage file on close, also if it
+            # exceeds the maximum in-memory size.
             test_path = os.path.join(temp_directory, "plaso2.sqlite")
             test_store = _TestSQLiteStorageFileWithoutInMemorySize()
             test_store.Open(in_memory=True, path=test_path, read_only=False)
@@ -1242,6 +1242,57 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
             finally:
                 test_store.Close()
+
+    def testMoveInMemoryDatabaseToFileJournalMode(self):
+        """Tests the journal mode after the in-memory database was moved to file."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            journal_modes = []
+            for in_memory in (False, True):
+                test_path = os.path.join(temp_directory, f"{in_memory!s}.sqlite")
+                test_store = _TestSQLiteStorageFileWithoutInMemorySize()
+                test_store.Open(in_memory=in_memory, path=test_path, read_only=False)
+
+                try:
+                    test_store.AddAttributeContainer(events.EventDataStream())
+                    test_store._Flush()
+                    self.assertIsNone(test_store._in_memory_path)
+
+                    cursor = test_store._connection.execute("PRAGMA journal_mode")
+                    journal_modes.append(cursor.fetchone()[0])
+
+                    test_store.AddAttributeContainer(events.EventDataStream())
+
+                finally:
+                    test_store.Close()
+
+                connection = sqlite3.connect(test_path)
+                try:
+                    cursor = connection.execute("PRAGMA journal_mode")
+                    self.assertEqual(cursor.fetchone()[0], "delete")
+                finally:
+                    connection.close()
+
+            # The journal mode should be that of a store that is opened from file.
+            self.assertEqual(journal_modes[1], journal_modes[0])
+
+            # Test with an error on close.
+            test_path = os.path.join(temp_directory, "error.sqlite")
+            test_store = _TestSQLiteStorageFileWithoutInMemorySize()
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
+
+            test_store.AddAttributeContainer(events.EventDataStream())
+            test_store._Flush()
+            test_store.AddAttributeContainer(events.EventDataStream())
+            test_store._cursor = _FailingSQLiteCursor()
+
+            with self.assertRaises(OSError):
+                test_store.Close()
+
+            # No write-ahead log or shared memory files should remain.
+            self.assertEqual(
+                sorted(os.listdir(temp_directory)),
+                ["False.sqlite", "True.sqlite", "error.sqlite"],
+            )
 
     def testMoveInMemoryDatabaseToFileWithError(self):
         """Tests the _MoveInMemoryDatabaseToFile function with a failing backup."""

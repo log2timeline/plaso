@@ -4,6 +4,7 @@ import ast
 import json
 import os
 import sqlite3
+import sys
 import zlib
 
 from acstore import sqlite_store
@@ -242,6 +243,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             page_count = self._connection.execute("PRAGMA page_count").fetchone()[0]
             if page_count > self._maximum_in_memory_pages:
                 self._MoveInMemoryDatabaseToFile()
+                self._SetWALJournalMode()
 
         super()._FlushWriteCache(container_type, write_cache, **kwargs)
 
@@ -284,7 +286,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             connection = sqlite3.connect(
                 self._in_memory_path, isolation_level="DEFERRED"
             )
-            # Use the same settings as for a store that is opened from file.
+            # Use the same synchronous setting as for a store that is opened from file.
             connection.execute("PRAGMA synchronous=NORMAL")
 
             self._connection.backup(connection)
@@ -382,6 +384,26 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 self._serializers_profiler.StopTiming(container.CONTAINER_TYPE)
 
         return serialized_string
+
+    def _SetWALJournalMode(self):
+        """Sets the journal mode of the storage file to write-ahead logging (WAL).
+
+        This is the journal mode acstore uses for a store that is opened for writing, so
+        that not every commit requires the file to be synchronized. The journal mode is
+        reset by acstore on close.
+        """
+        # Note that acstore versions before 20261228 do not use WAL, hence do not reset
+        # the journal mode on close.
+        if not hasattr(self, "_is_wal_mode"):
+            return
+
+        try:
+            cursor = self._connection.execute("PRAGMA journal_mode=WAL")
+            self._is_wal_mode = cursor.fetchone()[0].lower() == "wal"
+
+        except sqlite3.Error:
+            # The storage file can be written without WAL.
+            pass
 
     def _WriteInMemoryDatabase(self):
         """Writes the serialized in-memory database to the storage file.
@@ -575,17 +597,18 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             return
 
         try:
+            # Do not move the in-memory database when flushing, since it is written to
+            # the storage file afterwards.
+            self._maximum_in_memory_pages = sys.maxsize
             self._Flush()
 
-            # Note that flushing can move the in-memory database to file.
-            if self._in_memory_path:
-                # Writing the serialized in-memory database is faster than
-                # sqlite3.Connection.backup(), but sqlite3.Connection.serialize()
-                # is not available before Python 3.11.
-                if getattr(self._connection, "serialize", None):
-                    self._WriteInMemoryDatabase()
-                else:
-                    self._MoveInMemoryDatabaseToFile()
+            # Writing the serialized in-memory database is faster than
+            # sqlite3.Connection.backup(), but sqlite3.Connection.serialize()
+            # is not available before Python 3.11.
+            if getattr(self._connection, "serialize", None):
+                self._WriteInMemoryDatabase()
+            else:
+                self._MoveInMemoryDatabaseToFile()
 
         finally:
             self._in_memory_path = None
