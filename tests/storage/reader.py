@@ -15,6 +15,15 @@ from tests.containers import test_lib as containers_test_lib
 from tests.storage import test_lib
 
 
+class _FailingCloseStore(fake_store.FakeStore):
+    """Fake store whose Close method raises OSError."""
+
+    def Close(self):
+        """Closes the store and raises OSError."""
+        super().Close()
+        raise OSError("close failed")
+
+
 class StorageReaderTest(test_lib.StorageTestCase):
     """Tests for the storage reader."""
 
@@ -51,6 +60,15 @@ class StorageReaderTest(test_lib.StorageTestCase):
         self.assertIsNone(test_reader._store)
         # Calling Close a second time must be a safe no-op.
         test_reader.Close()
+
+        # Close still clears _store if the underlying store raises on Close.
+        test_reader = reader.StorageReader()
+        test_reader._store = _FailingCloseStore()
+        test_reader._store.Open()
+
+        with self.assertRaises(OSError):
+            test_reader.Close()
+        self.assertIsNone(test_reader._store)
 
     def testGetAttributeContainerByIdentifier(self):
         """Tests the GetAttributeContainerByIdentifier function."""

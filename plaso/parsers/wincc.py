@@ -383,39 +383,36 @@ class WinCCSysLogParser(interface.FileObjectParser):
         # We manually strip this out.
 
         try:
-            line = line_reader.readline().strip()
+            raw_line = line_reader.readline()
         except UnicodeDecodeError as exception:
             raise errors.WrongParser(
                 f"unable to read line: {line_number:d} with error: {exception!s}"
             )
 
-        while line:
-            if line.startswith(self._END_OF_LOG_FILE_STRING):
-                # It seems that sometimes WinCC logs will end with a line starting like
-                # this, with the name of the next log file, but this is not always the
-                # case though.
-                try:
-                    line = line_reader.readline().strip()
-                except UnicodeDecodeError as exception:
-                    parser_mediator.ProduceWarning(
+        while raw_line:
+            line = raw_line.strip()
+            if line and not line.startswith(self._END_OF_LOG_FILE_STRING):
+                values = line.split(self.DELIMITER)
+                self._ParseValues(parser_mediator, line_number, values, first_line)
+                first_line = False
+
+            line_number += 1
+            try:
+                raw_line = line_reader.readline()
+            except UnicodeDecodeError as exception:
+                if first_line:
+                    raise errors.WrongParser(
                         f"unable to read line: {line_number:d} with error: "
                         f"{exception!s}"
                     )
-                    break
-                continue
 
-            values = line.split(self.DELIMITER)
-            self._ParseValues(parser_mediator, line_number, values, first_line)
-
-            try:
-                line_number += 1
-                first_line = False
-                line = line_reader.readline().strip()
-            except UnicodeDecodeError as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to read line: {line_number:d} with error: {exception!s}"
                 )
                 break
+
+        if first_line:
+            raise errors.WrongParser("missing WinCC Sys Log entries")
 
 
 manager.ParsersManager.RegisterParsers([WinCCSysLogParser, SIMATICLogParser])
