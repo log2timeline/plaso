@@ -226,6 +226,35 @@ class UserAccountArtifactTest(shared_test_lib.BaseTestCase):
         attribute_names = sorted(attribute_container.GetAttributeNames())
         self.assertEqual(attribute_names, expected_attribute_names)
 
+    def testGetUserDirectoryPathSegments(self):
+        """Tests GetUserDirectoryPathSegments including Windows storage roundtrip."""
+        # Simulates a Windows UserAccountArtifact reloaded from SQLite where
+        # _path_separator resets to the default "/".
+        user_account = artifacts.UserAccountArtifact(
+            identifier="S-1-5-21-1001",
+            user_directory="C:\\Users\\Alice",
+            username="Alice",
+        )
+        self.assertEqual(
+            user_account.GetUserDirectoryPathSegments(), ["C:", "Users", "Alice"]
+        )
+
+        posix_account = artifacts.UserAccountArtifact(
+            identifier="1000", user_directory="/home/alice", username="alice"
+        )
+        self.assertEqual(
+            posix_account.GetUserDirectoryPathSegments(), ["", "home", "alice"]
+        )
+
+        # Test a POSIX user directory that contains a backslash, such as the home
+        # directory of a domain user.
+        domain_account = artifacts.UserAccountArtifact(
+            identifier="1001", user_directory="/home/CORP\\alice", username="alice"
+        )
+        self.assertEqual(
+            domain_account.GetUserDirectoryPathSegments(), ["", "home", "CORP\\alice"]
+        )
+
 
 class WindowsEventLogMessageFileArtifactTest(shared_test_lib.BaseTestCase):
     """Tests for the Windows EventLog message file artifact."""

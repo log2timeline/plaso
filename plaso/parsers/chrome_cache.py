@@ -3,8 +3,9 @@
 import os
 
 from dfdatetime import webkit_time as dfdatetime_webkit_time
-from dfvfs.resolver import resolver as path_spec_resolver
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.containers import events
 from plaso.lib import dtfabric_helper
@@ -280,7 +281,7 @@ class ChromeCacheDataBlockFileParser(
                     f"{data_stream.filename:s} (offset: "
                     f"0x{data_stream.block_offset:08x})"
                 )
-                payloads.append(payload)
+            payloads.append(payload)
 
         cache_entry_object = CacheEntry()
 
@@ -372,6 +373,13 @@ class ChromeCacheParser(interface.FileEntryParser):
                     )
                     break
 
+                if cache_address.block_offset is None:
+                    parser_mediator.ProduceWarning(
+                        f"Cache address: 0x{cache_address.value:08x} missing block "
+                        f"offset."
+                    )
+                    break
+
                 data_block_file_object = data_block_files.get(
                     cache_address.filename, None
                 )
@@ -423,63 +431,80 @@ class ChromeCacheParser(interface.FileEntryParser):
           index_table (list[CacheAddress]): the cache addresses which are stored in
               the index file.
         """
+        location = getattr(file_entry.path_spec, "location", None)
+        if not location:
+            return
+
         # Build a lookup table for the data block files.
-        path_segments = file_system.SplitPath(file_entry.path_spec.location)
+        path_segments = file_system.SplitPath(location)
 
         data_block_files = {}
-        for cache_address in index_table:
-            if cache_address.filename not in data_block_files:
-                # Remove the previous filename from the path segments list and
-                # add one of the data block files.
-                path_segments.pop()
-                path_segments.append(cache_address.filename)
+        try:
+            for cache_address in index_table:
+                if not cache_address.filename or cache_address.block_offset is None:
+                    continue
 
-                # We need to pass only used arguments to the path specification
-                # factory otherwise it will raise.
-                kwargs = {}
-                if file_entry.path_spec.parent:
-                    kwargs["parent"] = file_entry.path_spec.parent
-                kwargs["location"] = file_system.JoinPath(path_segments)
+                if cache_address.filename not in data_block_files:
+                    # Remove the previous filename from the path segments list and
+                    # add one of the data block files.
+                    path_segments.pop()
+                    path_segments.append(cache_address.filename)
 
-                data_block_file_path_spec = path_spec_factory.Factory.NewPathSpec(
-                    file_entry.path_spec.TYPE_INDICATOR, **kwargs
-                )
-                try:
-                    data_block_file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-                        data_block_file_path_spec
+                    # We need to pass only used arguments to the path specification
+                    # factory otherwise it will raise.
+                    kwargs = {}
+                    if file_entry.path_spec.parent:
+                        kwargs["parent"] = file_entry.path_spec.parent
+                    kwargs["location"] = file_system.JoinPath(path_segments)
+
+                    data_block_file_path_spec = path_spec_factory.Factory.NewPathSpec(
+                        file_entry.path_spec.TYPE_INDICATOR, **kwargs
                     )
-                except RuntimeError as exception:
-                    location = kwargs["location"] or "N/A"
-                    parser_mediator.ProduceWarning(
-                        f"Unable to open data block file: {location!s} with error: "
-                        f"{exception!s}"
-                    )
-                    data_block_file_entry = None
-
-                if not data_block_file_entry:
-                    parser_mediator.ProduceWarning(
-                        f"Missing data block file: {cache_address.filename:s}"
-                    )
-                    data_block_file_object = None
-
-                else:
-                    data_block_file_object = data_block_file_entry.GetFileObject()
-
                     try:
-                        self._data_block_file_parser.ParseFileObject(
-                            parser_mediator, data_block_file_object
+                        data_block_file_entry = (
+                            path_spec_resolver.Resolver.OpenFileEntry(
+                                data_block_file_path_spec,
+                                resolver_context=parser_mediator.resolver_context,
+                            )
                         )
-                    except (OSError, errors.ParseError) as exception:
-                        message = (
-                            f"Unable to parse data block file: "
-                            f"{cache_address.filename!s} with error: {exception!s}"
+                    except (dfvfs_errors.BackEndError, RuntimeError) as exception:
+                        data_location = kwargs["location"] or "N/A"
+                        parser_mediator.ProduceWarning(
+                            f"Unable to open data block file: {data_location!s} with "
+                            f"error: {exception!s}"
                         )
-                        parser_mediator.ProduceWarning(message)
+                        data_block_file_entry = None
+
+                    if not data_block_file_entry:
+                        parser_mediator.ProduceWarning(
+                            f"Missing data block file: {cache_address.filename:s}"
+                        )
                         data_block_file_object = None
 
-                data_block_files[cache_address.filename] = data_block_file_object
+                    else:
+                        data_block_file_object = data_block_file_entry.GetFileObject()
+                        if data_block_file_object:
+                            try:
+                                self._data_block_file_parser.ParseFileObject(
+                                    parser_mediator, data_block_file_object
+                                )
+                            except (OSError, errors.ParseError) as exception:
+                                message = (
+                                    f"Unable to parse data block file: "
+                                    f"{cache_address.filename!s} with error: "
+                                    f"{exception!s}"
+                                )
+                                parser_mediator.ProduceWarning(message)
+                                data_block_file_object.close()
+                                data_block_file_object = None
 
-        self._ParseCacheEntries(parser_mediator, index_table, data_block_files)
+                    data_block_files[cache_address.filename] = data_block_file_object
+
+            self._ParseCacheEntries(parser_mediator, index_table, data_block_files)
+        finally:
+            for data_block_file_object in data_block_files.values():
+                if data_block_file_object:
+                    data_block_file_object.close()
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -520,6 +545,8 @@ class ChromeCacheParser(interface.FileEntryParser):
                 f"[{self.NAME:s}] unable to parse index file {display_name:s} with "
                 f"error: {exception!s}"
             )
+        finally:
+            file_object.close()
 
         # TODO: create event based on index file creation time.
         file_system = file_entry.GetFileSystem()

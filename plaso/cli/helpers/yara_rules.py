@@ -2,7 +2,7 @@
 
 import io
 
-import yara
+import yara  # pylint: disable=import-error
 
 from plaso.cli import tools
 from plaso.cli.helpers import interface

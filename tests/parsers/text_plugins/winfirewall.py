@@ -34,6 +34,10 @@ class WinFirewallLogTextPluginTest(test_lib.TextPluginTestCase):
 
         self.assertTrue(plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
+        # Verify VERIFICATION_LITERALS matches the standard header line.
+        for literal in plugin.VERIFICATION_LITERALS:
+            self.assertIn(literal, text_reader.lines)
+
         # Check non-matching format.
         file_object = io.BytesIO(
             b"Jan 22 07:52:33 myhostname.myhost.com client[30840]: INFO No new "

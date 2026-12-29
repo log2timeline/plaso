@@ -6,12 +6,7 @@ from plaso.storage.fake import fake_store
 
 
 class FakeStorageWriter(writer.StorageWriter):
-    """Fake (in-memory only) storage writer object.
-
-    Attributes:
-      task_completion (TaskCompletion): task completion attribute container.
-      task_start (TaskStart): task start attribute container.
-    """
+    """Fake (in-memory only) storage writer object."""
 
     def __init__(self, storage_type=definitions.STORAGE_TYPE_SESSION):
         """Initializes a storage writer object.
@@ -24,8 +19,6 @@ class FakeStorageWriter(writer.StorageWriter):
         self._first_written_event_source_index = 0
         self._written_event_data_index = 0
         self._written_event_source_index = 0
-        self.task_completion = None
-        self.task_start = None
 
     def GetFirstWrittenEventData(self):
         """Retrieves the first event data that was written after open.
@@ -45,7 +38,10 @@ class FakeStorageWriter(writer.StorageWriter):
         event_data = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_DATA, self._first_written_event_data_index
         )
-        self._written_event_data_index = self._first_written_event_data_index + 1
+        if event_data:
+            self._written_event_data_index = self._first_written_event_data_index + 1
+        else:
+            self._written_event_data_index = self._first_written_event_data_index
         return event_data
 
     def GetNextWrittenEventData(self):
@@ -63,7 +59,8 @@ class FakeStorageWriter(writer.StorageWriter):
         event_data = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_DATA, self._written_event_data_index
         )
-        self._written_event_data_index += 1
+        if event_data:
+            self._written_event_data_index += 1
         return event_data
 
     def GetFirstWrittenEventSource(self):
@@ -84,7 +81,12 @@ class FakeStorageWriter(writer.StorageWriter):
         event_source = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_SOURCE, self._first_written_event_source_index
         )
-        self._written_event_source_index = self._first_written_event_source_index + 1
+        if event_source:
+            self._written_event_source_index = (
+                self._first_written_event_source_index + 1
+            )
+        else:
+            self._written_event_source_index = self._first_written_event_source_index
         return event_source
 
     def GetNextWrittenEventSource(self):
@@ -102,7 +104,8 @@ class FakeStorageWriter(writer.StorageWriter):
         event_source = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_SOURCE, self._written_event_source_index
         )
-        self._written_event_source_index += 1
+        if event_source:
+            self._written_event_source_index += 1
         return event_source
 
     def Open(self, **unused_kwargs):

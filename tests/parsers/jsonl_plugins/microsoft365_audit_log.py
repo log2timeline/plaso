@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the JSON-L parser plugin for Microsoft 365 audit log files."""
 
+import io
+import json
 import unittest
 
 from plaso.parsers.jsonl_plugins import microsoft365_audit_log
@@ -51,6 +53,34 @@ class Microsoft365AuditLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessAppAccessContextDictAndNonStringTime(self):
+        """Tests AppAccessContext dict serialization and non-string CreationTime."""
+        plugin = microsoft365_audit_log.Microsoft365AuditLogJSONLPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        record = json.dumps(
+            {
+                "Id": "abc",
+                "OrganizationId": "org1",
+                "CreationTime": 0,
+                "AppAccessContext": {"AADSessionId": "sess-1", "APIId": "api-2"},
+            }
+        )
+        plugin.Process(
+            parser_mediator, file_object=io.BytesIO(f"{record:s}\n".encode("utf-8"))
+        )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.application_access_context,
+            '{"AADSessionId": "sess-1", "APIId": "api-2"}',
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
 
 if __name__ == "__main__":
