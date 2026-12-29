@@ -12,11 +12,12 @@ from tests.parsers import test_lib
 class FileZillaSiteManagerParserTest(test_lib.ParserTestCase):
     """Tests for the FileZilla site manager (sitemanager.xml) file parser."""
 
-    def _ParseData(self, data):
+    def _ParseData(self, data, abort=False):
         """Parses data with the FileZilla site manager parser.
 
         Args:
           data (bytes): data to parse.
+          abort (Optional[bool]): True if parsing should be aborted.
 
         Returns:
           FakeStorageWriter: storage writer.
@@ -24,6 +25,9 @@ class FileZillaSiteManagerParserTest(test_lib.ParserTestCase):
         parser = filezilla.FileZillaSiteManagerParser()
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
+        if abort:
+            parser_mediator.SignalAbort()
+
         file_object = self._CreateFileObject("sitemanager.xml", data)
 
         parser.ParseFileObject(parser_mediator, file_object)
@@ -113,6 +117,57 @@ class FileZillaSiteManagerParserTest(test_lib.ParserTestCase):
             for _, attribute_value in event_data.GetAttributes():
                 self.assertNotIn("DummyPass1", str(attribute_value))
                 self.assertNotIn("RHVtbXlQYXNzMQ==", str(attribute_value))
+
+    def testParseWithAbort(self):
+        """Tests the Parse function when parsing is aborted."""
+        data = b"".join(
+            [
+                b'<?xml version="1.0" encoding="UTF-8"?>\n',
+                b'<FileZilla3 version="3.72.1" platform="windows">\n',
+                b"<Servers><Server><Host>ftp.example.com</Host></Server></Servers>\n",
+                b"</FileZilla3>\n",
+            ]
+        )
+        storage_writer = self._ParseData(data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        storage_writer = self._ParseData(data, abort=True)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+    def testParseWithFolderWithoutName(self):
+        """Tests the Parse function with folders that have no name."""
+        storage_writer = self._ParseData(
+            b"".join(
+                [
+                    b'<?xml version="1.0" encoding="UTF-8"?>\n',
+                    b'<FileZilla3 version="3.72.1" platform="windows">\n',
+                    b"<Servers><Folder>Customers<Folder>\n",
+                    b"<Server><Host>ftp1.example.com</Host></Server>\n",
+                    b"<Folder>Production\n",
+                    b"<Server><Host>ftp2.example.com</Host></Server>\n",
+                    b"</Folder></Folder></Folder></Servers>\n",
+                    b"</FileZilla3>\n",
+                ]
+            )
+        )
+
+        folder_path_per_hostname = {
+            event_data.hostname: event_data.folder_path
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        }
+        expected_folder_path_per_hostname = {
+            "ftp1.example.com": "Customers",
+            "ftp2.example.com": "Customers/Production",
+        }
+        self.assertEqual(folder_path_per_hostname, expected_folder_path_per_hostname)
 
     def testParseWithNameAsServerText(self):
         """Tests the Parse function with the site name stored as Server text."""

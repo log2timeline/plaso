@@ -210,6 +210,9 @@ class FileZillaSiteManagerParser(interface.FileObjectParser):
         # nested folders from exhausting the recursion limit.
         elements_stack = [(iter(servers_element), [])]
         while elements_stack:
+            if parser_mediator.abort:
+                break
+
             sub_elements, folder_names = elements_stack[-1]
 
             sub_element = next(sub_elements, None)
@@ -221,7 +224,10 @@ class FileZillaSiteManagerParser(interface.FileObjectParser):
 
             elif sub_element.tag == "Folder":
                 folder_name = (sub_element.text or "").strip()
-                elements_stack.append((iter(sub_element), folder_names + [folder_name]))
+                if folder_name:
+                    folder_names = folder_names + [folder_name]
+
+                elements_stack.append((iter(sub_element), folder_names))
 
 
 manager.ParsersManager.RegisterParser(FileZillaSiteManagerParser)

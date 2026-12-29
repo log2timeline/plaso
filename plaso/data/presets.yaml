@@ -87,6 +87,7 @@ parsers:
 - cups_ipp
 - czip/oxml
 - filestat
+- filezilla_sitemanager
 - fseventsd
 - mac_keychain
 - olecf
