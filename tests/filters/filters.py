@@ -372,6 +372,24 @@ class NotEqualsOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(10, 10)
         self.assertFalse(result)
 
+    def testMatchesWithMissingAttribute(self):
+        """Tests Matches treats a missing attribute consistently with is not."""
+        event, event_data, _ = containers_test_lib.CreateEventFromValues(
+            {
+                "data_type": "test:event",
+                "timestamp": 5134324321,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            }
+        )
+
+        not_equals_filter = filters.NotEqualsOperator(
+            arguments=["missing_attribute", "value"]
+        )
+        self.assertTrue(not_equals_filter.Matches(event, event_data, None, None))
+
+        not_equals_filter.FlipBool()
+        self.assertFalse(not_equals_filter.Matches(event, event_data, None, None))
+
 
 class LessThanOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the less than operator."""

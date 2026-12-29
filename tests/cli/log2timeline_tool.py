@@ -361,7 +361,7 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
 
                 output = output_writer.ReadOutput()
                 header, _, output = output.partition(" Processing settings ")
-                self.assertIn(f"Source path\t\t: {options.source:s}\n", header)
+                self.assertNotIn("Source path", header)
                 self.assertNotIn("Processing started.", header)
 
                 # Ignore whitespace since the table view wraps long values.
@@ -373,19 +373,30 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
                     "Parser filter expression : N/A",
                     "Hashers : sha256",
                     "-" * 80,
+                    f"Source path : {options.source:s}",
+                    "Source type : directory",
+                    "Processing time : 00:00:00",
                     "Processing started.",
                 ]
                 output_words = output.split()
                 expected_words = " ".join(expected_output).split()
                 self.assertEqual(output_words[: len(expected_words)], expected_words)
 
-                # The window status view shows the settings in every update.
+                # The window status view shows the settings in every update,
+                # above Source path.
                 _, _, output = output.partition("Processing started.\n")
                 self.assertEqual(
                     output.count(" Processing settings "), output.count("plaso - ")
                 )
                 if status_view_mode == "window":
                     self.assertIn(" Processing settings ", output)
+                    before_settings, _, after_settings = output.partition(
+                        " Processing settings "
+                    )
+                    self.assertNotIn("Source path", before_settings)
+                    self.assertIn(
+                        f"Source path\t\t: {options.source:s}\n", after_settings
+                    )
 
                 self.assertIn(
                     f"INFO:cli:Processing setting: Storage file: "

@@ -333,7 +333,10 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
         if task_storage_format == definitions.STORAGE_FORMAT_REDIS and redis_store:
             url = redis_store.RedisAttributeContainerStore.DEFAULT_REDIS_URL
             self._redis_client = redis.from_url(url=url, socket_timeout=60)
-            self._redis_client.client_setname("task_engine")
+            try:
+                self._redis_client.client_setname("task_engine")
+            except redis.exceptions.ResponseError:
+                pass
 
         elif task_storage_format == definitions.STORAGE_FORMAT_SQLITE:
             if self._task_storage_path:
