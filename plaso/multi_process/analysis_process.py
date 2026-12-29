@@ -1,6 +1,7 @@
 """The multi-process analysis worker process."""
 
 import threading
+import time
 
 from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import tasks
@@ -296,6 +297,9 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
                 )
 
             logger.debug(message, exc_info=True)
+
+        finally:
+            mediator.last_activity_timestamp = time.time()
 
     def SignalAbort(self):
         """Signals the process to abort."""

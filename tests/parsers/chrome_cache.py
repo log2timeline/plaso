@@ -191,10 +191,13 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
             storage_writer, file_entry=fake_mediator_entry
         )
 
-        # Missing data file, parse error on entry, and chain length >= 64.
+        # Missing data file, parse error on entry, chain length >= 64, and
+        # FILE_TYPE_SEPARATE (block_offset is None).
         addr_missing = chrome_cache.CacheAddress(0xA0010000)
         addr_parse_err = chrome_cache.CacheAddress(0xA0020000)
         addr_cycle = chrome_cache.CacheAddress(0xA0030000)
+        addr_separate = chrome_cache.CacheAddress(0x80000001)
+        self.assertIsNone(addr_separate.block_offset)
 
         cycle_entry = chrome_cache.CacheEntry()
         cycle_entry.creation_time = 130000000000000000
@@ -215,15 +218,16 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
         ):
             parser._ParseCacheEntries(
                 parser_mediator,
-                [addr_missing, addr_parse_err, addr_cycle],
-                {"data_2": "err_file", "data_3": "cycle_file"},
+                [addr_missing, addr_parse_err, addr_cycle, addr_separate],
+                {"data_2": "err_file", "data_3": "cycle_file", "f_000001": "sep_file"},
             )
 
-        # 3 warnings: missing data file, corrupt entry, max chain length.
+        # 4 warnings: missing data file, corrupt entry, max chain length,
+        # missing block offset for separate file address.
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 3)
+        self.assertEqual(number_of_warnings, 4)
 
         # Test _ParseIndexTable with parent path_spec, RuntimeError, None entry,
         # and invalid data block file header.
