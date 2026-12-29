@@ -6,6 +6,7 @@ import unittest
 
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
+from plaso.parsers import text_plugins  # pylint: disable=unused-import
 from plaso.parsers.text_plugins import cisco_asa
 
 from tests.parsers.text_plugins import test_lib
@@ -32,6 +33,25 @@ class CiscoASALogTextPluginTest(test_lib.TextPluginTestCase):
 
         return plugin.CheckRequiredFormat(parser_mediator, text_reader)
 
+    def _ParseData(self, data):
+        """Parses data with the text parser with all plugins enabled.
+
+        Args:
+          data (bytes): data of a log file.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("cisco_asa.log", data)
+
+        parser = text_parser.TextLogParser()
+        parser.EnablePlugins(frozenset(["*"]))
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        return storage_writer
+
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
         result = self._CheckRequiredFormat(
@@ -47,6 +67,13 @@ class CiscoASALogTextPluginTest(test_lib.TextPluginTestCase):
             b"TCP connection\n"
         )
         self.assertTrue(result)
+
+        # Check that a log line without a hostname does not match.
+        result = self._CheckRequiredFormat(
+            b"2022-01-01T00:01:27+01:00 : %ASA-5-722037: Group <DfltGrpPolicy> SVC "
+            b"closing connection\n"
+        )
+        self.assertFalse(result)
 
         # Check that a rsyslog line without an ASA message identifier does not
         # match.
@@ -138,6 +165,66 @@ class CiscoASALogTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 5)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithSyslogCollectorFormats(self):
+        """Tests the Process function on formats of different syslog collectors."""
+        for prefix, expected_hostname, expected_recorded_time in (
+            (
+                b"2022-01-01T00:01:27.123Z asa5540-2 :",
+                "asa5540-2",
+                "2022-01-01T00:01:27.123000+00:00",
+            ),
+            (
+                b"2022-01-01T00:01:27.123456+01:00 asa5540-2",
+                "asa5540-2",
+                "2022-01-01T00:01:27.123456+01:00",
+            ),
+            (
+                b"2022-01-01T00:01:27+01:00 asa5540-2:",
+                "asa5540-2",
+                "2022-01-01T00:01:27+01:00",
+            ),
+            (
+                b"2022-01-01T00:01:27+01:00 2001:db8::1 :",
+                "2001:db8::1",
+                "2022-01-01T00:01:27+01:00",
+            ),
+            (
+                b"2022-01-01T00:01:27+01:00 2001:db8:: :",
+                "2001:db8::",
+                "2022-01-01T00:01:27+01:00",
+            ),
+            (
+                b"2022-01-01T00:01:27+01:00 2001:db8::1",
+                "2001:db8::1",
+                "2022-01-01T00:01:27+01:00",
+            ),
+        ):
+            storage_writer = self._ParseData(
+                prefix + b" %ASA-6-302013: Built inbound TCP connection\n"
+            )
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 1)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
+
+            expected_event_values = {
+                "data_type": "cisco:asa:log:entry",
+                "hostname": expected_hostname,
+                "message_body": "Built inbound TCP connection",
+                "message_identifier": 302013,
+                "recorded_time": expected_recorded_time,
+                "severity": 6,
+            }
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, expected_event_values)
 
 
 if __name__ == "__main__":

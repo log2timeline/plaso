@@ -58,8 +58,10 @@ class CiscoASALogTextPlugin(interface.TextPlugin):
     # Log line, for example:
     # 2022-01-01T00:01:27+01:00 asa5540-2 : %ASA-5-722037: Group <DfltGrpPolicy>
     # User <user> IP <192.0.2.1> SVC closing connection: DPD failure.
+    # Note that the hostname can be an IPv6 address and that the separator between
+    # the hostname and %ASA is " : " or " " depending on the syslog collector.
     _LOG_LINE = pyparsing.Regex(
-        rf"^(?P<date_time>{_DATE_TIME}) (?P<hostname>[^\s:]+) : "
+        rf"^(?P<date_time>{_DATE_TIME}) (?P<hostname>(?!: )\S+?)(?: ?:)? "
         r"%ASA-(?P<severity>[0-7])-(?P<message_identifier>\d{6}):"
         r"[ ]?(?P<message_body>.*)$",
         flags=re.MULTILINE,
@@ -113,19 +115,16 @@ class CiscoASALogTextPlugin(interface.TextPlugin):
         """
         date_time_string = self._GetValueFromStructure(structure, "date_time")
 
-        message_identifier = self._GetValueFromStructure(
-            structure, "message_identifier"
-        )
-        severity = self._GetValueFromStructure(structure, "severity")
-
         event_data = CiscoASALogEventData()
         event_data.hostname = self._GetValueFromStructure(structure, "hostname")
         event_data.message_body = self._GetStringValueFromStructure(
             structure, "message_body"
         )
-        event_data.message_identifier = int(message_identifier, 10)
+        event_data.message_identifier = self._GetDecimalValueFromStructure(
+            structure, "message_identifier"
+        )
         event_data.recorded_time = self._ParseDateTimeString(date_time_string)
-        event_data.severity = int(severity, 10)
+        event_data.severity = self._GetDecimalValueFromStructure(structure, "severity")
 
         parser_mediator.ProduceEventData(event_data)
 
