@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows boot status data (bootstat.dat) file parser."""
 
+import struct
 import unittest
 
 from plaso.lib import errors
@@ -11,6 +12,82 @@ from tests.parsers import test_lib
 
 class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
     """Tests for the Windows boot status data (bootstat.dat) file parser."""
+
+    # Offset of the first boot log entry relative to the start of the boot log.
+    _BOOT_LOG_START_OFFSET = 20
+
+    def _CheckParseBootLog(self, data, expected_identifiers, expected_warnings):
+        """Checks the result of parsing a boot log.
+
+        Args:
+          data (bytes): data of the boot log.
+          expected_identifiers (list[int]): expected last boot identifiers.
+          expected_warnings (int): expected number of extraction warnings.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("bootstat.dat", data)
+
+        parser = windows_bootstat.WindowsBootStatusDataParser()
+        parser.Parse(parser_mediator, file_object)
+
+        last_boot_identifiers = [
+            event_data.last_boot_identifier
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(last_boot_identifiers, expected_identifiers)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, expected_warnings)
+
+    def _CreateBootLog(self, segments, first_entry_offset, next_entry_offset):
+        """Creates a boot log, as stored in the EFI system partition.
+
+        Args:
+          segments (list[bytes]): data of the boot log after the header.
+          first_entry_offset (int): offset of the first, oldest, entry.
+          next_entry_offset (int): offset where the next entry will be written.
+
+        Returns:
+          bytes: data of the boot log.
+        """
+        data = b"".join(segments)
+        header = struct.pack(
+            "<5I",
+            4,
+            self._BOOT_LOG_START_OFFSET,
+            self._BOOT_LOG_START_OFFSET + len(data),
+            next_entry_offset,
+            first_entry_offset,
+        )
+        return header + data
+
+    def _CreateBootLogEntry(self, last_boot_identifier):
+        """Creates an initialized event boot log entry of the Windows boot loader.
+
+        Args:
+          last_boot_identifier (int): last boot identifier.
+
+        Returns:
+          bytes: data of the boot log entry, which has a size of 68 bytes.
+        """
+        event_data = struct.pack(
+            "<8H3I", 2026, 11, 26, 11, 31, 16, 0, 4, 0, 0, last_boot_identifier
+        )
+        return self._CreateBootLogEntryHeader(40 + len(event_data)) + event_data
+
+    def _CreateBootLogEntryHeader(self, entry_size):
+        """Creates an initialized event boot log entry header.
+
+        Args:
+          entry_size (int): size of the boot log entry.
+
+        Returns:
+          bytes: data of the boot log entry header.
+        """
+        return struct.pack("<Q16s4I", 0, b"\x01" * 16, entry_size, 1, 3, 1)
 
     def _ReadTestFileData(self, path_segments):
         """Reads the data of a test file.
@@ -114,6 +191,22 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseWithEntryAfterNextEntryOffset(self):
+        """Tests the Parse function on entries that exceed the next entry offset."""
+        segments = [self._CreateBootLogEntry(1), self._CreateBootLogEntry(2)]
+
+        # Test with a next entry offset inside the data of the second entry.
+        data = self._CreateBootLog(segments, 20, 150)
+        self._CheckParseBootLog(data, [1], 1)
+
+        # Test with a next entry offset inside the header of the second entry.
+        data = self._CreateBootLog(segments, 20, 100)
+        self._CheckParseBootLog(data, [1], 1)
+
+        # Test with a second entry that was overwritten.
+        data = self._CreateBootLog(segments, 20, 88)
+        self._CheckParseBootLog(data, [1], 0)
+
     def testParseWithInvalidBootLogEntry(self):
         """Tests the Parse function on a file with an invalid boot log entry."""
         parser = windows_bootstat.WindowsBootStatusDataParser()
@@ -164,6 +257,23 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 1)
 
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, {"_corrupted": True, "boot_time": None})
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, {"_corrupted": False})
+
+    def testParseWithShortInitializedEvent(self):
+        """Tests the Parse function on an initialized event that is too small."""
+        segments = [
+            self._CreateBootLogEntryHeader(48),
+            bytes(8),
+            self._CreateBootLogEntry(2),
+            bytes(64),
+        ]
+        data = self._CreateBootLog(segments, 20, 136)
+        self._CheckParseBootLog(data, [2], 1)
+
     def testParseWithTruncatedFile(self):
         """Tests the Parse function on a truncated bootstat.dat file."""
         parser = windows_bootstat.WindowsBootStatusDataParser()
@@ -193,6 +303,32 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
 
             with self.assertRaises(errors.WrongParser):
                 parser.Parse(parser_mediator, file_object)
+
+    def testParseWithWrappedBootLog(self):
+        """Tests the Parse function on a boot log that has wrapped around."""
+        segments = [
+            # The newest entry, which ends at offset 88.
+            self._CreateBootLogEntry(3),
+            # The remainder of an overwritten entry.
+            b"\xff" * 32,
+            # The oldest entries, which start at offset 120.
+            self._CreateBootLogEntry(1),
+            self._CreateBootLogEntry(2),
+        ]
+
+        for remainder, expected_warnings in (
+            # The last entry ends at the end of the boot log.
+            (b"", 0),
+            # The remaining data is too small to contain an entry.
+            (b"\xff" * 39, 0),
+            # The remaining data contains an empty entry.
+            (bytes(100), 0),
+            # The remaining data contains an entry with an unsupported size.
+            (self._CreateBootLogEntryHeader(39) + bytes(60), 1),
+            (self._CreateBootLogEntryHeader(101) + bytes(60), 1),
+        ):
+            data = self._CreateBootLog(segments + [remainder], 120, 88)
+            self._CheckParseBootLog(data, [1, 2, 3], expected_warnings)
 
 
 if __name__ == "__main__":

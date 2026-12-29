@@ -172,6 +172,8 @@ class WindowsBootStatusDataParser(
             time_fields.seconds,
         )
 
+        corrupted = False
+
         try:
             event_data.boot_time = dfdatetime_time_elements.TimeElements(
                 time_elements_tuple=time_elements_tuple
@@ -183,8 +185,47 @@ class WindowsBootStatusDataParser(
             parser_mediator.ProduceWarning(
                 f"invalid boot date and time value: {time_elements_tuple!s}"
             )
+            corrupted = True
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+    def _ReadBootLogEntryHeader(self, file_object, file_offset, available_size):
+        """Reads a boot log entry header.
+
+        Args:
+          file_object (dfvfs.FileIO): file-like object.
+          file_offset (int): offset of the boot log entry relative to the start of
+              the file.
+          available_size (int): number of bytes available for the boot log entry.
+
+        Returns:
+          bootstat_boot_log_entry_header: boot log entry header or None if
+              the available data is too small to contain an entry or contains
+              an empty entry.
+
+        Raises:
+          ParseError: if the boot log entry header cannot be read or the size of
+              the entry is not supported.
+        """
+        if available_size < self._boot_log_entry_header_data_size:
+            return None
+
+        data_type_map = self._GetDataTypeMap("bootstat_boot_log_entry_header")
+
+        entry_header, _ = self._ReadStructureFromFileObject(
+            file_object, file_offset, data_type_map
+        )
+        entry_size = entry_header.entry_size
+        if not entry_size:
+            return None
+
+        if (
+            entry_size < self._boot_log_entry_header_data_size
+            or entry_size > available_size
+        ):
+            raise errors.ParseError(f"Unsupported entry size: {entry_size:d}")
+
+        return entry_header
 
     def _ReadBootLogHeader(self, file_object, file_size):
         """Reads a boot log header.
@@ -247,48 +288,44 @@ class WindowsBootStatusDataParser(
         # wrapped around and the oldest entries are stored at the end of the log.
         is_wrapped = entry_offset > next_entry_offset
 
-        entry_header_map = self._GetDataTypeMap("bootstat_boot_log_entry_header")
-
         while is_wrapped or entry_offset < next_entry_offset:
             if parser_mediator.abort:
                 break
 
             file_offset = boot_log_offset + entry_offset
 
-            entry_header = None
-            if (
-                entry_offset + self._boot_log_entry_header_data_size
-                <= boot_log_end_offset
-            ):
-                try:
-                    entry_header, _ = self._ReadStructureFromFileObject(
-                        file_object, file_offset, entry_header_map
-                    )
-                except (ValueError, errors.ParseError) as exception:
+            # The data after the next entry offset of a boot log, that has not wrapped
+            # around, is either unused or contains previously overwritten entries.
+            segment_end_offset = (
+                boot_log_end_offset if is_wrapped else next_entry_offset
+            )
+
+            try:
+                entry_header = self._ReadBootLogEntryHeader(
+                    file_object, file_offset, segment_end_offset - entry_offset
+                )
+            except (ValueError, errors.ParseError) as exception:
+                parser_mediator.ProduceWarning(
+                    f"invalid boot log entry at offset: 0x{file_offset:08x} with "
+                    f"error: {exception!s}"
+                )
+                entry_header = None
+
+            else:
+                if not entry_header and not is_wrapped:
                     parser_mediator.ProduceWarning(
-                        (
-                            f"unable to parse boot log entry header at offset: "
-                            f"0x{file_offset:08x} with error: {exception!s}"
-                        )
+                        f"missing boot log entry at offset: 0x{file_offset:08x}"
                     )
+
+            if not entry_header:
+                if not is_wrapped:
                     break
 
-            # The remainder of a wrapped boot log, that is too small to contain
-            # an entry or that contains an empty entry, is unused.
-            if is_wrapped and (not entry_header or not entry_header.entry_size):
+                # Continue with the newest entries, that are stored at the start of
+                # the boot log.
                 entry_offset = boot_log_start_offset
                 is_wrapped = False
                 continue
-
-            if (
-                not entry_header
-                or entry_header.entry_size < self._boot_log_entry_header_data_size
-                or entry_offset + entry_header.entry_size > boot_log_end_offset
-            ):
-                parser_mediator.ProduceWarning(
-                    f"invalid boot log entry at offset: 0x{file_offset:08x}"
-                )
-                break
 
             if entry_header.event_code == self._EVENT_CODE_INITIALIZED:
                 self._ParseInitializedEvent(
