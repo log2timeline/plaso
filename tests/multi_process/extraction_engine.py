@@ -763,6 +763,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 self.assertEqual(test_engine._process_information_per_pid, {})
                 self.assertEqual(test_engine._processes_per_pid, {})
                 self.assertEqual(test_engine._last_worker_number, 1)
+                self.assertTrue(test_engine._no_worker_processes_left)
 
             finally:
                 test_engine._StopMonitoringProcesses()
@@ -1512,9 +1513,9 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
     def testInternalProcessEventSourcesWithoutWorkers(self):
         """Tests the _ProcessEventSources function without worker processes."""
         # pylint: disable=protected-access
-        test_engine = extraction_engine.ExtractionMultiProcessEngine(
-            replace_worker_processes=False
-        )
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._no_worker_processes_left = True
+
         statuses = []
         test_engine._status_update_callback = lambda status: statuses.append(
             status.aborted
@@ -1530,9 +1531,9 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertEqual(statuses, [True])
 
         # Test when there is nothing left to process.
-        test_engine = extraction_engine.ExtractionMultiProcessEngine(
-            replace_worker_processes=False
-        )
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._no_worker_processes_left = True
+
         number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(
             test_engine, [True, False], 1
         )
@@ -1540,19 +1541,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertFalse(test_engine._abort)
         self.assertFalse(test_engine._processing_status.aborted)
 
-        # Test with a worker process left.
-        test_engine = extraction_engine.ExtractionMultiProcessEngine(
-            replace_worker_processes=False
-        )
-        test_engine._processes_per_pid[99999] = _FakeWorkerProcess()
-
-        number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(
-            test_engine, [], 5
-        )
-        self.assertEqual(number_of_merge_checks, 6)
-        self.assertFalse(test_engine._abort)
-
-        # Test with replacement of worker processes.
+        # Test when a worker process is left or is being replaced.
         test_engine = extraction_engine.ExtractionMultiProcessEngine()
 
         number_of_merge_checks = self._ProcessEventSourcesWithoutWorkers(

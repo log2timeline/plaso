@@ -44,6 +44,7 @@ class MultiProcessEngine(engine.BaseEngine):
         self._name = "Main"
         self._last_worker_number = 0
         self._log_filename = None
+        self._no_worker_processes_left = False
         self._pid = os.getpid()
         self._process_information = process_info.ProcessInfo(self._pid)
         self._process_information_per_pid = {}
@@ -170,6 +171,7 @@ class MultiProcessEngine(engine.BaseEngine):
 
             if not self._replace_worker_processes:
                 logger.warning(f"Not replacing worker process: {process.name:s}")
+                self._no_worker_processes_left = not self._processes_per_pid
                 return
 
             replacement_process = None
@@ -196,6 +198,7 @@ class MultiProcessEngine(engine.BaseEngine):
                         f"{process.name:s}"
                     )
                 )
+                self._no_worker_processes_left = not self._processes_per_pid
 
     def _KillProcess(self, pid):
         """Issues a SIGKILL or equivalent to the process.
