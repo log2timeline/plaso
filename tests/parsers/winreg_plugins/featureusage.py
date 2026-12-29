@@ -113,9 +113,9 @@ class FeatureUsagePluginTest(test_lib.RegistryPluginTestCase):
     def testProcessWithRegistryFile(self):
         """Tests the Process function on a Windows Registry file.
 
-        The test file is the NTUSER.DAT of a Windows 11 (build 26300) lab account.
-        The FeatureUsage values were written by Windows Explorer after mouse clicks
-        on the taskbar buttons of File Explorer and Notepad.
+        The test file is the NTUSER.DAT of a Windows 11 (build 26300) lab account. The
+        FeatureUsage values were written by Windows Explorer after mouse clicks on the
+        taskbar buttons of File Explorer and Notepad.
         """
         test_file_entry = self._GetTestFileEntry(["NTUSER-USERACTIVITY.DAT"])
         key_path = f"HKEY_CURRENT_USER\\{self._KEY_PATH:s}\\AppSwitched"

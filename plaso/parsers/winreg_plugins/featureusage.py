@@ -36,36 +36,24 @@ class FeatureUsageEventData(events.EventData):
         self.last_written_time = None
 
 
-class FeatureUsageWindowsRegistryKeyPathFilter(interface.WindowsRegistryKeyPathFilter):
-    """FeatureUsage Windows Registry key path filter."""
-
-    _KEY_PATH = (
-        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
-        "Explorer\\FeatureUsage"
-    )
-
-    def __init__(self, subkey_name):
-        """Initializes Windows Registry key filter.
-
-        Args:
-          subkey_name (str): name of the FeatureUsage subkey.
-        """
-        super().__init__(f"{self._KEY_PATH:s}\\{subkey_name:s}")
-
-
 class FeatureUsagePlugin(interface.WindowsRegistryPlugin):
     """Windows Registry plugin to parse the FeatureUsage subkeys."""
 
     NAME = "explorer_feature_usage"
     DATA_FORMAT = "Windows Explorer feature usage Registry data"
 
+    _KEY_PATH = (
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+        "Explorer\\FeatureUsage"
+    )
+
     FILTERS = frozenset(
         [
-            FeatureUsageWindowsRegistryKeyPathFilter("AppBadgeUpdated"),
-            FeatureUsageWindowsRegistryKeyPathFilter("AppLaunch"),
-            FeatureUsageWindowsRegistryKeyPathFilter("AppSwitched"),
-            FeatureUsageWindowsRegistryKeyPathFilter("ShowJumpView"),
-            FeatureUsageWindowsRegistryKeyPathFilter("TrayButtonClicked"),
+            interface.WindowsRegistryKeyPathFilter(f"{_KEY_PATH:s}\\AppBadgeUpdated"),
+            interface.WindowsRegistryKeyPathFilter(f"{_KEY_PATH:s}\\AppLaunch"),
+            interface.WindowsRegistryKeyPathFilter(f"{_KEY_PATH:s}\\AppSwitched"),
+            interface.WindowsRegistryKeyPathFilter(f"{_KEY_PATH:s}\\ShowJumpView"),
+            interface.WindowsRegistryKeyPathFilter(f"{_KEY_PATH:s}\\TrayButtonClicked"),
         ]
     )
 
