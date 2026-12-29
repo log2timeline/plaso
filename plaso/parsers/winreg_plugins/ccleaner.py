@@ -69,16 +69,17 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
     # TODO: determine if this is true for other locales.
     _UPDATE_DATE_TIME_RE = re.compile(
         r"([0-9][0-9])/([0-9][0-9])/([0-9][0-9][0-9][0-9]) "
-        r"([0-9][0-9]):([0-9][0-9]):([0-9][0-9]) ([A|P]M)"
+        r"([0-9][0-9]):([0-9][0-9]):([0-9][0-9]) ([AP]M)"
     )
 
-    def _ParseUpdateKeyValue(self, parser_mediator, registry_value):
+    def _ParseUpdateKeyValue(self, parser_mediator, registry_value, registry_key=None):
         """Parses the UpdateKey value.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+          registry_key (Optional[dfwinreg.WinRegistryKey]): Windows Registry key.
 
         Returns:
           dfdatetime_time_elements.TimeElements: date and time value or None if not
@@ -91,7 +92,9 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
             )
             return None
 
-        date_time_string = registry_value.GetDataAsObject()
+        date_time_string = self._GetValueAsObject(
+            parser_mediator, registry_key, registry_value
+        )
         if not date_time_string:
             parser_mediator.ProduceWarning("missing UpdateKey value data")
             return None
@@ -119,6 +122,15 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
             )
             return None
 
+        if not 1 <= hours <= 12:
+            parser_mediator.ProduceWarning(
+                f"invalid UpdateKey date time value: {date_time_string!s}"
+            )
+            return None
+
+        # 12:xx AM is 00:xx and 12:xx PM is 12:xx.
+        if hours == 12:
+            hours = 0
         if part_of_day == "PM":
             hours += 12
 
@@ -153,10 +165,15 @@ class CCleanerPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             if registry_value.name == "UpdateKey":
-                date_time = self._ParseUpdateKeyValue(parser_mediator, registry_value)
+                date_time = self._ParseUpdateKeyValue(
+                    parser_mediator, registry_value, registry_key=registry_key
+                )
             else:
-                value = registry_value.GetDataAsObject()
-                configuration.append(f"{registry_value.name:s}: {value!s}")
+                value = self._GetValueAsObject(
+                    parser_mediator, registry_key, registry_value
+                )
+                if value is not None:
+                    configuration.append(f"{registry_value.name:s}: {value!s}")
 
         if date_time:
             event_data = CCleanerUpdateEventData()

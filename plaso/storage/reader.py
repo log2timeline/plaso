@@ -31,8 +31,11 @@ class StorageReader:
 
     def Close(self):
         """Closes the storage reader."""
-        self._store.Close()
-        self._store = None
+        if self._store:
+            try:
+                self._store.Close()
+            finally:
+                self._store = None
 
     def GetAttributeContainerByIdentifier(self, container_type, identifier):
         """Retrieves a specific type of container with a specific identifier.
@@ -210,6 +213,20 @@ class StorageReader:
               containers.
         """
         return self._store.HasAttributeContainers(container_type)
+
+    # pylint: disable=unused-argument
+    def PrefetchAttributeContainers(self, container_type, identifiers):
+        """Reads specific attribute containers into the read cache.
+
+        Prefetching is an optimization, storage readers that do not support it
+        ignore the request.
+
+        Args:
+          container_type (str): attribute container type.
+          identifiers (list[AttributeContainerIdentifier]): attribute container
+              identifiers.
+        """
+        return
 
     def SetSerializersProfiler(self, serializers_profiler):
         """Sets the serializers profiler.
