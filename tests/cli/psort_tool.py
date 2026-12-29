@@ -66,6 +66,56 @@ class _AttributeOverride:
             delattr(self._target_object, self._attribute_name)
 
 
+class _FailingOutputModule:
+    """Output module whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing output module."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("output close failed")
+
+
+class _FailingReader:
+    """Storage reader whose Close method optionally raises OSError."""
+
+    def __init__(self, fail_close=True):
+        """Initializes a failing storage reader.
+
+        Args:
+          fail_close (Optional[bool]): True if Close should raise OSError.
+        """
+        super().__init__()
+        self._fail_close = fail_close
+        self.close_count = 0
+
+    def Close(self):
+        """Closes the reader or raises OSError."""
+        self.close_count += 1
+        if self._fail_close:
+            raise OSError("reader close failed")
+
+    def GetNumberOfAttributeContainers(self, unused_container_type):
+        """Returns zero containers."""
+        return 0
+
+
+class _InterruptingOutputEngine:
+    """Output engine whose ExportEvents method raises KeyboardInterrupt."""
+
+    def SetStatusUpdateInterval(self, unused_interval):
+        """Accepts status update interval."""
+        return
+
+    def ExportEvents(self, *unused_args, **unused_kwargs):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
 class _FailingStorageFile:
     """Storage file stub whose Open method raises OSError."""
 
@@ -669,6 +719,53 @@ Test argument parser.
         output_manager.OutputManager.DeregisterOutput(TestOutputModuleMissingParameters)
         helpers_manager.ArgumentHelperManager.DeregisterHelper(
             TestOutputModuleArgumentHelper
+        )
+
+    def testCloseAndProcessStorageAbortCleanup(self):
+        """Tests Close and ProcessStorage cleanup when interrupted."""
+        test_tool = psort_tool.PsortTool()
+        output_module = _FailingOutputModule()
+        test_tool._output_module = output_module
+
+        with self.assertRaises(OSError):
+            test_tool.Close()
+        self.assertIsNone(test_tool._output_module)
+        self.assertEqual(output_module.close_count, 1)
+
+        # ProcessStorage closes both reader and output module and preserves
+        # KeyboardInterrupt even if both Close calls raise.
+        test_tool = psort_tool.PsortTool()
+        test_tool._output_format = "dynamic"
+        test_tool._status_view_mode = "none"
+        output_module = _FailingOutputModule()
+        test_tool._output_module = output_module
+        failing_reader = _FailingReader(fail_close=True)
+        readers = iter([_FailingReader(fail_close=False), failing_reader])
+
+        with (
+            _AttributeOverride(
+                test_tool,
+                "_GetStorageReader",
+                lambda: next(readers),
+            ),
+            _AttributeOverride(
+                psort_tool.multi_output_engine,
+                "OutputAndFormattingMultiProcessEngine",
+                _InterruptingOutputEngine,
+            ),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.ProcessStorage()
+
+        self.assertEqual(failing_reader.close_count, 1)
+        self.assertEqual(output_module.close_count, 1)
+        self.assertIsNone(test_tool._output_module)
+        self.assertTrue(
+            any("Unable to close storage reader" in msg for msg in log_context.output)
+        )
+        self.assertTrue(
+            any("Unable to close output module" in msg for msg in log_context.output)
         )
 
 

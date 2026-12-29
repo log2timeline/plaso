@@ -574,6 +574,7 @@ class ExtractionTool(
         storage_writer.AddAttributeContainer(session)
 
         processing_status = None
+        completed = False
 
         try:
             storage_writer.AddAttributeContainer(source_configuration)
@@ -608,10 +609,18 @@ class ExtractionTool(
                     storage_file_path=self._storage_file_path,
                 )
 
+            completed = True
+
         finally:
             session.aborted = getattr(processing_status, "aborted", True)
             session.completion_time = int(time.time() * 1000000)
-            storage_writer.UpdateAttributeContainer(session)
+            if completed:
+                storage_writer.UpdateAttributeContainer(session)
+            else:
+                try:
+                    storage_writer.UpdateAttributeContainer(session)
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(f"Unable to update session with error: {exception!s}")
 
         return processing_status
 
@@ -827,10 +836,11 @@ class ExtractionTool(
         for name, value in processing_settings:
             logger.info(f"Processing setting: {name:s}: {value:s}")
 
-        if not self._quiet_mode:
+        if not self._quiet_mode and processing_settings:
             self._status_view.SetProcessingSettings(processing_settings)
+        else:
+            self._output_writer.Write("\n")
 
-        self._output_writer.Write("\n")
         self._status_view.PrintExtractionStatusHeader(None)
         self._output_writer.Write("Processing started.\n")
 
@@ -855,26 +865,38 @@ class ExtractionTool(
 
         processing_status = None
         number_of_extraction_warnings = 0
+        storage_writer_closed = False
 
         try:
             stored_number_of_extraction_warnings = (
                 storage_writer.GetNumberOfAttributeContainers("extraction_warning")
             )
 
-            try:
-                processing_status = self._ProcessSource(session, storage_writer)
+            processing_status = self._ProcessSource(session, storage_writer)
 
+            number_of_extraction_warnings = (
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning")
+                - stored_number_of_extraction_warnings
+            )
+
+            try:
+                storage_writer.Close()
             finally:
-                number_of_extraction_warnings = (
-                    storage_writer.GetNumberOfAttributeContainers("extraction_warning")
-                    - stored_number_of_extraction_warnings
-                )
+                storage_writer_closed = True
 
         except OSError as exception:
-            raise OSError(f"Unable to write to storage with error: {exception!s}")
+            raise OSError(
+                f"Unable to write to storage with error: {exception!s}"
+            ) from exception
 
         finally:
-            storage_writer.Close()
+            if not storage_writer_closed:
+                try:
+                    storage_writer.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage writer with error: {exception!s}"
+                    )
 
         self._status_view.PrintExtractionSummary(
             processing_status, number_of_extraction_warnings
