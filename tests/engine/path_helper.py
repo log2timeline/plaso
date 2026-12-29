@@ -9,6 +9,7 @@ from dfvfs.path import factory as path_spec_factory
 
 from plaso.containers import artifacts
 from plaso.engine import path_helper
+from plaso.serializer import json_serializer
 
 from tests import test_lib as shared_test_lib
 
@@ -158,6 +159,20 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(paths), 4)
 
+        # Test globstar with a trailing segment and multiple globstars.
+        multi_paths = path_helper.PathHelper.ExpandGlobStars("/etc/**2/conf/**2", "/")
+        self.assertEqual(
+            sorted(multi_paths),
+            sorted(
+                [
+                    "/etc/*/conf/*",
+                    "/etc/*/conf/*/*",
+                    "/etc/*/*/conf/*",
+                    "/etc/*/*/conf/*/*",
+                ]
+            ),
+        )
+
         expected_paths = sorted(
             [
                 "/etc/sysconfig/*",
@@ -228,6 +243,51 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
             "\\Users\\Test2\\Application Data\\Microsoft\\Windows\\Recent",
         ]
         self.assertEqual(sorted(expanded_paths), expected_expanded_paths)
+
+        # Test user accounts read back from storage, which do not preserve the
+        # path segment separator.
+        serializer = json_serializer.JSONAttributeContainerSerializer
+        user_accounts = [
+            serializer.ReadSerializedDict(serializer.WriteSerializedDict(user_account))
+            for user_account in user_accounts
+        ]
+
+        path = "%%users.localappdata%%\\Microsoft\\Windows\\WebCache\\WebCacheV*.dat"
+        expanded_paths = path_helper.PathHelper.ExpandUsersVariablePath(
+            path, "\\", user_accounts
+        )
+
+        expected_expanded_paths = [
+            (
+                "\\Users\\Test1\\AppData\\Local\\Microsoft\\Windows\\WebCache\\"
+                "WebCacheV*.dat"
+            ),
+            (
+                "\\Users\\Test1\\Local Settings\\Application Data\\Microsoft\\"
+                "Windows\\WebCache\\WebCacheV*.dat"
+            ),
+            (
+                "\\Users\\Test2\\AppData\\Local\\Microsoft\\Windows\\WebCache\\"
+                "WebCacheV*.dat"
+            ),
+            (
+                "\\Users\\Test2\\Local Settings\\Application Data\\Microsoft\\"
+                "Windows\\WebCache\\WebCacheV*.dat"
+            ),
+        ]
+        self.assertEqual(sorted(expanded_paths), expected_expanded_paths)
+
+        # Test a POSIX user account read back from storage.
+        user_account_artifact = artifacts.UserAccountArtifact(
+            user_directory="/home/test3", username="test3"
+        )
+        user_account_artifact = serializer.ReadSerializedDict(
+            serializer.WriteSerializedDict(user_account_artifact)
+        )
+        expanded_paths = path_helper.PathHelper.ExpandUsersVariablePath(
+            "%%users.homedir%%/.bashrc", "/", [user_account_artifact]
+        )
+        self.assertEqual(expanded_paths, ["/home/test3/.bashrc"])
 
     def testExpandWindowsPath(self):
         """Tests the ExpandWindowsPath function."""
@@ -518,7 +578,7 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(sanitized_path_segments, expected_sanitized_segments)
 
         # Test with a path segment containing the path separator.
-        path_segments = [f"test{os.path.sep}dir", "file.txt"]
+        path_segments = [f"test{os.path.sep:s}dir", "file.txt"]
         expected_sanitized_segments = ["test_dir", "file.txt"]
         sanitized_path_segments = path_helper.PathHelper.SanitizePathSegments(
             path_segments

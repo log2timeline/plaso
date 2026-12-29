@@ -31,8 +31,11 @@ class StorageReader:
 
     def Close(self):
         """Closes the storage reader."""
-        self._store.Close()
-        self._store = None
+        if self._store:
+            try:
+                self._store.Close()
+            finally:
+                self._store = None
 
     def GetAttributeContainerByIdentifier(self, container_type, identifier):
         """Retrieves a specific type of container with a specific identifier.

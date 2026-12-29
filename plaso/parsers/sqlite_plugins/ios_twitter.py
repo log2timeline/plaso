@@ -1,4 +1,3 @@
-# -*- coding:utf-8 -*-
 """SQLite parser plugin for Twitter on iOS 8+ database files."""
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -16,8 +15,8 @@ class IOSTwitterContactEventData(events.EventData):
           created.
       description (str): description of the profile.
       followers_count (int): number of accounts following the contact.
-      following_count (int): number of accounts the contact is following.
       following (int): 1 if the contact is following the user's account, 0 if not.
+      following_count (int): number of accounts the contact is following.
       location (str): location of the profile.
       modification_time (dfdatetime.DateTimeValues): date and time the contact was
           last modified.
@@ -248,11 +247,15 @@ class IOSTwitterPlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if timestamp is None or isinstance(timestamp, bool):
             return None
 
         # Convert the floating point value to an integer.
-        timestamp = int(timestamp)
+        try:
+            timestamp = int(timestamp)
+        except (OverflowError, TypeError, ValueError):
+            return None
+
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
 
     def _ParseContactRow(self, parser_mediator, query, row, **unused_kwargs):

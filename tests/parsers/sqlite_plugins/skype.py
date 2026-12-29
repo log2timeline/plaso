@@ -4,6 +4,7 @@
 import sqlite3
 import unittest
 
+from plaso.parsers import sqlite as sqlite_parser
 from plaso.parsers.sqlite_plugins import skype
 
 from tests.parsers.sqlite_plugins import test_lib
@@ -135,6 +136,53 @@ class SkypePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseChatAndTransferEdgeCases(self):
+        """Tests ParseChat and ParseFileTransfer with non-string/bad-size columns."""
+        plugin = skype.SkypePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        chat_query = (
+            "SELECT participants, author, dialog_partner, from_displayname, "
+            "timestamp, body_xml, title FROM Messages"
+        )
+        transfer_query = (
+            "SELECT id, parent_id, pk_id, partner_handle, partner_dispname, "
+            "filename, filesize, accepttime, finishtime, starttime FROM Transfers"
+        )
+
+        with sqlite3.connect(":memory:") as connection:
+            connection.row_factory = sqlite3.Row
+            chat_row = connection.execute(
+                "SELECT 123 AS participants, 456 AS author, NULL AS dialog_partner, "
+                "789 AS from_displayname, 1372716737 AS timestamp, "
+                "'hi' AS body_xml, 'chat' AS title"
+            ).fetchone()
+            plugin.ParseChat(parser_mediator, chat_query, chat_row)
+
+            # Non-numeric filesize string and integer filesize.
+            cache = sqlite_parser.SQLiteCache()
+            cache.SetResults("source", {})
+            cache.SetResults("destination", {})
+
+            for file_size in (1024, "not_an_int"):
+                transfer_row = connection.execute(
+                    "SELECT 1 AS id, NULL AS parent_id, NULL AS pk_id, "
+                    "'alice' AS partner_handle, 'Alice' AS partner_dispname, "
+                    "'doc.txt' AS filename, ? AS filesize, NULL AS accepttime, "
+                    "NULL AS finishtime, NULL AS starttime, 2 AS status, "
+                    "'/tmp/doc.txt' AS filepath",
+                    (file_size,),
+                ).fetchone()
+                plugin.ParseFileTransfer(
+                    parser_mediator, transfer_query, transfer_row, cache=cache
+                )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
 
 if __name__ == "__main__":

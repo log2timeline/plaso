@@ -209,9 +209,9 @@ class LogEntry:
       signpost_type (str): signpost type.
       sub_system (str): sub system.
       thread_identifier (int): thread identifier.
+      time_zone_name (str): name of the time zone.
       timestamp (int): number of nanoseconds since January 1, 1970
           00:00:00.000000000.
-      time_zone_name (str): name of the time zone.
       trace_identifier (int): trace identifier.
       ttl (int): Time to live (TTL) value.
     """
@@ -263,6 +263,8 @@ class FormatStringOperator:
       width (str): width.
     """
 
+    _MAXIMUM_FORMAT_WIDTH = 1024
+
     _PYTHON_SPECIFIERS = {
         "@": "s",
         "a": "f",
@@ -305,6 +307,10 @@ class FormatStringOperator:
             flags = self.flags or ""
             precision = self.precision or ""
             width = self.width or ""
+            if width == "*":
+                width = ""
+            elif width.isdigit() and int(width, 10) > self._MAXIMUM_FORMAT_WIDTH:
+                width = str(self._MAXIMUM_FORMAT_WIDTH)
 
             python_specifier = self._PYTHON_SPECIFIERS.get(
                 self.specifier, self.specifier
@@ -326,11 +332,23 @@ class FormatStringOperator:
             elif precision == ".*":
                 precision = ""
 
+            elif (
+                precision.startswith(".")
+                and precision[1:].isdigit()
+                and int(precision[1:], 10) > self._MAXIMUM_FORMAT_WIDTH
+            ):
+                precision = f".{self._MAXIMUM_FORMAT_WIDTH:d}"
+
             if python_specifier in ("d", "o", "x", "X"):
                 flags = flags.replace("-", "<")
 
                 # Prevent: "ValueError: Precision not allowed in integer format
                 # specifier"
+                precision = ""
+
+            elif python_specifier == "c":
+                flags = flags.replace("-", "<")
+                flags = "".join(flag for flag in flags if flag in ("<", ">"))[:1]
                 precision = ""
 
             elif python_specifier == "s":
@@ -339,17 +357,28 @@ class FormatStringOperator:
                 else:
                     flags = flags.replace("-", "<")
 
+                # Strings only accept alignment flags in Python format specs.
+                flags = "".join(flag for flag in flags if flag in ("<", ">"))[:1]
+
                 # Prevent: "%.0s" formatting as an empty string.
                 if precision == ".0":
                     precision = ""
 
+            if python_specifier not in ("c", "s"):
+                flags = flags.replace("-", "<")
+                align = "<" if "<" in flags else (">" if ">" in flags else "")
+                sign = "+" if "+" in flags else (" " if " " in flags else "")
+                alternate = "#" if "#" in flags and python_specifier != "d" else ""
+                zero_pad = "0" if "0" in flags and not align else ""
+                flags = f"{align:s}{sign:s}{alternate:s}{zero_pad:s}"
+
             if self.specifier == "p":
                 self._format_string = (
-                    f"0x{{0:{flags:s}{precision:s}{width:s}{python_specifier:s}}}"
+                    f"0x{{0:{flags:s}{width:s}{precision:s}{python_specifier:s}}}"
                 )
             else:
                 self._format_string = (
-                    f"{{0:{flags:s}{precision:s}{width:s}{python_specifier:s}}}"
+                    f"{{0:{flags:s}{width:s}{precision:s}{python_specifier:s}}}"
                 )
 
         return self._format_string
@@ -1515,6 +1544,9 @@ class OpenDirectoryMembershipDetailsFormatStringDecoder(
         if not data_type_map_name:
             return f"ERROR: unsupported type: 0x{type_indicator:02x}"
 
+        if len(value) < 2:
+            return "<decode: unsupported value>"
+
         data_type_map = self._GetDataTypeMap(data_type_map_name)
 
         membership_details = self._ReadStructureFromByteStream(
@@ -1595,7 +1627,10 @@ class SignedIntegerFormatStringDecoder(BaseFormatStringDecoder):
         else:
             format_string = "{0:d}"
 
-        return format_string.format(integer_value)
+        try:
+            return format_string.format(integer_value)
+        except (OverflowError, ValueError):
+            return "<decode: unsupported value>"
 
 
 class SignpostDescriptionAttributeFormatStringDecoder(BaseFormatStringDecoder):
@@ -1640,7 +1675,10 @@ class SignpostDescriptionAttributeFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("d", "D", "i", "m"):
             if value_size not in (1, 2, 4, 8):
@@ -1653,7 +1691,10 @@ class SignpostDescriptionAttributeFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("@", "s", "S"):
             try:
@@ -1776,7 +1817,10 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("d", "D", "i", "m"):
             if value_size not in (1, 2, 4, 8):
@@ -1789,7 +1833,10 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
             else:
                 format_string = "{0:d}"
 
-            string_value = format_string.format(integer_value)
+            try:
+                string_value = format_string.format(integer_value)
+            except (OverflowError, ValueError):
+                return "<decode: unsupported value>"
 
         elif specifier in ("@", "s", "S"):
             try:
@@ -1825,7 +1872,7 @@ class SignpostTelemetryNumberFormatStringDecoder(BaseFormatStringDecoder):
         )
 
         return (
-            f"__##__signpost.telemetry#____#number{self._number}"
+            f"__##__signpost.telemetry#____#number{self._number:d}"
             f"#_##_#{string_value:s}##__##"
         )
 
@@ -1859,7 +1906,7 @@ class SignpostTelemetryStringFormatStringDecoder(BaseFormatStringDecoder):
             return "<decode: unsupported value>"
 
         return (
-            f"__##__signpost.telemetry#____#string{self._number}"
+            f"__##__signpost.telemetry#____#string{self._number:d}"
             f"#_##_#{string_value:s}##__##"
         )
 
@@ -1970,7 +2017,10 @@ class UnsignedIntegerFormatStringDecoder(BaseFormatStringDecoder):
         else:
             format_string = "{0:d}"
 
-        return format_string.format(integer_value)
+        try:
+            return format_string.format(integer_value)
+        except (OverflowError, ValueError):
+            return "<decode: unsupported value>"
 
 
 class UUIDFormatStringDecoder(BaseFormatStringDecoder):
@@ -1987,6 +2037,9 @@ class UUIDFormatStringDecoder(BaseFormatStringDecoder):
         Returns:
           str: formatted UUID value.
         """
+        if len(value) != 16:
+            return "<decode: unsupported value>"
+
         uuid_value = uuid.UUID(bytes=value)
         return f"{uuid_value!s}".upper()
 
@@ -2027,7 +2080,7 @@ class WindowsNTSecurityIdentifierFormatStringDecoder(
         )
 
         return (
-            f"S-{security_identifier.revision_number}-"
+            f"S-{security_identifier.revision_number:d}-"
             f"{authority:d}-{sub_authorities:s}"
         )
 
@@ -2050,6 +2103,7 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
         if not self._file_object:
             raise OSError("File not opened")
 
+        self._file_object.close()
         self._file_object = None
         self._file_entry = None
 
@@ -2061,6 +2115,7 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
 
         Raises:
           OSError: if the file is already opened.
+          ParseError: if the file object cannot be opened.
         """
         if self._file_object:
             raise OSError("File already opened")
@@ -2068,8 +2123,16 @@ class BaseUnifiedLoggingFile(dtfabric_helper.DtFabricHelper):
         self._file_entry = file_entry
 
         file_object = file_entry.GetFileObject()
+        if not file_object:
+            raise errors.ParseError("Unable to open file object.")
 
-        self.ReadFileObject(file_object)
+        opened = False
+        try:
+            self.ReadFileObject(file_object)
+            opened = True
+        finally:
+            if not opened and file_object:
+                file_object.close()
 
         self._file_object = file_object
 
@@ -2276,7 +2339,9 @@ class DSCFile(BaseUnifiedLoggingFile):
           is_dynamic (bool): dynamic flag.
 
         Returns:
-          ImageValues: image value or None if not available.
+          ImageValues: image values, where only the string is set if the string
+              reference is not within the ranges of the shared-cache strings
+              (DSC) file.
 
         Raises:
           ParseError: if the image values cannot be read.
@@ -2307,10 +2372,7 @@ class DSCFile(BaseUnifiedLoggingFile):
                     text_offset=dsc_range.text_offset,
                 )
 
-        # TODO: if string_reference is invalid use:
-        # "<Invalid shared cache format string offset>"
-
-        return None
+        return ImageValues(string="<Invalid shared cache format string offset>")
 
     def ReadFileObject(self, file_object):
         """Reads a shared-cache strings (dsc) file-like object.
@@ -2346,6 +2408,11 @@ class DSCFile(BaseUnifiedLoggingFile):
         )
 
         for dsc_range in self.ranges:
+            if dsc_range.uuid_index < 0 or dsc_range.uuid_index >= len(self.uuids):
+                raise errors.ParseError(
+                    f"Invalid DSC UUID index: {dsc_range.uuid_index:d}"
+                )
+
             dsc_uuid = self.uuids[dsc_range.uuid_index]
 
             dsc_range.image_identifier = dsc_uuid.image_identifier
@@ -2382,6 +2449,7 @@ class TimesyncDatabaseFile(BaseUnifiedLoggingFile):
         Raises:
           ParseError: if the file cannot be read.
         """
+        file_object.seek(file_offset, os.SEEK_SET)
         signature = file_object.read(2)
 
         if signature == self._BOOT_RECORD_SIGNATURE:
@@ -2422,6 +2490,11 @@ class TimesyncDatabaseFile(BaseUnifiedLoggingFile):
 
         while file_offset < self._file_entry.size:
             record, _ = self._ReadRecord(self._file_object, file_offset)
+            if record.record_size <= 0:
+                raise errors.ParseError(
+                    f"Invalid timesync record size: {record.record_size:d} at offset: "
+                    f"0x{file_offset:08x}"
+                )
             yield record
 
             file_offset += record.record_size
@@ -2615,11 +2688,21 @@ class TraceV3File(BaseUnifiedLoggingFile):
 
         for process_information_entry in catalog.process_information_entries:
             if process_information_entry.main_uuid_index >= 0:
+                if process_information_entry.main_uuid_index >= len(catalog.uuids):
+                    raise errors.ParseError(
+                        f"Invalid main UUID index: "
+                        f"{process_information_entry.main_uuid_index:d}"
+                    )
                 process_information_entry.main_uuid = catalog.uuids[
                     process_information_entry.main_uuid_index
                 ]
 
             if process_information_entry.dsc_uuid_index >= 0:
+                if process_information_entry.dsc_uuid_index >= len(catalog.uuids):
+                    raise errors.ParseError(
+                        f"Invalid DSC UUID index: "
+                        f"{process_information_entry.dsc_uuid_index:d}"
+                    )
                 process_information_entry.dsc_uuid = catalog.uuids[
                     process_information_entry.dsc_uuid_index
                 ]
@@ -2687,6 +2770,38 @@ class TraceV3File(BaseUnifiedLoggingFile):
             string_reference |= large_offset_data << 31
 
         return string_reference, is_dynamic
+
+    def _CalculatePrivateDataRangeOffset(
+        self, private_data_virtual_offset, private_data_range
+    ):
+        """Calculates the offset of the private data range.
+
+        Args:
+          private_data_virtual_offset (int): virtual offset of the private data.
+          private_data_range (tracev3_firehose_tracepoint_data_range): private
+              data range or None if not available.
+
+        Returns:
+          int: offset of the private data range relative to the start of the
+              private data.
+
+        Raises:
+          ParseError: if the private data range offset is before the private
+              data virtual offset.
+        """
+        if private_data_range is None:
+            return 0
+
+        if private_data_virtual_offset > private_data_range.offset:
+            raise errors.ParseError(
+                (
+                    f"Private data range offset: 0x{private_data_range.offset:04x} "
+                    f"is before private data virtual offset: "
+                    f"0x{private_data_virtual_offset:04x}."
+                )
+            )
+
+        return private_data_range.offset - private_data_virtual_offset
 
     def _CalculateProgramCounter(self, tracepoint_data_object, image_text_offset):
         """Calculates the program counter.
@@ -2885,6 +3000,12 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 if load_address_lower <= (
                     uuid_entry.load_address_lower + uuid_entry.size
                 ):
+                    if uuid_entry.uuid_index < 0 or uuid_entry.uuid_index >= len(
+                        self._catalog.uuids
+                    ):
+                        raise errors.ParseError(
+                            f"Invalid catalog UUID index: {uuid_entry.uuid_index:d}"
+                        )
                     strings_file_identifier = self._catalog.uuids[uuid_entry.uuid_index]
 
                     image_text_offset = uuid_entry.load_address_lower | (
@@ -2933,10 +3054,11 @@ class TraceV3File(BaseUnifiedLoggingFile):
                     image_values = dsc_file.GetImageValues(string_reference, is_dynamic)
 
                 if not image_values:
-                    image_values = ImageValues(
-                        identifier=strings_file_identifier,
-                        text_offset=image_text_offset,
-                    )
+                    image_values = ImageValues()
+
+                if image_values.identifier is None:
+                    image_values.identifier = strings_file_identifier
+                    image_values.text_offset = image_text_offset
 
                 large_shared_cache_data = getattr(
                     tracepoint_data_object, "large_shared_cache_data", None
@@ -3256,11 +3378,22 @@ class TraceV3File(BaseUnifiedLoggingFile):
         )
 
         if lz4_block_header.signature == b"bv41":
+            if lz4_block_header.uncompressed_data_size > 64 * 1024 * 1024:
+                raise errors.ParseError(
+                    f"LZ4 uncompressed chunk size: "
+                    f"{lz4_block_header.uncompressed_data_size:d} exceeds maximum."
+                )
+
             end_of_data_offset = 12 + lz4_block_header.compressed_data_size
-            uncompressed_data = lz4.block.decompress(
-                chunk_data[12:end_of_data_offset],
-                uncompressed_size=lz4_block_header.uncompressed_data_size,
-            )
+            try:
+                uncompressed_data = lz4.block.decompress(
+                    chunk_data[12:end_of_data_offset],
+                    uncompressed_size=lz4_block_header.uncompressed_data_size,
+                )
+            except (ValueError, lz4.block.LZ4BlockError) as exception:
+                raise errors.ParseError(
+                    f"Unable to decompress LZ4 chunk with error: {exception!s}"
+                )
 
         elif lz4_block_header.signature == b"bv4-":
             end_of_data_offset = 8 + lz4_block_header.uncompressed_data_size
@@ -3279,7 +3412,7 @@ class TraceV3File(BaseUnifiedLoggingFile):
         data_type_map = self._GetDataTypeMap("tracev3_chunk_header")
 
         data_offset = 0
-        while data_offset < lz4_block_header.uncompressed_data_size:
+        while data_offset < len(uncompressed_data):
             chunkset_chunk_header = self._ReadStructureFromByteStream(
                 uncompressed_data[data_offset:], data_offset, data_type_map
             )
@@ -3360,10 +3493,14 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 backtrace_frame.image_identifier = uuid.UUID(
                     "00000000-0000-0000-0000-000000000000"
                 )
-            else:
+            elif identifier_index < len(backtrace_data.identifiers):
                 backtrace_frame.image_identifier = backtrace_data.identifiers[
                     identifier_index
                 ]
+            else:
+                raise errors.ParseError(
+                    f"Invalid backtrace identifier index: {identifier_index:d}"
+                )
 
             backtrace_frames.append(backtrace_frame)
 
@@ -3509,6 +3646,13 @@ class TraceV3File(BaseUnifiedLoggingFile):
                     f"Unable to retrieve process information entry: {proc_id:s} from "
                     f"catalog"
                 )
+            )
+
+        chunk_data_size = len(chunk_data)
+        if firehose_header.public_data_size > chunk_data_size:
+            raise errors.ParseError(
+                f"Firehose public data size: {firehose_header.public_data_size:d} "
+                f"exceeds chunk data size: {chunk_data_size:d}"
             )
 
         chunk_data_offset = 32
@@ -3724,14 +3868,9 @@ class TraceV3File(BaseUnifiedLoggingFile):
                         private_data_range = getattr(
                             tracepoint_data_object, "private_data_range", None
                         )
-                        if private_data_range is None:
-                            private_data_offset = 0
-                        else:
-                            # TODO: error if private_data_virtual_offset >
-                            # private_data_range.offset
-                            private_data_offset = (
-                                private_data_range.offset - private_data_virtual_offset
-                            )
+                        private_data_offset = self._CalculatePrivateDataRangeOffset(
+                            private_data_virtual_offset, private_data_range
+                        )
 
                         # TODO: calculate item data offset for debugging purposes.
                         values = self._ReadDataItems(
@@ -3842,7 +3981,9 @@ class TraceV3File(BaseUnifiedLoggingFile):
                             name_string_reference,
                             is_dynamic,
                         )
-                        name_string = name_image_values.string
+                        name_string = (
+                            name_image_values.string if name_image_values else None
+                        )
 
                     log_entry.signpost_identifier = getattr(
                         tracepoint_data_object, "signpost_identifier", None
@@ -4106,6 +4247,13 @@ class TraceV3File(BaseUnifiedLoggingFile):
         if not trace.number_of_values:
             return []
 
+        values_data_size = len(values_data)
+        if trace.number_of_values >= values_data_size:
+            raise errors.ParseError(
+                f"Number of trace values: {trace.number_of_values:d} exceeds "
+                f"values data size: {values_data_size:d}"
+            )
+
         values = []
 
         value_data_offset = 0
@@ -4296,12 +4444,17 @@ class TraceV3File(BaseUnifiedLoggingFile):
         event_message = ""
         if statedump_chunk.state_data_type == 0x03:
             library_data = statedump_chunk.library.split(b"\x00", maxsplit=1)[0]
-            library = library_data.decode("utf8")
-
             decoder_type_data = statedump_chunk.decoder_type.split(b"\x00", maxsplit=1)[
                 0
             ]
-            decoder_type = decoder_type_data.decode("utf8")
+            try:
+                library = library_data.decode("utf8")
+                decoder_type = decoder_type_data.decode("utf8")
+            except UnicodeDecodeError as exception:
+                raise errors.ParseError(
+                    f"Unable to decode statedump decoder name as UTF-8 with error: "
+                    f"{exception!s}"
+                )
 
             decoder_name = f"{library:s}:{decoder_type:s}"
             decoder_class = self._FORMAT_STRING_DECODERS.get(decoder_name)
@@ -4372,20 +4525,25 @@ class TraceV3File(BaseUnifiedLoggingFile):
                 continue
 
             timesync_file = self._OpenTimesyncDatabaseFile(sub_file_entry)
+            try:
+                for record in timesync_file.ReadRecords():
+                    record_boot_identifier = getattr(record, "boot_identifier", None)
 
-            for record in timesync_file.ReadRecords():
-                record_boot_identifier = getattr(record, "boot_identifier", None)
+                    if self._timesync_boot_record:
+                        if record_boot_identifier:
+                            break
 
-                if self._timesync_boot_record:
-                    if record_boot_identifier:
-                        break
+                        self._timesync_sync_records.append(record)
 
-                    self._timesync_sync_records.append(record)
-
-                elif record_boot_identifier == boot_identifier:
-                    self._timesync_boot_record = record
+                    elif record_boot_identifier == boot_identifier:
+                        self._timesync_boot_record = record
+            finally:
+                timesync_file.Close()
 
         if self._timesync_boot_record:
+            if not self._timesync_boot_record.timebase_denominator:
+                raise errors.ParseError("Invalid timesync timebase denominator: 0")
+
             self._timesync_timebase = (
                 self._timesync_boot_record.timebase_numerator
                 / self._timesync_boot_record.timebase_denominator
@@ -4431,18 +4589,17 @@ class TraceV3File(BaseUnifiedLoggingFile):
         path_segments = self._file_system.SplitPath(self._file_entry.path_spec.location)
 
         # Remove the filename from the path.
-        path_segments.pop(-1)
-
-        lower_last_path_segment = path_segments[-1].lower()
-        if not lower_last_path_segment.endswith(".logarchive"):
+        if path_segments:
             path_segments.pop(-1)
-            if path_segments:
-                lower_last_path_segment = path_segments[-1].lower()
 
-        if not lower_last_path_segment.endswith(".logarchive"):
+        lower_last_path_segment = path_segments[-1].lower() if path_segments else ""
+        if path_segments and not lower_last_path_segment.endswith(".logarchive"):
             path_segments.pop(-1)
-            if path_segments:
-                lower_last_path_segment = path_segments[-1].lower()
+            lower_last_path_segment = path_segments[-1].lower() if path_segments else ""
+
+        if path_segments and not lower_last_path_segment.endswith(".logarchive"):
+            path_segments.pop(-1)
+            lower_last_path_segment = path_segments[-1].lower() if path_segments else ""
 
         if lower_last_path_segment.endswith(".logarchive"):
             path_segments.append("dsc")
@@ -4513,6 +4670,9 @@ class TraceV3File(BaseUnifiedLoggingFile):
         file_offset += alignment
 
         file_object.seek(file_offset, os.SEEK_SET)
+
+        if not header_chunk.timebase_denominator:
+            raise errors.ParseError("Invalid header timebase denominator: 0")
 
         self._header_timestamp = header_chunk.timestamp * self._NANOSECONDS_PER_SECOND
         self._header_timebase = (
@@ -4787,30 +4947,41 @@ class UnifiedLoggingParser(interface.FileEntryParser):
 
         try:
             for log_entry in tracev3_file.ReadLogEntries():
+                if parser_mediator.abort:
+                    break
+
                 activity_identifier = log_entry.activity_identifier or 0
 
                 event_data = UnifiedLoggingEventData()
                 event_data.activity_identifier = (
                     activity_identifier & tracev3_file.ACTIVITY_IDENTIFIER_BITMASK
                 )
-                event_data.boot_identifier = str(log_entry.boot_identifier).upper()
+                event_data.boot_identifier = (
+                    str(log_entry.boot_identifier).upper()
+                    if log_entry.boot_identifier is not None
+                    else None
+                )
                 event_data.category = log_entry.category
                 event_data.event_message = log_entry.event_message
                 event_data.event_type = log_entry.event_type
                 event_data.message_type = log_entry.message_type
                 event_data.process_identifier = log_entry.process_identifier
-                event_data.process_image_identifier = str(
-                    log_entry.process_image_identifier
-                ).upper()
+                event_data.process_image_identifier = (
+                    str(log_entry.process_image_identifier).upper()
+                    if log_entry.process_image_identifier is not None
+                    else None
+                )
                 event_data.process_image_path = log_entry.process_image_path
                 event_data.recorded_time = dfdatetime_posix_time.PosixTimeInNanoseconds(
                     timestamp=log_entry.timestamp
                 )
                 event_data.signpost_identifier = log_entry.signpost_identifier
                 event_data.signpost_name = log_entry.signpost_name
-                event_data.sender_image_identifier = str(
-                    log_entry.sender_image_identifier
-                ).upper()
+                event_data.sender_image_identifier = (
+                    str(log_entry.sender_image_identifier).upper()
+                    if log_entry.sender_image_identifier is not None
+                    else None
+                )
                 event_data.sender_image_path = log_entry.sender_image_path
                 event_data.subsystem = log_entry.sub_system
                 event_data.thread_identifier = log_entry.thread_identifier
@@ -4818,6 +4989,11 @@ class UnifiedLoggingParser(interface.FileEntryParser):
 
                 parser_mediator.ProduceEventData(event_data)
 
+        except errors.ParseError as exception:
+            parser_mediator.ProduceWarning(
+                f"unable to read log entries from tracev3 file with error: "
+                f"{exception!s}"
+            )
         finally:
             tracev3_file.Close()
 

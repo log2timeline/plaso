@@ -1,8 +1,8 @@
 """The XLSX output module CLI arguments helper."""
 
-from plaso.lib import errors
 from plaso.cli.helpers import interface
 from plaso.cli.helpers import manager
+from plaso.lib import errors
 from plaso.output import xlsx
 
 
