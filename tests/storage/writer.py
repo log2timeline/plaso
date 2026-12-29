@@ -21,6 +21,28 @@ class _FailingCloseStore(fake_store.FakeStore):
         raise OSError("flush failed")
 
 
+class _UpdateCountingStore(fake_store.FakeStore):
+    """Fake store that counts the updates of attribute containers.
+
+    Attributes:
+      number_of_updates (int): number of times an attribute container was updated.
+    """
+
+    def __init__(self):
+        """Initializes a fake store that counts updates."""
+        super().__init__()
+        self.number_of_updates = 0
+
+    def UpdateAttributeContainer(self, container):
+        """Updates an existing attribute container.
+
+        Args:
+          container (AttributeContainer): attribute container.
+        """
+        super().UpdateAttributeContainer(container)
+        self.number_of_updates += 1
+
+
 class StorageWriterTest(test_lib.StorageTestCase):
     """Tests for the storage writer."""
 
@@ -75,7 +97,7 @@ class StorageWriterTest(test_lib.StorageTestCase):
         storage_writer = writer.StorageWriter(
             storage_type=definitions.STORAGE_TYPE_TASK
         )
-        storage_writer._store = fake_store.FakeStore()
+        storage_writer._store = _UpdateCountingStore()
         storage_writer._store.Open()
 
         try:
@@ -124,6 +146,15 @@ class StorageWriterTest(test_lib.StorageTestCase):
                 event.GetIdentifier()
             )
             self.assertEqual(stored_event_tag.labels, ["Label1", "Label2", "Label3"])
+            self.assertEqual(storage_writer._store.number_of_updates, 2)
+
+            # Subset tag must not update the stored event tag.
+            subset_event_tag = events.EventTag()
+            subset_event_tag.SetEventIdentifier(event.GetIdentifier())
+            subset_event_tag.AddLabel("Label2")
+            storage_writer.AddOrUpdateEventTag(subset_event_tag)
+
+            self.assertEqual(storage_writer._store.number_of_updates, 2)
 
         finally:
             storage_writer.Close()
