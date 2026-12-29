@@ -111,7 +111,7 @@ class MacOSDocumentVersionsPlugin(interface.SQLitePlugin):
           dfdatetime.PosixTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, int) or isinstance(timestamp, bool):
             return None
 
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
@@ -130,7 +130,11 @@ class MacOSDocumentVersionsPlugin(interface.SQLitePlugin):
         # version_path = "PerUser/UserID/xx/client_id/version_file"
         # where PerUser and UserID are a real directories.
         version_path = self._GetRowValue(query_hash, row, "version_path")
+        if not isinstance(version_path, str):
+            version_path = ""
         path = self._GetRowValue(query_hash, row, "path")
+        if not isinstance(path, str):
+            path = ""
 
         paths = version_path.split("/")
         if len(paths) < 2 or not paths[1].isdigit():

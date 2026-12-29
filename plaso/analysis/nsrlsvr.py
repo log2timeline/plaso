@@ -20,6 +20,9 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
 
     DEFAULT_LABEL = "nsrl_present"
 
+    _DEFAULT_HASHES_PER_BATCH = 100
+    _DEFAULT_LOOKUP_HASH = "md5"
+
     _RECEIVE_BUFFER_SIZE = 4096
 
     _SOCKET_TIMEOUT = 3
@@ -44,17 +47,22 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
 
         nsrl_socket = self._GetSocket()
         if not nsrl_socket:
-            self.SignalAbort()
             return []
 
         hash_analyses = []
-        for digest in hashes:
-            response = self._QueryHash(nsrl_socket, digest)
-            if response is not None:
-                hash_analysis = hash_tagging.HashAnalysis(digest, response)
-                hash_analyses.append(hash_analysis)
-
-        nsrl_socket.close()
+        try:
+            for digest in hashes:
+                try:
+                    response = self._QueryHash(nsrl_socket, digest)
+                except socket.error:
+                    # Stop reusing the socket after a transport or framing error
+                    # so delayed bytes cannot desynchronize later responses.
+                    break
+                if response is not None:
+                    hash_analysis = hash_tagging.HashAnalysis(digest, response)
+                    hash_analyses.append(hash_analysis)
+        finally:
+            nsrl_socket.close()
 
         logger.debug(f"Closed connection to {self._host:s}:{self._port:d}")
 
@@ -103,31 +111,59 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
           digest (str): hash to look up.
 
         Returns:
-          bool: True if the hash was found, False if not or None on error.
+          bool: True if the hash was found, False if not or None if the digest
+              is invalid.
+
+        Raises:
+          socket.error: if the connection fails or returns an invalid response.
         """
+        if not digest or any(character.isspace() for character in digest):
+            logger.error(f"Invalid digest for nsrlsvr query: {digest!r}.")
+            return None
+
         try:
             query = f"QUERY {digest:s}\n".encode("ascii")
-        except UnicodeDecodeError:
+        except UnicodeEncodeError:
             logger.error(f"Unable to encode digest: {digest!s} to ASCII.")
-            return False
+            return None
 
-        response = None
+        response_chunks = []
+        response_size = 0
 
         try:
             nsrl_socket.sendall(query)
-            response = nsrl_socket.recv(self._RECEIVE_BUFFER_SIZE)
+            while True:
+                chunk = nsrl_socket.recv(self._RECEIVE_BUFFER_SIZE)
+                if not chunk:
+                    break
+                response_chunks.append(chunk)
+                response_size += len(chunk)
+                if b"\n" in chunk:
+                    break
+                if response_size >= self._RECEIVE_BUFFER_SIZE:
+                    raise socket.error(
+                        "Response from nsrlsvr exceeded maximum buffer size."
+                    )
 
         except socket.error as exception:
             logger.error(f"Unable to query nsrlsvr with error: {exception!s}.")
+            raise
 
+        response = b"".join(response_chunks)
         if not response:
-            return False
+            raise socket.error("Empty response from nsrlsvr.")
 
         # Strip end-of-line characters since they can differ per platform on which
         # nsrlsvr is running.
         response = response.strip()
-        # nsrlsvr returns "OK 1" if the has was found or "OK 0" if not.
-        return response == b"OK 1"
+        # nsrlsvr returns "OK 1" if the hash was found or "OK 0" if not.
+        if response == b"OK 1":
+            return True
+        if response == b"OK 0":
+            return False
+
+        logger.error(f"Unexpected nsrlsvr response: {response!r}.")
+        raise socket.error(f"Unexpected nsrlsvr response: {response!r}.")
 
     def SetLabel(self, label):
         """Sets the tagging label.

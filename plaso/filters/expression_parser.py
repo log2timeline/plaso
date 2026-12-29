@@ -68,6 +68,8 @@ class EventFilterExpressionParser:
       @imported_modules (num_symbols = 14 AND symbol.name is "FindWindow")
     """
 
+    _BINARY_OPERATOR_SYNONYMS = {"&&": "and", "||": "or"}
+
     _OPERATORS_WITH_NEGATION = frozenset(["contains", "equals", "inset", "is"])
 
     _STATE_ARGUMENT = "ARGUMENT"
@@ -75,7 +77,6 @@ class EventFilterExpressionParser:
     _STATE_BINARY_OPERATOR = "BINARY"
     _STATE_DATETIME = "DATETIME"
     _STATE_NEGATION_OPERATOR = "CHECKNOT"
-    _STATE_CONTINUE = "CONTINUE"
     _STATE_INITIAL = "INITIAL"
     _STATE_OPERATOR = "OPERATOR"
     _STATE_PATH = "PATH"
@@ -99,7 +100,9 @@ class EventFilterExpressionParser:
         Token(_STATE_STRING_SINGLE_QUOTE, r"[^\\\']+", "_StringExpand", None),
         # Date and time definition
         Token(_STATE_DATETIME, r"\)", "_PopState,_AddArgumentDateTime", None),
-        Token(_STATE_DATETIME, r"(\d+)", "_SetDateTimeDecimalInteger", _STATE_DATETIME),
+        Token(
+            _STATE_DATETIME, r"(-?\d+)", "_SetDateTimeDecimalInteger", _STATE_DATETIME
+        ),
         Token(
             _STATE_DATETIME, '"', "_PushState,_StringStart", _STATE_STRING_DOUBLE_QUOTE
         ),
@@ -120,7 +123,10 @@ class EventFilterExpressionParser:
         Token(_STATE_NEGATION_OPERATOR, r"\s+", None, None),
         Token(_STATE_NEGATION_OPERATOR, r"([^not])", "_PushBack", _STATE_ARGUMENT),
         Token(
-            _STATE_ARGUMENT, r"(\d+\.\d+)", "_AddArgumentFloatingPoint", _STATE_ARGUMENT
+            _STATE_ARGUMENT,
+            r"(-?\d+\.\d+)",
+            "_AddArgumentFloatingPoint",
+            _STATE_ARGUMENT,
         ),
         Token(
             _STATE_ARGUMENT,
@@ -128,7 +134,9 @@ class EventFilterExpressionParser:
             "_AddArgumentHexadecimalInteger",
             _STATE_ARGUMENT,
         ),
-        Token(_STATE_ARGUMENT, r"(\d+)", "_AddArgumentDecimalInteger", _STATE_ARGUMENT),
+        Token(
+            _STATE_ARGUMENT, r"(-?\d+)", "_AddArgumentDecimalInteger", _STATE_ARGUMENT
+        ),
         Token(
             _STATE_ARGUMENT, '"', "_PushState,_StringStart", _STATE_STRING_DOUBLE_QUOTE
         ),
@@ -136,7 +144,7 @@ class EventFilterExpressionParser:
             _STATE_ARGUMENT, "'", "_PushState,_StringStart", _STATE_STRING_SINGLE_QUOTE
         ),
         Token(_STATE_ARGUMENT, r"DATETIME\(", "_PushState", _STATE_DATETIME),
-        Token(_STATE_ARGUMENT, r"PATH\(", "_PushState", _STATE_PATH),
+        Token(_STATE_ARGUMENT, r"PATH\(", "_PushState,_ResetString", _STATE_PATH),
         # When the last parameter from arg_list has been pushed
         # State where binary operators are supported (AND, OR)
         Token(
@@ -159,8 +167,6 @@ class EventFilterExpressionParser:
         self._buffer = ""
         self._datetime_value = None
         self._current_expression = None
-        self._error = 0
-        self._flags = 0
         self._have_negate_keyword = False
         self._processed_buffer = ""
         self._stack = []
@@ -311,8 +317,15 @@ class EventFilterExpressionParser:
         Returns:
           str: state or None if the argument could not be added to the current
               expression.
+
+        Raises:
+          ParseError: if the path argument is missing.
         """
+        if self._string is None:
+            raise errors.ParseError("Missing path argument.")
+
         value = artifacts.PathArtifact(path=self._string)
+        self._string = None
         return self._AddArgument(value)
 
     def _AddBinaryOperator(self, string=None, **unused_kwargs):
@@ -355,33 +368,40 @@ class EventFilterExpressionParser:
 
         return None
 
-    def _CombineBinaryExpressions(self, operator):
-        """Combines the binary expressions on the stack.
+    @classmethod
+    def _CombineBinaryExpressionsInList(cls, stack, operator):
+        """Combines binary expressions for a specific operator in a token list.
 
         Args:
+          stack (list[object]): stack of expressions and operators to reduce
+              in place.
           operator (str): operator, such as "and" or "or".
         """
         operator_lower = operator.lower()
 
         item_index = 1
-        number_of_items = len(self._stack) - 1
+        number_of_items = len(stack) - 1
         while item_index < number_of_items:
-            item = self._stack[item_index]
-            if (
-                isinstance(item, expressions.BinaryExpression)
-                and item.operator.lower() == operator_lower
-                and not item.args
-            ):
-                previous_item = self._stack[item_index - 1]
-                next_item = self._stack[item_index + 1]
+            item = stack[item_index]
+            if isinstance(item, expressions.BinaryExpression):
+                item_operator = item.operator.lower()
+                item_operator = cls._BINARY_OPERATOR_SYNONYMS.get(
+                    item_operator, item_operator
+                )
+            else:
+                item_operator = None
+
+            if item_operator == operator_lower and not item.args:
+                previous_item = stack[item_index - 1]
+                next_item = stack[item_index + 1]
 
                 if isinstance(previous_item, expressions.Expression) and isinstance(
                     next_item, expressions.Expression
                 ):
                     item.AddOperands(previous_item, next_item)
 
-                    self._stack.pop(item_index + 1)
-                    self._stack.pop(item_index - 1)
+                    stack.pop(item_index + 1)
+                    stack.pop(item_index - 1)
 
                     item_index -= 2
                     number_of_items -= 2
@@ -390,29 +410,13 @@ class EventFilterExpressionParser:
             if item_index == 0:
                 item_index += 1
 
-    def _CombineParenthesis(self):
-        """Combines parenthesis (braces) expressions on the stack."""
-        item_index = 1
-        number_of_items = len(self._stack) - 1
-        while item_index < number_of_items:
-            item = self._stack[item_index]
-            previous_item = self._stack[item_index - 1]
-            next_item = self._stack[item_index + 1]
+    def _CombineBinaryExpressions(self, operator):
+        """Combines the binary expressions on the stack.
 
-            if (
-                previous_item == "("
-                and next_item == ")"
-                and isinstance(item, expressions.Expression)
-            ):
-                self._stack.pop(item_index + 1)
-                self._stack.pop(item_index - 1)
-
-                item_index -= 2
-                number_of_items -= 2
-
-            item_index += 1
-            if item_index == 0:
-                item_index += 1
+        Args:
+          operator (str): operator, such as "and" or "or".
+        """
+        self._CombineBinaryExpressionsInList(self._stack, operator)
 
     def _GetNextToken(self):
         """Determines the next parser token based on the expression.
@@ -446,10 +450,7 @@ class EventFilterExpressionParser:
             for action in token.actions:
                 callback = getattr(self, action, self._NoOperation)
 
-                # Allow a callback to skip other callbacks.
                 possible_next_state = callback(string=match.group(0), match=match)
-                if possible_next_state == self._STATE_CONTINUE:
-                    continue
 
                 # Override the state from the Token
                 if possible_next_state:
@@ -573,20 +574,39 @@ class EventFilterExpressionParser:
                 f"{self._processed_buffer:s} <---> {self._buffer:s}"
             )
 
-        number_of_items = len(self._stack)
-        while number_of_items > 1:
-            # Precedence order
-            self._CombineParenthesis()
-            self._CombineBinaryExpressions("and")
-            self._CombineBinaryExpressions("or")
+        while True:
+            # Reduce innermost parenthesized sub-expressions first so operator
+            # precedence inside parentheses is respected before outer operators.
+            open_index = None
+            close_index = None
+            for index, item in enumerate(self._stack):
+                if item == "(":
+                    open_index = index
+                elif item == ")" and open_index is not None:
+                    close_index = index
+                    break
 
-            # No change
-            if len(self._stack) == number_of_items:
+            if open_index is None or close_index is None:
                 break
 
-            number_of_items = len(self._stack)
+            inner_stack = self._stack[open_index + 1 : close_index]
+            self._CombineBinaryExpressionsInList(inner_stack, "and")
+            self._CombineBinaryExpressionsInList(inner_stack, "or")
 
-        if number_of_items != 1:
+            if len(inner_stack) != 1 or not isinstance(
+                inner_stack[0], expressions.Expression
+            ):
+                break
+
+            self._stack[open_index : close_index + 1] = inner_stack
+
+        self._CombineBinaryExpressions("and")
+        self._CombineBinaryExpressions("or")
+
+        number_of_items = len(self._stack)
+        if number_of_items != 1 or not isinstance(
+            self._stack[0], expressions.Expression
+        ):
             number_of_bytes = len(self._processed_buffer)
             raise errors.ParseError(
                 f"Unsupported event filter expression at position "
@@ -600,8 +620,7 @@ class EventFilterExpressionParser:
         """Resets the parser."""
         self._buffer = ""
         self._current_expression = expressions.EventExpression()
-        self._error = 0
-        self._flags = 0
+        self._datetime_value = None
         self._have_negate_keyword = False
         self._processed_buffer = ""
         self._stack = []
@@ -661,12 +680,12 @@ class EventFilterExpressionParser:
         Returns:
           str: next state, which is None.
         """
-        logger.debug(f"Storing operator {repr(string)!s}")
+        logger.debug(f"Storing operator {string!r}")
         self._current_expression.SetOperator(string)
 
         return None
 
-    def _StringEscape(self, string="", match="", **unused_kwargs):
+    def _StringEscape(self, match="", string="", **unused_kwargs):
         """Escapes backslashes found inside an expression string.
 
         Backslashes followed by anything other than [\\'"rnbt.ws] will raise
@@ -675,9 +694,9 @@ class EventFilterExpressionParser:
         Note that this function is used as a callback by _GetNextToken.
 
         Args:
-          string (Optional[str]): expression string.
           match (Optional[re.MatchObject]): the regular expression match object,
               where match.group(1) contains the escaped code.
+          string (Optional[str]): expression string.
 
         Returns:
           str: next state, which is None.
@@ -730,6 +749,18 @@ class EventFilterExpressionParser:
 
         return None
 
+    def _ResetString(self, **unused_kwargs):
+        """Resets the internal string buffer.
+
+        Note that this function is used as a callback by _GetNextToken.
+
+        Returns:
+          str: next state, which is None.
+        """
+        self._string = None
+
+        return None
+
     def _StringStart(self, **unused_kwargs):
         """Initializes parsing a string.
 
@@ -754,13 +785,13 @@ class EventFilterExpressionParser:
           ParseError: if the string is not hex escaped.
         """
         logger.debug(f"HexEscape matched {string:s}.")
-        hex_string = match.group(1)
+        hex_value = match.group(1)
         try:
-            hex_string = binascii.unhexlify(hex_string)
+            hex_string = binascii.unhexlify(hex_value)
             hex_string = hex_string.decode("utf-8")
             self._string += hex_string
         except (TypeError, ValueError):
-            raise errors.ParseError(f"Invalid hex escape {match.group(1):s}.")
+            raise errors.ParseError(f"Invalid hex escape {hex_value:s}.")
 
         return None
 

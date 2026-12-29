@@ -70,7 +70,7 @@ class IMessagePlugin(interface.SQLitePlugin):
             "SELECT message.date, message.ROWID, handle.id AS imessage_id, "
             "message.is_read AS read_receipt, message.is_from_me AS message_type, "
             "message.service, attachment.filename AS attachment_location, "
-            "message.text FROM message JOIN handle "
+            "message.text FROM message LEFT OUTER JOIN handle "
             "ON handle.ROWID = message.handle_id "
             "LEFT OUTER JOIN message_attachment_join AS maj "
             "ON message.ROWID = maj.message_id LEFT OUTER JOIN attachment "
@@ -96,13 +96,17 @@ class IMessagePlugin(interface.SQLitePlugin):
           int: client version or None if the client version cannot be determined.
         """
         cache_results = cache.GetResults("client_version")
-        if not cache_results:
+        if cache_results is None:
             query_result = database.Query(self._CLIENT_VERSION_QUERY)
 
             cache.CacheQueryResults(query_result, "client_version", "key", ("value",))
-            cache_results = cache.GetResults("client_version")
+            cache_results = cache.GetResults("client_version") or {}
 
-        client_version = cache_results.get("_ClientVersion", [])[0]
+        client_version_values = cache_results.get("_ClientVersion")
+        if not client_version_values:
+            return None
+
+        client_version = client_version_values[0]
 
         if isinstance(client_version, str):
             try:
@@ -126,7 +130,7 @@ class IMessagePlugin(interface.SQLitePlugin):
           dfdatetime.CocoaTime: date and time value or None if not available.
         """
         timestamp = self._GetRowValue(query_hash, row, value_name)
-        if timestamp is None:
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
             return None
 
         precision = dfdatetime_definitions.PRECISION_1_SECOND

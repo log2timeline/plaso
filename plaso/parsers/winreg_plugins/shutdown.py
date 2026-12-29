@@ -1,12 +1,6 @@
 """Windows Registry plugin for parsing the last shutdown time of a system."""
 
-import os
-
-from dfdatetime import filetime as dfdatetime_filetime
-from dfdatetime import semantic_time as dfdatetime_semantic_time
-
 from plaso.containers import events
-from plaso.lib import dtfabric_helper
 from plaso.lib import errors
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
@@ -32,9 +26,7 @@ class ShutdownWindowsRegistryEventData(events.EventData):
         self.value_name = None
 
 
-class ShutdownWindowsRegistryPlugin(
-    interface.WindowsRegistryPlugin, dtfabric_helper.DtFabricHelper
-):
+class ShutdownWindowsRegistryPlugin(interface.WindowsRegistryPlugin):
     """Windows Registry plugin for parsing the last shutdown time of a system."""
 
     NAME = "windows_shutdown"
@@ -47,38 +39,6 @@ class ShutdownWindowsRegistryPlugin(
             )
         ]
     )
-
-    _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "filetime.yaml")
-
-    def _ParseFiletime(self, byte_stream):
-        """Parses a FILETIME date and time value from a byte stream.
-
-        Args:
-          byte_stream (bytes): byte stream.
-
-        Returns:
-          dfdatetime.DateTimeValues: a FILETIME date and time values or a semantic
-              date and time values if the FILETIME date and time value is not set.
-
-        Raises:
-          ParseError: if the FILETIME could not be parsed.
-        """
-        filetime_map = self._GetDataTypeMap("filetime")
-
-        try:
-            filetime = self._ReadStructureFromByteStream(byte_stream, 0, filetime_map)
-        except (ValueError, errors.ParseError) as exception:
-            raise errors.ParseError(
-                f"Unable to parse FILETIME value with error: {exception!s}"
-            )
-
-        if filetime == 0:
-            return dfdatetime_semantic_time.NotSet()
-
-        try:
-            return dfdatetime_filetime.Filetime(timestamp=filetime)
-        except ValueError:
-            raise errors.ParseError(f"Invalid FILETIME value: 0x{filetime:08x}")
 
     def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
         """Extracts events from a ShutdownTime Windows Registry value.
@@ -93,13 +53,20 @@ class ShutdownWindowsRegistryPlugin(
             corrupted = False
             date_time = None
 
-            try:
-                date_time = self._ParseFiletime(shutdown_value.data)
-            except errors.ParseError as exception:
-                parser_mediator.ProduceWarning(
-                    f"unable to determine shutdown timestamp with error: {exception!s}"
-                )
+            value_data = self._GetValueData(
+                parser_mediator, registry_key, shutdown_value
+            )
+            if value_data is None:
                 corrupted = True
+            else:
+                try:
+                    date_time = self._ParseFiletime(value_data)
+                except errors.ParseError as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to determine shutdown timestamp with error: "
+                        f"{exception!s}"
+                    )
+                    corrupted = True
 
             event_data = ShutdownWindowsRegistryEventData()
             event_data.key_path = registry_key.path

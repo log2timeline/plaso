@@ -7,7 +7,6 @@ Also see:
 import os
 
 import pefile
-
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfvfs.helpers import data_slice as dfvfs_data_slice
 from dtfabric.runtime import data_maps as dtfabric_data_maps
@@ -16,8 +15,8 @@ from plaso.containers import artifacts
 from plaso.containers import events
 from plaso.helpers.windows import languages
 from plaso.helpers.windows import resource_files
-from plaso.lib import errors
 from plaso.lib import dtfabric_helper
+from plaso.lib import errors
 from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import manager
@@ -189,16 +188,17 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
             corrupted = False
 
-            dll_name = getattr(table_entry, "dll", "")
-            try:
-                dll_name = dll_name.decode("ascii")
-            except UnicodeDecodeError:
-                parser_mediator.ProduceWarning(
-                    "unable to decode delay import table DLL name as ASCII. "
-                    "Unsupported code points are escaped."
-                )
-                dll_name = dll_name.decode("ascii", errors="backslashreplace")
-                corrupted = True
+            dll_name = getattr(table_entry, "dll", None) or b""
+            if isinstance(dll_name, bytes):
+                try:
+                    dll_name = dll_name.decode("ascii")
+                except UnicodeDecodeError:
+                    parser_mediator.ProduceWarning(
+                        "unable to decode delay import table DLL name as ASCII. "
+                        "Unsupported code points are escaped."
+                    )
+                    dll_name = dll_name.decode("ascii", errors="backslashreplace")
+                    corrupted = True
 
             event_data = PEDLLImportEventData()
             event_data.delayed_import = True
@@ -227,16 +227,17 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
         corrupted = False
 
-        dll_name = getattr(export_table, "name", "")
-        try:
-            dll_name = dll_name.decode("ascii")
-        except UnicodeDecodeError:
-            parser_mediator.ProduceWarning(
-                "unable to decode export table DLL name as ASCII. Unsupported code "
-                "points are escaped."
-            )
-            dll_name = dll_name.decode("ascii", errors="backslashreplace")
-            corrupted = True
+        dll_name = getattr(export_table, "name", None) or b""
+        if isinstance(dll_name, bytes):
+            try:
+                dll_name = dll_name.decode("ascii")
+            except UnicodeDecodeError:
+                parser_mediator.ProduceWarning(
+                    "unable to decode export table DLL name as ASCII. Unsupported code "
+                    "points are escaped."
+                )
+                dll_name = dll_name.decode("ascii", errors="backslashreplace")
+                corrupted = True
 
         event_data.export_dll_name = dll_name or None
 
@@ -266,16 +267,17 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
             corrupted = False
 
-            dll_name = getattr(table_entry, "dll", "")
-            try:
-                dll_name = dll_name.decode("ascii")
-            except UnicodeDecodeError:
-                parser_mediator.ProduceWarning(
-                    "unable to decode import table DLL name as ASCII. Unsupported code "
-                    "points are escaped."
-                )
-                dll_name = dll_name.decode("ascii", errors="backslashreplace")
-                corrupted = True
+            dll_name = getattr(table_entry, "dll", None) or b""
+            if isinstance(dll_name, bytes):
+                try:
+                    dll_name = dll_name.decode("ascii")
+                except UnicodeDecodeError:
+                    parser_mediator.ProduceWarning(
+                        "unable to decode import table DLL name as ASCII. "
+                        "Unsupported code points are escaped."
+                    )
+                    dll_name = dll_name.decode("ascii", errors="backslashreplace")
+                    corrupted = True
 
             event_data = PEDLLImportEventData()
             event_data.delayed_import = False
@@ -306,7 +308,9 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             else:
                 resource_name = None
 
-            timestamp = getattr(resource.directory, "TimeDateStamp", None)
+            resource_directory = getattr(resource, "directory", None)
+            resource_struct = getattr(resource_directory, "struct", None)
+            timestamp = getattr(resource_struct, "TimeDateStamp", None)
             if timestamp:
                 event_data = PEResourceEventData()
                 event_data.identifier = resource.id
@@ -404,6 +408,12 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             message_identifier = message_table_entry.first_message_identifier
             string_offset = message_table_entry.first_string_offset
             while message_identifier <= message_table_entry.last_message_identifier:
+                if string_offset >= len(data):
+                    raise errors.ParseError(
+                        f"Message table string offset: {string_offset:d} out of bounds "
+                        f"for message: 0x{message_identifier:08x}"
+                    )
+
                 try:
                     message_table_string = self._ReadStructureFromByteStream(
                         data[string_offset:], string_offset, message_table_string_map
@@ -415,6 +425,13 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                         f"error: {exception!s}"
                     )
 
+                if message_table_string.data_size < 4:
+                    raise errors.ParseError(
+                        f"Invalid message table string size: "
+                        f"{message_table_string.data_size:d} at offset: "
+                        f"{string_offset:d}"
+                    )
+
                 if message_table_string.flags & 0x01:
                     string_encoding = "utf-16-le"
                 else:
@@ -422,7 +439,7 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
 
                 try:
                     string = message_table_string.data.decode(string_encoding)
-                except UnicodeDecodeError:
+                except UnicodeDecodeError as exception:
                     raise errors.ParseError(
                         f"Unable to decode {string_encoding:s} encoded message table "
                         f"string: 0x{message_identifier:08x} at offset: "
@@ -459,19 +476,21 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
               file.
           message_table_resource (pefile.ResourceDirEntryData): message table resource.
         """
-        if (
-            not message_table_resource
-            or not message_table_resource.directory
-            or not message_table_resource.directory.entries
-            or not message_table_resource.directory.entries[0].directory
-        ):
+        resource_directory = getattr(message_table_resource, "directory", None)
+        resource_entries = getattr(resource_directory, "entries", None)
+        sub_directory = (
+            getattr(resource_entries[0], "directory", None)
+            if resource_entries
+            else None
+        )
+        if not sub_directory or not getattr(sub_directory, "entries", None):
             return
 
         message_file_identifier = message_file.GetIdentifier()
 
         desired_language_tag = parser_mediator.GetLanguageTag().lower()
 
-        for entry in message_table_resource.directory.entries[0].directory.entries:
+        for entry in sub_directory.entries:
             language_tag = languages.WindowsLanguageHelper.GetLanguageTagForLCID(
                 entry.id
             )
@@ -486,11 +505,30 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             parser_mediator.AddWindowsEventLogMessageTable(message_table)
 
             # TODO: use file offset?
+            if not getattr(entry, "data", None) or not getattr(
+                entry.data, "struct", None
+            ):
+                continue
+
             offset = getattr(entry.data.struct, "OffsetToData", None)
             size = getattr(entry.data.struct, "Size", None)
-            data = pefile_object.get_memory_mapped_image()[offset : offset + size]
+            if offset is None or size is None:
+                continue
 
-            self._ParseMessageTable(parser_mediator, message_table, data)
+            try:
+                data = pefile_object.get_data(offset, size)
+            except pefile.PEFormatError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to read message table data with error: {exception!s}"
+                )
+                continue
+
+            try:
+                self._ParseMessageTable(parser_mediator, message_table, data)
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse message table with error: {exception!s}"
+                )
 
     def _ParseWevtTemplate(self, parser_mediator, message_file, data):
         """Parses a WEVT_TEMPLATE.
@@ -578,17 +616,19 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         Raises:
           ParseError: when the message table cannot be parsed.
         """
-        if (
-            not wevt_template_resource
-            or not wevt_template_resource.directory
-            or not wevt_template_resource.directory.entries
-            or not wevt_template_resource.directory.entries[0].directory
-        ):
+        resource_directory = getattr(wevt_template_resource, "directory", None)
+        resource_entries = getattr(resource_directory, "entries", None)
+        sub_directory = (
+            getattr(resource_entries[0], "directory", None)
+            if resource_entries
+            else None
+        )
+        if not sub_directory or not getattr(sub_directory, "entries", None):
             return
 
         desired_language_tag = parser_mediator.GetLanguageTag().lower()
 
-        for entry in wevt_template_resource.directory.entries[0].directory.entries:
+        for entry in sub_directory.entries:
             language_tag = languages.WindowsLanguageHelper.GetLanguageTagForLCID(
                 entry.id
             )
@@ -597,11 +637,30 @@ class PEParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                 continue
 
             # TODO: use file offset?
+            if not getattr(entry, "data", None) or not getattr(
+                entry.data, "struct", None
+            ):
+                continue
+
             offset = getattr(entry.data.struct, "OffsetToData", None)
             size = getattr(entry.data.struct, "Size", None)
-            data = pefile_object.get_memory_mapped_image()[offset : offset + size]
+            if offset is None or size is None:
+                continue
 
-            self._ParseWevtTemplate(parser_mediator, message_file, data)
+            try:
+                data = pefile_object.get_data(offset, size)
+            except pefile.PEFormatError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to read WEVT_TEMPLATE data with error: {exception!s}"
+                )
+                continue
+
+            try:
+                self._ParseWevtTemplate(parser_mediator, message_file, data)
+            except errors.ParseError as exception:
+                parser_mediator.ProduceWarning(
+                    f"unable to parse WEVT_TEMPLATE with error: {exception!s}"
+                )
 
     @classmethod
     def GetFormatSpecification(cls):
