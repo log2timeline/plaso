@@ -228,21 +228,26 @@ class ImageExportScriptTest(shared_test_lib.BaseTestCase):
     def testMainProcessSourceExceptions(self):
         """Tests Main handling exceptions raised by ProcessSource."""
         exception_cases = [
-            (BrokenPipeError(), 0, False),
-            (KeyboardInterrupt(), 1, True),
-            (errors.UserAbort(), 1, True),
-            (errors.BadConfigOption("bad config"), 1, True),
-            (errors.SourceScannerError("scan error"), 1, True),
+            (BrokenPipeError(), 0, None),
+            (KeyboardInterrupt(), 1, "Aborted by user."),
+            (errors.UserAbort(), 1, "Aborted by user."),
+            (errors.BadConfigOption("bad config"), 1, "bad config"),
+            (
+                errors.SourceScannerError("scan error"),
+                1,
+                "Unable to scan for a supported file system with error: scan error",
+            ),
         ]
 
-        for exception, expected_code, expect_warning in exception_cases:
+        for exception, expected_code, expected_warning in exception_cases:
             test_tool = TestImageExportTool()
             test_tool.process_source_exception = exception
 
-            if expect_warning:
+            if expected_warning:
                 with self.assertLogs(level="WARNING") as log_context:
                     exit_code = self._RunMain(test_tool)
                 self.assertEqual(len(log_context.records), 1)
+                self.assertEqual(log_context.records[0].getMessage(), expected_warning)
             else:
                 with self.assertNoLogs(level="WARNING"):
                     exit_code = self._RunMain(test_tool)

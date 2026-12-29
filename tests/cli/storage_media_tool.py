@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the storage media tool object."""
 
+import errno
 import io
 import os
 import sys
@@ -1644,12 +1645,18 @@ Test argument parser.
         test_file_path = self._GetTestFilePath(["image-split.E01"])
         self._SkipIfPathNotExists(test_file_path)
 
+        test_segment_file_path = self._GetTestFilePath(["image-split.E02"])
+        self._SkipIfPathNotExists(test_segment_file_path)
+
+        test_image_path = self._GetTestFilePath(["image.E01"])
+        self._SkipIfPathNotExists(test_image_path)
+
         options = test_lib.TestOptions()
         options.partitions = "all"
 
         # Scan another EWF image first so that the modules needed to scan
         # the source are imported before the limit is lowered.
-        options.source = self._GetTestFilePath(["image.E01"])
+        options.source = test_image_path
 
         test_tool = storage_media_tool.StorageMediaTool()
         test_tool._unattended_mode = True
@@ -1663,23 +1670,21 @@ Test argument parser.
         test_tool._ParseStorageMediaOptions(options)
 
         soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_NOFILE)
-        self.addCleanup(
-            resource.setrlimit, resource.RLIMIT_NOFILE, (soft_limit, hard_limit)
-        )
 
-        # Lower the limit to the lowest available file descriptor so that
-        # opening the next file fails.
+        # Lower the limit so that one file can be opened, which is sufficient to
+        # detect the format of the first segment file but not to open the second.
         file_descriptor = os.open(os.devnull, os.O_RDONLY)
         os.close(file_descriptor)
 
-        resource.setrlimit(resource.RLIMIT_NOFILE, (file_descriptor, hard_limit))
-
-        with self.assertRaises(errors.SourceScannerError) as exception_context:
-            test_tool.ScanSource(test_tool._source_path)
-
-        resource.setrlimit(resource.RLIMIT_NOFILE, (soft_limit, hard_limit))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (file_descriptor + 1, hard_limit))
+        try:
+            with self.assertRaises(errors.SourceScannerError) as exception_context:
+                test_tool.ScanSource(test_tool._source_path)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft_limit, hard_limit))
 
         error_message = f"{exception_context.exception!s}"
+        self.assertIn("image-split.E02", error_message)
         self.assertIn("ran out of open file handles", error_message)
         self.assertIn('"ulimit -n"', error_message)
 
@@ -1885,6 +1890,32 @@ Test argument parser.
             called_options.scan_mode, called_options.SCAN_MODE_SNAPSHOTS_ONLY
         )
         self.assertEqual(called_options.snapshots, ["none"])
+
+    def testScanSourceWithScannerError(self):
+        """Tests the ScanSource function with a scanner error."""
+        test_tool = storage_media_tool.StorageMediaTool()
+        scanner_error_message = os.strerror(errno.EMFILE)
+
+        def _GetBasePathSpecs(unused_self, unused_source_path, options=None):
+            raise dfvfs_errors.ScannerError(scanner_error_message)
+
+        with _AttributeOverride(
+            storage_media_tool.StorageMediaToolVolumeScanner,
+            "GetBasePathSpecs",
+            _GetBasePathSpecs,
+        ):
+            with self.assertRaisesRegex(
+                errors.SourceScannerError, "ran out of open file handles"
+            ):
+                test_tool.ScanSource("test.raw")
+
+            # Test with another scanner error.
+            scanner_error_message = "Unsupported source"
+
+            with self.assertRaisesRegex(
+                errors.SourceScannerError, "^Unsupported source$"
+            ):
+                test_tool.ScanSource("test.raw")
 
 
 if __name__ == "__main__":
