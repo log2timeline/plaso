@@ -225,7 +225,7 @@ class LinuxGroupParserTest(test_lib.ParserTestCase):
             self._ParseData(b"Start-Date: 2019-07-10  16:38:08\n")
 
         # Check a file with white space before, in and after the values.
-        for data in (b"  root:x:0:\n", b"ro ot:x:0:\n", b"adm:x:4:syslog,alice \n"):
+        for data in (b"  root:x:0:\n", b"a b:x:0:\n", b"adm:x:4:syslog,alice \n"):
             with self.assertRaises(errors.WrongParser):
                 self._ParseData(data)
 
