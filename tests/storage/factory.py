@@ -2,6 +2,8 @@
 """Tests for the storage factory."""
 
 import os
+import shutil
+import sqlite3
 import unittest
 
 try:
@@ -49,6 +51,26 @@ class StorageFactoryTest(test_lib.StorageTestCase):
             "/nonexistent/storage.plaso"
         )
         self.assertIsNone(storage_reader)
+
+        # Test with a storage file that has supported metadata but cannot be opened.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_file_path = os.path.join(temp_directory, "storage.plaso")
+            shutil.copyfile(test_file_path, storage_file_path)
+
+            connection = sqlite3.connect(storage_file_path)
+            try:
+                connection.execute("DROP TABLE event")
+                connection.execute(
+                    "CREATE TABLE event (_identifier INTEGER PRIMARY KEY) WITHOUT ROWID"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            storage_reader = factory.StorageFactory.CreateStorageReaderForFile(
+                storage_file_path
+            )
+            self.assertIsNone(storage_reader)
 
     def testCreateStorageWriter(self):
         """Tests the CreateStorageWriter function."""

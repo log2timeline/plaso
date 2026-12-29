@@ -1,7 +1,6 @@
 """The psort CLI tool."""
 
 import argparse
-import os
 
 # The following import makes sure the filters are registered.
 from plaso import filters  # pylint: disable=unused-import
@@ -19,7 +18,6 @@ from plaso.containers import reports
 from plaso.engine import configurations
 from plaso.engine import engine
 from plaso.helpers import language_tags
-from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.lib import loggers
 from plaso.multi_process import output_engine as multi_output_engine
@@ -67,55 +65,6 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         self.list_language_tags = False
         self.list_output_modules = False
         self.list_profilers = False
-
-    def _CheckStorageFile(self, storage_file_path, check_readable_only=False):
-        """Checks if the storage file is valid.
-
-        Args:
-          storage_file_path (str): path of the storage file.
-          check_readable_only (Optional[bool]): whether the storage file should only be
-              checked to see if it can be read. If False, the store will be checked to
-              see if it can be read and written to.
-
-        Raises:
-          BadConfigOption: if the storage file is invalid.
-        """
-        if not storage_file_path:
-            raise errors.BadConfigOption("Missing storage file option.")
-
-        if not os.path.exists(storage_file_path):
-            raise errors.BadConfigOption(f"No such storage file: {storage_file_path:s}")
-
-        if not os.path.isfile(storage_file_path):
-            raise errors.BadConfigOption(
-                f"Storage file: {storage_file_path:s} already exists and is not "
-                f"a file."
-            )
-
-        if not check_readable_only:
-            storage_file_directory = os.path.dirname(storage_file_path) or "."
-            if not os.access(storage_file_directory, os.W_OK):
-                raise errors.BadConfigOption(
-                    f"Unable to write to storage file: {storage_file_path:s}"
-                )
-
-        storage_file = storage_factory.StorageFactory.CreateStorageFile(
-            definitions.STORAGE_FORMAT_SQLITE
-        )
-        if not storage_file:
-            raise errors.BadConfigOption(
-                f"Unable to open storage file: {storage_file_path:s}"
-            )
-
-        try:
-            storage_file.Open(path=storage_file_path, read_only=check_readable_only)
-        except OSError as exception:
-            raise errors.BadConfigOption(
-                f"Unable to open storage file: {storage_file_path:s} with error: "
-                f"{exception!s}"
-            )
-
-        storage_file.Close()
 
     def _CreateOutputAndFormattingProcessingConfiguration(self):
         """Creates an output and formatting processing configuration.
@@ -458,7 +407,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         self._analysis_plugins = self._CreateAnalysisPlugins(options)
 
         check_readable_only = not self._analysis_plugins
-        self._CheckStorageFile(
+        self._CheckExistingStorageFile(
             self._storage_file_path, check_readable_only=check_readable_only
         )
 

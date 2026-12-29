@@ -5,6 +5,8 @@ import argparse
 import collections
 import json
 import os
+import shutil
+import sqlite3
 import unittest
 import uuid
 
@@ -1404,6 +1406,49 @@ Storage files are different.
 
         with self.assertRaises(errors.BadConfigOption):
             test_tool.ParseOptions(options)
+
+    def testParseOptionsWithUnsupportedStorageFile(self):
+        """Tests the ParseOptions function with an unsupported storage file."""
+        test_file_path = self._GetTestFilePath(["pinfo_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            old_format_path = os.path.join(temp_directory, "old_format.plaso")
+            shutil.copyfile(test_file_path, old_format_path)
+
+            connection = sqlite3.connect(old_format_path)
+            try:
+                connection.execute(
+                    "UPDATE metadata SET value = '20200101' "
+                    "WHERE key = 'format_version'"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            text_file_path = os.path.join(temp_directory, "text.plaso")
+            with open(text_file_path, "wb") as file_object:
+                file_object.write(b"This is not a storage file.")
+
+            for storage_file, compare_storage_file, expected_error in (
+                (old_format_path, None, "Format version: 20200101 is too old"),
+                (text_file_path, None, "file is not a database"),
+                (test_file_path, text_file_path, "file is not a database"),
+            ):
+                with self.subTest(
+                    storage_file=storage_file, compare_storage_file=compare_storage_file
+                ):
+                    test_tool = pinfo_tool.PinfoTool()
+
+                    options = test_lib.TestOptions()
+                    options.compare_storage_file = compare_storage_file
+                    options.storage_file = storage_file
+                    options.write = os.path.join(temp_directory, "output.txt")
+
+                    with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
+                        test_tool.ParseOptions(options)
+
+                    self.assertFalse(os.path.exists(options.write))
 
     def testPrintStorageInformation(self):
         """Tests the PrintStorageInformation function."""

@@ -256,25 +256,32 @@ class PinfoScriptTest(shared_test_lib.BaseTestCase):
     def testMainExceptions(self):
         """Tests Main handling exceptions during storage processing."""
         exception_cases = [
-            (BrokenPipeError(), 0, False),
-            (KeyboardInterrupt(), 1, True),
-            (errors.UserAbort(), 1, True),
-            (errors.BadConfigOption("bad config"), 1, True),
+            (BrokenPipeError(), 0, False, ""),
+            (KeyboardInterrupt(), 1, True, ""),
+            (errors.UserAbort(), 1, True, ""),
+            (errors.BadConfigOption("bad config"), 1, True, "bad config\n"),
         ]
 
-        for exception, expected_code, expect_warning in exception_cases:
+        for (
+            exception,
+            expected_code,
+            expect_warning,
+            expected_output,
+        ) in exception_cases:
             test_tool = TestPinfoTool()
             test_tool.print_storage_information_exception = exception
+            stdout = io.StringIO()
 
             if expect_warning:
                 with self.assertLogs(level="WARNING") as log_context:
-                    exit_code = self._RunMain(test_tool)
+                    exit_code = self._RunMain(test_tool, stdout=stdout)
                 self.assertEqual(len(log_context.records), 1)
             else:
                 with self.assertNoLogs(level="WARNING"):
-                    exit_code = self._RunMain(test_tool)
+                    exit_code = self._RunMain(test_tool, stdout=stdout)
 
             self.assertEqual(exit_code, expected_code)
+            self.assertEqual(stdout.getvalue(), expected_output)
 
         # Secondary Close error after KeyboardInterrupt must not crash Main.
         test_tool = TestPinfoTool()

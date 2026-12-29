@@ -45,7 +45,10 @@ class StorageFactory:
               opened or the storage format is not supported.
         """
         if sqlite_file.SQLiteStorageFile.CheckSupportedFormat(path):
-            return sqlite_reader.SQLiteStorageReader(path)
+            try:
+                return sqlite_reader.SQLiteStorageReader(path)
+            except OSError:
+                pass
 
         return None
 

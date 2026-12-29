@@ -35,23 +35,17 @@ class _FailingOutputModule:
 
 
 class _FailingReader:
-    """Storage reader whose Close method optionally raises OSError."""
+    """Storage reader whose Close method raises OSError."""
 
-    def __init__(self, fail_close=True):
-        """Initializes a failing storage reader.
-
-        Args:
-          fail_close (Optional[bool]): True if Close should raise OSError.
-        """
+    def __init__(self):
+        """Initializes a failing storage reader."""
         super().__init__()
-        self._fail_close = fail_close
         self.close_count = 0
 
     def Close(self):
-        """Closes the reader or raises OSError."""
+        """Raises OSError on close."""
         self.close_count += 1
-        if self._fail_close:
-            raise OSError("reader close failed")
+        raise OSError("reader close failed")
 
 
 class _InterruptingOutputEngine:
@@ -716,7 +710,8 @@ class PstealToolTest(test_lib.CLIToolTestCase):
                 file_object.write(b"not a plaso storage file")
 
             test_tool._storage_file_path = unsupported_path
-            with self.assertRaises(errors.BadConfigOption):
+            expected_error = "with error: file is not a database"
+            with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
                 test_tool.ProcessStorage()
 
         test_tool._storage_file_path = test_file_path
@@ -727,6 +722,9 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
     def testCloseAndProcessStorageAbortCleanup(self):
         """Tests Close and ProcessStorage cleanup when interrupted."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
         test_tool = psteal_tool.PstealTool()
         output_module = _FailingOutputModule()
         test_tool._output_module = output_module
@@ -737,13 +735,12 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         self.assertEqual(output_module.close_count, 1)
 
         test_tool = psteal_tool.PstealTool()
-        test_tool._storage_file_path = "storage.plaso"
+        test_tool._storage_file_path = test_file_path
         test_tool._output_format = "dynamic"
         test_tool._status_view_mode = "none"
         output_module = _FailingOutputModule()
         test_tool._output_module = output_module
-        failing_reader = _FailingReader(fail_close=True)
-        readers = iter([_FailingReader(fail_close=False), failing_reader])
+        failing_reader = _FailingReader()
 
         original_factory = (
             psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile
@@ -752,7 +749,7 @@ class PstealToolTest(test_lib.CLIToolTestCase):
             psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine
         )
         psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
-            staticmethod(lambda unused_path: next(readers))
+            staticmethod(lambda unused_path: failing_reader)
         )
         psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine = (
             _InterruptingOutputEngine

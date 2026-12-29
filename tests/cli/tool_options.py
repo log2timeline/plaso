@@ -575,6 +575,33 @@ class TestToolWithStorageFileOptions(tools.CLITool, tool_options.StorageFileOpti
 class StorageFileOptionsTest(test_lib.CLIToolTestCase):
     """Tests for the storage file options."""
 
+    # pylint: disable=protected-access
+
+    def testCheckExistingStorageFile(self):
+        """Tests the _CheckExistingStorageFile function."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_tool = TestToolWithStorageFileOptions()
+        test_tool._CheckExistingStorageFile(test_file_path, check_readable_only=True)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            text_file_path = os.path.join(temp_directory, "text.plaso")
+            with open(text_file_path, "wb") as file_object:
+                file_object.write(b"This is not a storage file.")
+
+            for storage_file_path, expected_error in (
+                (None, "Missing storage file option"),
+                (os.path.join(temp_directory, "bogus.plaso"), "No such storage file"),
+                (temp_directory, "is not a file"),
+                (text_file_path, "with error: .*file is not a database"),
+            ):
+                with self.subTest(storage_file_path=storage_file_path):
+                    with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
+                        test_tool._CheckExistingStorageFile(
+                            storage_file_path, check_readable_only=True
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()

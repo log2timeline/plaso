@@ -2120,25 +2120,18 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=["process_resources"]
         )
-        # TODO: move check into _CheckStorageFile.
         self._storage_file_path = self.ParseStringOption(options, "storage_file")
-        if not self._storage_file_path:
-            raise errors.BadConfigOption("Missing storage file option.")
-
-        if not os.path.isfile(self._storage_file_path):
-            raise errors.BadConfigOption(
-                f"No such storage file: {self._storage_file_path:s}"
-            )
+        self._CheckExistingStorageFile(
+            self._storage_file_path, check_readable_only=True
+        )
 
         compare_storage_file_path = self.ParseStringOption(
             options, "compare_storage_file"
         )
         if compare_storage_file_path:
-            if not os.path.isfile(compare_storage_file_path):
-                raise errors.BadConfigOption(
-                    f"No such storage file: {compare_storage_file_path:s}"
-                )
-
+            self._CheckExistingStorageFile(
+                compare_storage_file_path, check_readable_only=True
+            )
             self._compare_storage_file_path = compare_storage_file_path
             self.compare_storage_information = True
 
