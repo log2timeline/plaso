@@ -153,7 +153,8 @@ class ChromeSNSSParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelpe
         ]
     )
 
-    _TAB_RESTORE_FILENAMES = frozenset(["Current Tabs", "Last Tabs"])
+    # Note that the filenames are compared case-insensitively.
+    _TAB_RESTORE_FILENAMES = frozenset(["current tabs", "last tabs"])
 
     def __init__(self):
         """Initializes a Chrome SNSS file parser."""
@@ -172,6 +173,9 @@ class ChromeSNSSParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelpe
         )
         self._navigation_pickle_extension_data_type_map = self._GetDataTypeMap(
             "chrome_snss_navigation_pickle_extension"
+        )
+        self._navigation_pickle_http_status_data_type_map = self._GetDataTypeMap(
+            "chrome_snss_navigation_pickle_http_status"
         )
         self._selected_navigation_in_tab_payload_data_type_map = self._GetDataTypeMap(
             "chrome_snss_selected_navigation_in_tab_payload"
@@ -383,26 +387,26 @@ class ChromeSNSSParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelpe
         event_data.url = navigation.url or None
         event_data.window_identifier = window_per_tab.get(navigation.tab_identifier)
 
-        extension_offset = context.byte_size
-        extension_data = payload_data[extension_offset:]
-
-        # The fields in the extension were added in later versions of Chrome and
-        # are not present in navigations written by older versions.
-        extension = None
-        if extension_data:
-            try:
-                extension = self._ReadStructureFromByteStream(
-                    extension_data,
-                    file_offset + extension_offset,
-                    self._navigation_pickle_extension_data_type_map,
-                )
-            except errors.ParseError:
-                extension = None
-
+        # The fields in the extension and the HTTP status were added in later versions
+        # of Chrome and are not present in navigations written by older versions.
+        extension, http_status_offset = self._ReadOptionalStructure(
+            payload_data,
+            file_offset,
+            context.byte_size,
+            self._navigation_pickle_extension_data_type_map,
+        )
         if extension:
-            event_data.http_status_code = extension.http_status_code
             event_data.last_visited_time = self._GetDateTimeValue(extension.timestamp)
             event_data.referrer_url = extension.referrer_url or None
+
+            http_status, _ = self._ReadOptionalStructure(
+                payload_data,
+                file_offset,
+                http_status_offset,
+                self._navigation_pickle_http_status_data_type_map,
+            )
+            if http_status:
+                event_data.http_status_code = http_status.http_status_code
 
         parser_mediator.ProduceEventData(event_data)
 
@@ -428,6 +432,42 @@ class ChromeSNSSParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelpe
         event_data.window_identifier = window.window_identifier
 
         parser_mediator.ProduceEventData(event_data)
+
+    def _ReadOptionalStructure(
+        self, payload_data, file_offset, data_offset, data_type_map
+    ):
+        """Reads a structure that is not present in every command payload.
+
+        Args:
+          payload_data (bytes): command payload data.
+          file_offset (int): offset of the command payload relative to the start
+              of the file.
+          data_offset (int): offset of the structure relative to the start of
+              the command payload.
+          data_type_map (dtfabric.DataTypeMap): data type map of the structure.
+
+        Returns:
+          tuple[object, int]: structure or None if not present or incomplete, and
+              offset of the data after the structure relative to the start of
+              the command payload.
+        """
+        structure_data = payload_data[data_offset:]
+        if not structure_data:
+            return None, data_offset
+
+        context = dtfabric_data_maps.DataTypeMapContext()
+
+        try:
+            structure = self._ReadStructureFromByteStream(
+                structure_data,
+                file_offset + data_offset,
+                data_type_map,
+                context=context,
+            )
+        except errors.ParseError:
+            return None, data_offset
+
+        return structure, data_offset + context.byte_size
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -467,9 +507,9 @@ class ChromeSNSSParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelpe
                 f"Unsupported format version: {file_header.format_version:d}"
             )
 
-        filename = parser_mediator.GetFilename() or ""
+        filename = (parser_mediator.GetFilename() or "").lower()
         is_tab_restore = (
-            filename.startswith("Tabs_") or filename in self._TAB_RESTORE_FILENAMES
+            filename.startswith("tabs_") or filename in self._TAB_RESTORE_FILENAMES
         )
 
         if is_tab_restore:

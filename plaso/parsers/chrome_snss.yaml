@@ -221,13 +221,20 @@ members:
   data_type: uint32
 - name: timestamp
   data_type: int64
+---
+name: chrome_snss_navigation_pickle_http_status
+type: structure
+description: Chrome SNSS update tab navigation command pickle HTTP status.
+attributes:
+  byte_order: little-endian
+members:
 - name: search_terms_number_of_characters
   data_type: uint32
 - name: search_terms
   type: string
   encoding: utf-16-le
   element_data_type: uint16
-  number_of_elements: chrome_snss_navigation_pickle_extension.search_terms_number_of_characters
+  number_of_elements: chrome_snss_navigation_pickle_http_status.search_terms_number_of_characters
 - name: search_terms_alignment_padding
   type: padding
   alignment_size: 4
