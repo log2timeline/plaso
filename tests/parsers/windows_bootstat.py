@@ -207,6 +207,35 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         data = self._CreateBootLog(segments, 20, 88)
         self._CheckParseBootLog(data, [1], 0)
 
+    def testParseWithEqualEntryOffsets(self):
+        """Tests the Parse function on equal first and next entry offsets."""
+        segments = [
+            # The newest entry, which ends at offset 88.
+            self._CreateBootLogEntry(3),
+            # The oldest entries, which start at offset 88.
+            self._CreateBootLogEntry(1),
+            self._CreateBootLogEntry(2),
+        ]
+
+        # Test with a boot log that has wrapped around and is full.
+        data = self._CreateBootLog(segments, 88, 88)
+        self._CheckParseBootLog(data, [1, 2, 3], 0)
+
+        # Test with an empty boot log.
+        data = self._CreateBootLog([bytes(204)], 20, 20)
+        self._CheckParseBootLog(data, [], 0)
+
+        # Test with a boot log that is either cleared or full.
+        data = self._CreateBootLog(segments, 20, 20)
+        self._CheckParseBootLog(data, [], 1)
+
+    def testParseWithFullBootLog(self):
+        """Tests the Parse function on a full boot log that has not wrapped around."""
+        segments = [self._CreateBootLogEntry(1), self._CreateBootLogEntry(2)]
+
+        data = self._CreateBootLog(segments, 20, 156)
+        self._CheckParseBootLog(data, [1, 2], 0)
+
     def testParseWithInvalidBootLogEntry(self):
         """Tests the Parse function on a file with an invalid boot log entry."""
         parser = windows_bootstat.WindowsBootStatusDataParser()

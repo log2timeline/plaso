@@ -100,14 +100,46 @@ class WindowsBootStatusDataParser(
         ):
             return False
 
-        for entry_offset in (
-            boot_log_header.first_boot_log_entry_offset,
-            boot_log_header.next_boot_log_entry_offset,
+        first_entry_offset = boot_log_header.first_boot_log_entry_offset
+        if (
+            first_entry_offset < boot_log_start_offset
+            or first_entry_offset >= boot_log_size
         ):
-            if entry_offset < boot_log_start_offset or entry_offset >= boot_log_size:
-                return False
+            return False
 
-        return True
+        # Note that the next entry offset of a full boot log can be the end of the log.
+        next_entry_offset = boot_log_header.next_boot_log_entry_offset
+        return boot_log_start_offset <= next_entry_offset <= boot_log_size
+
+    def _CheckEmptyBootLog(
+        self, parser_mediator, file_object, file_offset, available_size
+    ):
+        """Checks if a boot log without entries according to its header is empty.
+
+        Note that the header of a boot log that was cleared cannot be distinguished from
+        that of a full boot log of which the next entry is stored at the start.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          file_object (dfvfs.FileIO): file-like object.
+          file_offset (int): offset of the first boot log entry relative to the start
+              of the file.
+          available_size (int): number of bytes available for boot log entries.
+        """
+        try:
+            entry_header = self._ReadBootLogEntryHeader(
+                file_object, file_offset, available_size
+            )
+            is_empty = entry_header is None
+        except (ValueError, errors.ParseError):
+            is_empty = False
+
+        if not is_empty:
+            parser_mediator.ProduceWarning(
+                f"unable to determine if boot log is empty or full, ignored boot log "
+                f"entry at offset: 0x{file_offset:08x}"
+            )
 
     def _ParseInitializedEvent(
         self, parser_mediator, file_object, file_offset, entry_header
@@ -286,7 +318,19 @@ class WindowsBootStatusDataParser(
 
         # When the first entry is stored after the next entry the boot log has
         # wrapped around and the oldest entries are stored at the end of the log.
-        is_wrapped = entry_offset > next_entry_offset
+        # Equal offsets after the start of the boot log indicate that it is full, since
+        # the first entry only moves when older entries are overwritten.
+        is_wrapped = entry_offset > next_entry_offset or (
+            entry_offset == next_entry_offset and entry_offset > boot_log_start_offset
+        )
+
+        if entry_offset == next_entry_offset == boot_log_start_offset:
+            self._CheckEmptyBootLog(
+                parser_mediator,
+                file_object,
+                boot_log_offset + boot_log_start_offset,
+                boot_log_end_offset - boot_log_start_offset,
+            )
 
         while is_wrapped or entry_offset < next_entry_offset:
             if parser_mediator.abort:
