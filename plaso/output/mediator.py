@@ -145,6 +145,13 @@ class OutputMediator:
 
         return user_accounts[0]
 
+    def Close(self):
+        """Closes any open resources held by the output mediator."""
+        if self._winevt_resources_helper:
+            self._winevt_resources_helper.Close()
+            self._winevt_resources_helper = None
+            self._winevt_resources_helper_lcid = None
+
     def GetDisplayNameForPathSpec(self, path_spec):
         """Retrieves the display name for a path specification.
 
@@ -393,6 +400,9 @@ class OutputMediator:
             self._winevt_resources_helper is None
             or self._winevt_resources_helper_lcid != lcid
         ):
+            if self._winevt_resources_helper:
+                self._winevt_resources_helper.Close()
+
             self._winevt_resources_helper = winevt_rc.WinevtResourcesHelper(
                 self._storage_reader,
                 self.data_location,

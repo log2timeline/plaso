@@ -710,15 +710,18 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         self._output_mediator = self._CreateOutputMediator(
             storage_reader, processing_configuration
         )
-        output_module.WriteHeader(self._output_mediator)
 
-        self._StartStatusUpdateThread()
-
-        self._StartProfiling(self._processing_configuration.profiling)
-
-        self._output_mediator.SetCachesProfiler(self._caches_profiler)
-
+        completed = False
         try:
+            output_module.WriteHeader(self._output_mediator)
+
+            self._StartStatusUpdateThread()
+
+            self._StartProfiling(self._processing_configuration.profiling)
+
+            if self._caches_profiler:
+                self._output_mediator.SetCachesProfiler(self._caches_profiler)
+
             self._ExportEvents(
                 storage_reader,
                 output_module,
@@ -729,14 +732,30 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
             )
 
             self._status = definitions.STATUS_INDICATOR_COMPLETED
+            completed = True
 
         finally:
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
 
-            self._output_mediator.SetCachesProfiler(None)
+            if self._caches_profiler:
+                self._output_mediator.SetCachesProfiler(None)
+
             self._StopProfiling()
+            if completed:
+                self._output_mediator.Close()
+            else:
+                try:
+                    self._output_mediator.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close output mediator with error: {exception!s}"
+                    )
+                self._events_status = None
+                self._output_mediator = None
+                self._processing_configuration = None
+                self._status_update_callback = None
 
         output_module.WriteFooter()
 

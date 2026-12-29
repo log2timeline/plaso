@@ -1,6 +1,7 @@
 """Shared functionality for OpenSearch output modules."""
 
 import logging
+import math
 import os
 
 from acstore.containers import interface as containers_interface
@@ -296,7 +297,7 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 self._client.indices.create(
                     body={"mappings": mappings}, index=index_name
                 )
-        except opensearchpy.exceptions.ConnectionError as exception:
+        except opensearchpy.exceptions.OpenSearchException as exception:
             raise RuntimeError(
                 f"Unable to create OpenSearch index with error: {exception!s}"
             )
@@ -342,6 +343,17 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                         f"with first error: {first_error!s}"
                     )
 
+        except (
+            opensearchpy.exceptions.AuthenticationException,
+            opensearchpy.exceptions.AuthorizationException,
+            opensearchpy.exceptions.ConnectionError,
+        ) as exception:
+            self._event_documents = []
+            self._number_of_buffered_events = 0
+            raise RuntimeError(
+                f"Unable to bulk insert into OpenSearch with error: {exception!s}"
+            )
+
         except (ValueError, opensearchpy.exceptions.OpenSearchException) as exception:
             # Ignore problematic events
             logger.warning(f"Unable to bulk insert with error: {exception!s}")
@@ -366,12 +378,15 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         """
         # Some parsers have written bytes values (including inside lists,
         # tuples, or dicts) to storage.
-        if isinstance(field, bytes):
+        if isinstance(field, (bytes, bytearray)):
             logger.warning(
                 f"Found bytes value for attribute '{attribute_name:s}' for data type: "
                 f"{data_type!s}. Unsupported UTF-8 code points are escaped."
             )
-            return field.decode("utf-8", "backslashreplace")
+            return bytes(field).decode("utf-8", "backslashreplace")
+
+        if isinstance(field, float) and not math.isfinite(field):
+            return str(field)
 
         if isinstance(field, list):
             return [
@@ -383,9 +398,14 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 self._SanitizeField(data_type, attribute_name, item) for item in field
             )
 
+        if isinstance(field, set):
+            return [
+                self._SanitizeField(data_type, attribute_name, item) for item in field
+            ]
+
         if isinstance(field, dict):
             return {
-                key: self._SanitizeField(data_type, attribute_name, value)
+                str(key): self._SanitizeField(data_type, attribute_name, value)
                 for key, value in field.items()
             }
 
@@ -396,9 +416,14 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
 
         Inserts any remaining buffered event documents.
         """
-        self._FlushEvents()
-
-        self._client = None
+        try:
+            self._FlushEvents()
+        finally:
+            if self._client:
+                close_method = getattr(self._client, "close", None)
+                if callable(close_method):
+                    close_method()
+                self._client = None
 
     def GetFieldValues(
         self, output_mediator, event, event_data, event_data_stream, event_tag

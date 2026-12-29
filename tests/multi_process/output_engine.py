@@ -53,6 +53,55 @@ def _PatchAttribute(target, attribute_name, value):
             delattr(target, attribute_name)
 
 
+class _FailingMediator:
+    """Output mediator whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing output mediator."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("mediator close failed")
+
+
+class _InterruptingOutputModule:
+    """Output module whose WriteHeader method raises KeyboardInterrupt."""
+
+    def WriteHeader(self, unused_mediator):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
+class _EmptyReader:
+    """Storage reader stub reporting no containers."""
+
+    def HasAttributeContainers(self, unused_container_type):
+        """Returns False."""
+        return False
+
+
+class _EngineWithMediator(output_engine.OutputAndFormattingMultiProcessEngine):
+    """Output engine returning a configured output mediator."""
+
+    def __init__(self, test_mediator):
+        """Initializes an output engine with a configured mediator.
+
+        Args:
+          test_mediator (object): output mediator to return.
+        """
+        super().__init__()
+        self._test_mediator = test_mediator
+
+    def _CreateOutputMediator(
+        self, unused_storage_reader, unused_processing_configuration
+    ):
+        """Returns the configured output mediator."""
+        return self._test_mediator
+
+
 class _FakeOutputMediator:
     """Fake output mediator for testing message formatter loading."""
 
@@ -157,9 +206,23 @@ class TestOutputModule(output_interface.OutputModule):
 
 
 class ErrorOutputModule(TestOutputModule):
-    """Output module for testing that fails to write a MACB group."""
+    """Output module for testing that fails to write a MACB group.
+
+    Attributes:
+      caches_profiler (CachesProfiler): caches profiler of the output mediator when
+          the MACB group is written.
+      output_mediator (OutputMediator): output mediator.
+    """
+
+    # pylint: disable=protected-access
 
     NAME = "psort_error_test"
+
+    def __init__(self):
+        """Initializes an output module."""
+        super().__init__()
+        self.caches_profiler = None
+        self.output_mediator = None
 
     def WriteFieldValuesOfMACBGroup(self, output_mediator_object, macb_group):
         """Writes field values of a MACB group to the output.
@@ -173,6 +236,9 @@ class ErrorOutputModule(TestOutputModule):
         Raises:
           OSError: always.
         """
+        self.caches_profiler = output_mediator_object._caches_profiler
+        self.output_mediator = output_mediator_object
+
         raise OSError("Unable to write MACB group.")
 
 
@@ -788,15 +854,15 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             configuration.profiling.directory = temp_directory
             configuration.profiling.profilers = set(["caches"])
 
+            output_module = ErrorOutputModule()
             test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
 
             with self.assertRaises(OSError):
-                test_engine.ExportEvents(
-                    storage_reader, ErrorOutputModule(), configuration
-                )
+                test_engine.ExportEvents(storage_reader, output_module, configuration)
 
+            self.assertIsNotNone(output_module.caches_profiler)
+            self.assertIsNone(output_module.output_mediator._caches_profiler)
             self.assertIsNone(test_engine._caches_profiler)
-            self.assertIsNone(test_engine._output_mediator._caches_profiler)
 
     def testInternalCreateOutputMediatorInvalidLanguage(self):
         """Tests _CreateOutputMediator with an invalid preferred language."""
@@ -999,6 +1065,25 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
         )
         self.assertEqual(len(output_module.macb_groups), 1)
         self.assertEqual(len(output_module.events), 2)
+
+    def testExportEventsAbortCleanup(self):
+        """Tests ExportEvents closes mediator without masking KeyboardInterrupt."""
+        mediator = _FailingMediator()
+        test_engine = _EngineWithMediator(mediator)
+
+        with self.assertLogs("multi_process", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_engine.ExportEvents(
+                    _EmptyReader(),
+                    _InterruptingOutputModule(),
+                    configurations.ProcessingConfiguration(),
+                )
+
+        self.assertEqual(mediator.close_count, 1)
+        self.assertIsNone(test_engine._output_mediator)
+        self.assertTrue(
+            any("Unable to close output mediator" in msg for msg in log_context.output)
+        )
 
 
 if __name__ == "__main__":

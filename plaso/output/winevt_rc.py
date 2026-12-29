@@ -368,8 +368,10 @@ class WinevtResourcesHelper:
         self._winevt_database_checked = False
         self._winevt_database_reader = None
 
-        if storage_reader and storage_reader.HasAttributeContainers(
-            "windows_eventlog_provider"
+        if (
+            storage_reader
+            and storage_reader.HasAttributeContainers("windows_eventlog_provider")
+            and storage_reader.HasAttributeContainers("windows_eventlog_message_string")
         ):
             self._storage_reader = storage_reader
 
