@@ -8,6 +8,7 @@ import uuid
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
+from plaso.cli import logger
 from plaso.cli import tool_options
 from plaso.cli import tools
 from plaso.cli import views
@@ -1792,6 +1793,8 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         """
         storage_reader = self._GetStorageReader(self._storage_file_path)
         compare_storage_reader = None
+        compare_storage_reader_closed = False
+        storage_reader_closed = False
 
         try:
             compare_storage_reader = self._GetStorageReader(
@@ -1799,10 +1802,31 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             )
             result = self._CompareStores(storage_reader, compare_storage_reader)
 
-        finally:
-            if compare_storage_reader:
+            try:
                 compare_storage_reader.Close()
-            storage_reader.Close()
+            finally:
+                compare_storage_reader_closed = True
+
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
+
+        finally:
+            if compare_storage_reader and not compare_storage_reader_closed:
+                try:
+                    compare_storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )
 
         if result:
             self._output_writer.Write("Storage files are identical.\n")
@@ -1818,6 +1842,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
           BadConfigOption: if the storage file format is not supported.
         """
         storage_reader = self._GetStorageReader(self._storage_file_path)
+        storage_reader_closed = False
 
         try:
             if self._report_type == "browser_search":
@@ -1890,8 +1915,19 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             elif self._report_type == "winevt_providers":
                 self._GenerateWinEvtProvidersReport(storage_reader)
 
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
+
         finally:
-            storage_reader.Close()
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )
 
     def ListReports(self):
         """Lists information about the available report types."""
@@ -2129,8 +2165,10 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
     def Close(self):
         """Closes any output file opened by the tool."""
         if self._output_file_object:
-            self._output_file_object.close()
-            self._output_file_object = None
+            try:
+                self._output_file_object.close()
+            finally:
+                self._output_file_object = None
 
     def PrintStorageInformation(self):
         """Prints the storage information.
@@ -2144,8 +2182,19 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
             self._views_format_type = views.ViewsFactory.FORMAT_TYPE_CLI
 
         storage_reader = self._GetStorageReader(self._storage_file_path)
+        storage_reader_closed = False
 
         try:
             self._PrintStorageInformation(storage_reader)
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
         finally:
-            storage_reader.Close()
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )

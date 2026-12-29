@@ -29,6 +29,55 @@ from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
+class _FailingFile:
+    """File-like object whose close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing file."""
+        super().__init__()
+        self.close_count = 0
+
+    def close(self):  # pylint: disable=invalid-name
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("file close failed")
+
+
+class _FailingReader:
+    """Storage reader whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing storage reader."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("reader close failed")
+
+
+class _InterruptingPinfoTool(pinfo_tool.PinfoTool):
+    """PinfoTool that raises KeyboardInterrupt during _CompareStores."""
+
+    def __init__(self, test_readers):
+        """Initializes an interrupting pinfo tool.
+
+        Args:
+          test_readers (list[object]): storage readers to return sequentially.
+        """
+        super().__init__()
+        self._test_readers = iter(test_readers)
+
+    def _GetStorageReader(self, unused_path):
+        """Returns the next configured storage reader."""
+        return next(self._test_readers)
+
+    def _CompareStores(self, unused_reader1, unused_reader2):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
 class TestPinfoTool(pinfo_tool.PinfoTool):
     """PinfoTool for testing."""
 
@@ -1772,6 +1821,32 @@ Storage files are different.
 
         self.assertTrue(test_tool.ParseArguments(["--sections", "list"]))
         self.assertTrue(test_tool.list_sections)
+
+    def testCloseAndCompareStoresAbortCleanup(self):
+        """Tests Close and CompareStores cleanup when interrupted."""
+        test_tool = pinfo_tool.PinfoTool()
+        failing_file = _FailingFile()
+        test_tool._output_file_object = failing_file
+
+        with self.assertRaises(OSError):
+            test_tool.Close()
+        self.assertIsNone(test_tool._output_file_object)
+        self.assertEqual(failing_file.close_count, 1)
+
+        reader1 = _FailingReader()
+        reader2 = _FailingReader()
+
+        test_tool = _InterruptingPinfoTool([reader1, reader2])
+        test_tool._storage_file_path = "a.plaso"
+        test_tool._compare_storage_file_path = "b.plaso"
+
+        with self.assertLogs("cli", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.CompareStores()
+
+        self.assertEqual(reader1.close_count, 1)
+        self.assertEqual(reader2.close_count, 1)
+        self.assertEqual(len(log_context.output), 2)
 
 
 if __name__ == "__main__":

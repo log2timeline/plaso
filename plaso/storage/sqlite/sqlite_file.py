@@ -226,7 +226,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         return container
 
-    def _FlushWriteCache(self, container_type, write_cache):
+    def _FlushWriteCache(self, container_type, write_cache, **kwargs):
         """Flushes attribute container values cached for writing.
 
         Args:
@@ -243,7 +243,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             if page_count > self._maximum_in_memory_pages:
                 self._MoveInMemoryDatabaseToFile()
 
-        super()._FlushWriteCache(container_type, write_cache)
+        super()._FlushWriteCache(container_type, write_cache, **kwargs)
 
     def _GetCachedSchemaColumns(self, container_type):
         """Retrieves cached sorted column names and types for a container type.
