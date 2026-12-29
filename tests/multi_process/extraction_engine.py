@@ -1625,7 +1625,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
     def testProcessSourceWithKilledWorkerWithoutReplacement(self):
         """Tests the ProcessSourceMulti function when the last worker is killed."""
-        # pylint: disable=protected-access
+        # pylint: disable=invalid-name,protected-access
         test_file_path = self._GetTestFilePath(["testdir"])
         self._SkipIfPathNotExists(test_file_path)
 
