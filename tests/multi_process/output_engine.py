@@ -53,6 +53,55 @@ def _PatchAttribute(target, attribute_name, value):
             delattr(target, attribute_name)
 
 
+class _FailingMediator:
+    """Output mediator whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing output mediator."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("mediator close failed")
+
+
+class _InterruptingOutputModule:
+    """Output module whose WriteHeader method raises KeyboardInterrupt."""
+
+    def WriteHeader(self, unused_mediator):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
+class _EmptyReader:
+    """Storage reader stub reporting no containers."""
+
+    def HasAttributeContainers(self, unused_container_type):
+        """Returns False."""
+        return False
+
+
+class _EngineWithMediator(output_engine.OutputAndFormattingMultiProcessEngine):
+    """Output engine returning a configured output mediator."""
+
+    def __init__(self, test_mediator):
+        """Initializes an output engine with a configured mediator.
+
+        Args:
+          test_mediator (object): output mediator to return.
+        """
+        super().__init__()
+        self._test_mediator = test_mediator
+
+    def _CreateOutputMediator(
+        self, unused_storage_reader, unused_processing_configuration
+    ):
+        """Returns the configured output mediator."""
+        return self._test_mediator
+
+
 class _FakeOutputMediator:
     """Fake output mediator for testing message formatter loading."""
 
@@ -953,6 +1002,25 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
         )
         self.assertEqual(len(output_module.macb_groups), 1)
         self.assertEqual(len(output_module.events), 2)
+
+    def testExportEventsAbortCleanup(self):
+        """Tests ExportEvents closes mediator without masking KeyboardInterrupt."""
+        mediator = _FailingMediator()
+        test_engine = _EngineWithMediator(mediator)
+
+        with self.assertLogs("multi_process", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_engine.ExportEvents(
+                    _EmptyReader(),
+                    _InterruptingOutputModule(),
+                    configurations.ProcessingConfiguration(),
+                )
+
+        self.assertEqual(mediator.close_count, 1)
+        self.assertIsNone(test_engine._output_mediator)
+        self.assertTrue(
+            any("Unable to close output mediator" in msg for msg in log_context.output)
+        )
 
 
 if __name__ == "__main__":

@@ -773,7 +773,7 @@ class StatusViewTest(test_lib.CLIToolTestCase):
         output = output_writer.ReadOutput()
         self._CheckOutput(output, expected_output)
 
-        # Processing settings are part of every update.
+        # Processing settings are part of every update, above Source path.
         test_view.SetProcessingSettings(
             [("Storage file", "timeline.plaso"), ("Hashers", "sha256")]
         )
@@ -781,10 +781,17 @@ class StatusViewTest(test_lib.CLIToolTestCase):
             test_view._PrintExtractionStatusUpdateWindow(process_status)
 
             output = output_writer.ReadOutput()
-            _, _, output = output.partition(" Processing settings ")
-            output, _, _ = output.partition("Identifier")
-            self.assertIn("Storage file : timeline.plaso\n", output)
-            self.assertIn("     Hashers : sha256\n", output)
+            expected_prefix = (
+                f"plaso - test_tool version {plaso.__version__!s}\n"
+                "\n"
+                f"{'*' * 29:s} Processing settings {'*' * 30:s}\n"
+                "Storage file : timeline.plaso\n"
+                "     Hashers : sha256\n"
+                f"{'-' * 80:s}\n"
+                "\n"
+                "Source path\t\t: /test/source/path\n"
+            )
+            self.assertTrue(output.startswith(expected_prefix))
 
         test_view.SetStorageFileInformation("/test/storage.plaso")
         test_view._PrintAnalysisStatusUpdateWindow(process_status)
