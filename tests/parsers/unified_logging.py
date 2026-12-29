@@ -112,6 +112,46 @@ class FormatStringOperatorTest(shared_test_lib.BaseTestCase):
         format_string = format_string_operator.GetPythonFormatString()
         self.assertEqual(format_string.format("abc"), "abc")
 
+        # Width and precision are capped to avoid format-string memory bombs.
+        format_string_operator = unified_logging.FormatStringOperator(
+            precision=".999999999", specifier="f", width="999999999"
+        )
+        format_string = format_string_operator.GetPythonFormatString()
+        self.assertEqual(format_string, "{0:1024.1024f}")
+
+        # "%c" strips unsupported flags/precision, and out-of-range code points
+        # return "<decode: unsupported value>" instead of raising OverflowError.
+        format_string_operator = unified_logging.FormatStringOperator(
+            flags="+#0", precision=".2", specifier="c", width="4"
+        )
+        format_string = format_string_operator.GetPythonFormatString()
+        self.assertEqual(format_string, "{0:4c}")
+        self.assertEqual(format_string.format(65), "   A")
+
+        unsigned_decoder = unified_logging.UnsignedIntegerFormatStringDecoder()
+        self.assertEqual(
+            unsigned_decoder.FormatValue(
+                b"\x00\x00\x11\x00", format_string_operator=format_string_operator
+            ),
+            "<decode: unsupported value>",
+        )
+        signed_decoder = unified_logging.SignedIntegerFormatStringDecoder()
+        self.assertEqual(
+            signed_decoder.FormatValue(
+                b"\xff\xff\xff\xff", format_string_operator=format_string_operator
+            ),
+            "<decode: unsupported value>",
+        )
+        signpost_decoder = (
+            unified_logging.SignpostDescriptionAttributeFormatStringDecoder()
+        )
+        self.assertIn(
+            "<decode: unsupported value>",
+            signpost_decoder.FormatValue(
+                b"\x00\x00\x11\x00", format_string_operator=format_string_operator
+            ),
+        )
+
         # UUID decoder rejects non-16-byte values; OD membership rejects 1-byte
         # known type without payload.
         uuid_decoder = unified_logging.UUIDFormatStringDecoder()

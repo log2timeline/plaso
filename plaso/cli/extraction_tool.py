@@ -314,6 +314,47 @@ class ExtractionTool(
 
         return ",".join(sorted(parser_elements))
 
+    def _GetProcessingSettings(self):
+        """Retrieves the processing settings.
+
+        Returns:
+          list[tuple[str, str]]: names and values of the processing settings.
+        """
+        if (
+            self._single_process_mode
+            or self._source_type == dfvfs_definitions.SOURCE_TYPE_FILE
+        ):
+            processing_mode = "single process"
+        elif self._number_of_extraction_workers:
+            processing_mode = (
+                f"multi process ({self._number_of_extraction_workers:d} workers)"
+            )
+        else:
+            processing_mode = "multi process"
+
+        settings = [
+            ("Storage file", self._storage_file_path),
+            ("Storage format", self._storage_format),
+            ("Processing mode", processing_mode),
+            ("Parser filter expression", self._parser_filter_expression or "N/A"),
+            ("Hashers", self._hasher_names_string or "none"),
+        ]
+
+        if self._archive_types_string and self._archive_types_string != "none":
+            settings.append(("Archive types", self._archive_types_string))
+        if self._yara_rules_string:
+            settings.append(("YARA rules", "enabled"))
+        if self._preferred_time_zone:
+            settings.append(("Time zone", self._preferred_time_zone))
+        if self._preferred_codepage:
+            settings.append(("Codepage", self._preferred_codepage))
+        if self._preferred_language:
+            settings.append(("Language", self._preferred_language))
+        if self._preferred_year:
+            settings.append(("Year", f"{self._preferred_year:d}"))
+
+        return settings
+
     def _ParseExtractionOptions(self, options):
         """Parses the extraction options.
 
@@ -451,10 +492,22 @@ class ExtractionTool(
         if system_configurations:
             system_configuration = system_configurations[0]
 
+        parser_filter_expression = self._parser_filter_expression
+
         # TODO: add support for more than 1 system configuration.
         self._expanded_parser_filter_expression = (
             self._GetExpandedParserFilterExpression(system_configuration)
         )
+
+        # The parser filter expression can be set to the presets of the operating
+        # system after the processing settings were determined.
+        if self._parser_filter_expression != parser_filter_expression:
+            logger.info(
+                f"Processing setting: Parser filter expression: "
+                f"{self._parser_filter_expression:s}"
+            )
+            if not self._quiet_mode:
+                self._status_view.SetProcessingSettings(self._GetProcessingSettings())
 
         enabled_parser_names = self._expanded_parser_filter_expression.split(",")
 
@@ -521,6 +574,7 @@ class ExtractionTool(
         storage_writer.AddAttributeContainer(session)
 
         processing_status = None
+        completed = False
 
         try:
             storage_writer.AddAttributeContainer(source_configuration)
@@ -555,10 +609,18 @@ class ExtractionTool(
                     storage_file_path=self._storage_file_path,
                 )
 
+            completed = True
+
         finally:
             session.aborted = getattr(processing_status, "aborted", True)
             session.completion_time = int(time.time() * 1000000)
-            storage_writer.UpdateAttributeContainer(session)
+            if completed:
+                storage_writer.UpdateAttributeContainer(session)
+            else:
+                try:
+                    storage_writer.UpdateAttributeContainer(session)
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(f"Unable to update session with error: {exception!s}")
 
         return processing_status
 
@@ -770,7 +832,15 @@ class ExtractionTool(
             filter_file=self._filter_file,
         )
 
-        self._output_writer.Write("\n")
+        processing_settings = self._GetProcessingSettings()
+        for name, value in processing_settings:
+            logger.info(f"Processing setting: {name:s}: {value:s}")
+
+        if not self._quiet_mode and processing_settings:
+            self._status_view.SetProcessingSettings(processing_settings)
+        else:
+            self._output_writer.Write("\n")
+
         self._status_view.PrintExtractionStatusHeader(None)
         self._output_writer.Write("Processing started.\n")
 
@@ -795,26 +865,38 @@ class ExtractionTool(
 
         processing_status = None
         number_of_extraction_warnings = 0
+        storage_writer_closed = False
 
         try:
             stored_number_of_extraction_warnings = (
                 storage_writer.GetNumberOfAttributeContainers("extraction_warning")
             )
 
-            try:
-                processing_status = self._ProcessSource(session, storage_writer)
+            processing_status = self._ProcessSource(session, storage_writer)
 
+            number_of_extraction_warnings = (
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning")
+                - stored_number_of_extraction_warnings
+            )
+
+            try:
+                storage_writer.Close()
             finally:
-                number_of_extraction_warnings = (
-                    storage_writer.GetNumberOfAttributeContainers("extraction_warning")
-                    - stored_number_of_extraction_warnings
-                )
+                storage_writer_closed = True
 
         except OSError as exception:
-            raise OSError(f"Unable to write to storage with error: {exception!s}")
+            raise OSError(
+                f"Unable to write to storage with error: {exception!s}"
+            ) from exception
 
         finally:
-            storage_writer.Close()
+            if not storage_writer_closed:
+                try:
+                    storage_writer.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage writer with error: {exception!s}"
+                    )
 
         self._status_view.PrintExtractionSummary(
             processing_status, number_of_extraction_warnings
@@ -886,7 +968,14 @@ class ExtractionTool(
             if presets_file.startswith(source_path):
                 presets_file = presets_file[len(source_path) + 1 :]
 
-            title = f"{title:s} ({presets_file:s})"
+            candidate_title = f"{title:s} ({presets_file:s})"
+            if len(candidate_title) <= 80:
+                title = candidate_title
+            else:
+                presets_basename = os.path.basename(presets_file)
+                candidate_title = f"{title:s} ({presets_basename:s})"
+                if len(candidate_title) <= 80:
+                    title = candidate_title
 
         presets_information = self._presets_manager.GetPresetsInformation()
 

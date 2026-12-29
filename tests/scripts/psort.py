@@ -44,6 +44,7 @@ class TestPsortTool:
         super().__init__()
         self.called_list_methods = []
         self.check_outdated_exception = None
+        self.close_exception = None
         self.list_analysis_plugins = False
         self.list_language_tags = False
         self.list_output_modules = False
@@ -63,7 +64,8 @@ class TestPsortTool:
 
     def Close(self):
         """Closes any output module opened by the tool."""
-        return
+        if self.close_exception is not None:
+            raise self.close_exception
 
     def GetVersionInformation(self):
         """Retrieves version information.
@@ -259,19 +261,21 @@ class PsortScriptTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(exit_code, 0)
 
-        for exception in (
-            KeyboardInterrupt(),
-            errors.UserAbort(),
-            errors.BadConfigOption("bad config"),
+        for exception, expected_output in (
+            (KeyboardInterrupt(), ""),
+            (errors.UserAbort(), ""),
+            (errors.BadConfigOption("bad config"), "bad config\n"),
         ):
             test_tool = TestPsortTool()
             test_tool.process_storage_exception = exception
+            stdout = io.StringIO()
 
             with self.assertLogs(level="WARNING") as log_context:
-                exit_code = self._RunMain(test_tool)
+                exit_code = self._RunMain(test_tool, stdout=stdout)
 
             self.assertEqual(exit_code, 1)
             self.assertEqual(len(log_context.records), 1)
+            self.assertEqual(stdout.getvalue(), expected_output)
 
         test_tool = TestPsortTool()
         test_tool.process_storage_exception = RuntimeError("runtime failure")
@@ -281,6 +285,19 @@ class PsortScriptTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertIn("runtime failure", stdout.getvalue())
+
+        # Secondary Close error after KeyboardInterrupt must not crash Main.
+        test_tool = TestPsortTool()
+        test_tool.process_storage_exception = KeyboardInterrupt()
+        test_tool.close_exception = BrokenPipeError()
+
+        with self.assertLogs(level="WARNING") as log_context:
+            exit_code = self._RunMain(test_tool)
+
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(
+            any("Unable to close tool" in msg for msg in log_context.output)
+        )
 
 
 if __name__ == "__main__":
