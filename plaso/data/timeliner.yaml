@@ -1912,6 +1912,8 @@ place_holder_event: false
 ---
 data_type: 'windows:registry:amcache:device_pnp'
 attribute_mappings:
+- name: 'driver_version_time'
+  description: 'Driver Version Time'
 - name: 'first_installation_time'
   description: 'Installation Time'
 - name: 'installation_time'
@@ -1932,6 +1934,8 @@ place_holder_event: false
 ---
 data_type: 'windows:registry:amcache:driver_package'
 attribute_mappings:
+- name: 'driver_version_time'
+  description: 'Driver Version Time'
 - name: 'last_written_time'
   description: 'Content Modification Time'
 place_holder_event: false

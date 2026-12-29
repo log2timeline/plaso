@@ -452,6 +452,56 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         "101": "sha1",
     }
 
+    _INVENTORY_APPLICATION_SHORTCUT_VALUES = {
+        "ShortcutAumid": "application_user_model_identifier",
+        "ShortcutPath": "shortcut_path",
+        "ShortcutProgramId": "program_identifier",
+        "ShortcutTargetPath": "target_path",
+    }
+
+    # The MSI installation date and time value is named InstallDateMsi or
+    # MsiInstallDate depending on the Windows version.
+    _INVENTORY_APPLICATION_VALUES = {
+        "BundleManifestPath": "bundle_manifest_path",
+        "HiddenArp": "is_hidden",
+        "InboxModernApp": "is_inbox_modern_application",
+        "InstallDate": "installation_time",
+        "InstallDateMsi": "msi_installation_time",
+        "Language": "language_code",
+        "ManifestPath": "manifest_path",
+        "MsiInstallDate": "msi_installation_time",
+        "MsiPackageCode": "msi_package_code",
+        "MsiProductCode": "msi_product_code",
+        "Name": "name",
+        "OSVersionAtInstallTime": "installation_os_version",
+        "PackageFullName": "package_full_name",
+        "ProgramId": "program_identifier",
+        "ProgramInstanceId": "program_instance_identifier",
+        "Publisher": "publisher",
+        "RegistryKeyPath": "registry_key_path",
+        "RootDirPath": "root_directory_path",
+        "Source": "entry_source",
+        "StoreAppType": "store_application_type",
+        "Type": "entry_type",
+        "UninstallString": "uninstall_string",
+        "Version": "version",
+    }
+
+    _INVENTORY_BOOLEAN_VALUE_NAMES = frozenset(
+        [
+            "DriverInBox",
+            "DriverIsKernelMode",
+            "DriverSigned",
+            "HiddenArp",
+            "InboxModernApp",
+            "IsActive",
+            "IsConnected",
+            "IsMachineContainer",
+            "IsNetworked",
+            "IsPaired",
+        ]
+    )
+
     _INVENTORY_BOOLEAN_VALUES = {"0": False, "1": True, "false": False, "true": True}
 
     # Date and time strings formatted as: "MM/DD/YYYY hh:mm:ss", "MM-DD-YYYY" or
@@ -467,6 +517,112 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         re.compile(
             r"(?P<year>[0-9]{4})-(?P<month>[0-9]{1,2})-(?P<day_of_month>[0-9]{1,2})"
         ),
+    )
+
+    _INVENTORY_DATE_TIME_VALUE_NAMES = frozenset(
+        [
+            "Date",
+            "DriverLastWriteTime",
+            "DriverVerDate",
+            "FirstInstallDate",
+            "InstallDate",
+            "InstallDateMsi",
+            "MsiInstallDate",
+        ]
+    )
+
+    _INVENTORY_DEVICE_CONTAINER_VALUES = {
+        "Categories": "categories",
+        "DiscoveryMethod": "discovery_method",
+        "FriendlyName": "friendly_name",
+        "Icon": "icon",
+        "IsActive": "is_active",
+        "IsConnected": "is_connected",
+        "IsMachineContainer": "is_machine_container",
+        "IsNetworked": "is_networked",
+        "IsPaired": "is_paired",
+        "Manufacturer": "manufacturer",
+        "ModelId": "model_identifier",
+        "ModelName": "model_name",
+        "ModelNumber": "model_number",
+        "PrimaryCategory": "primary_category",
+        "State": "state",
+    }
+
+    _INVENTORY_DEVICE_PNP_VALUES = {
+        "BusReportedDescription": "bus_reported_description",
+        "Class": "device_class",
+        "ClassGuid": "class_identifier",
+        "COMPID": "compatible_identifiers",
+        "ContainerId": "container_identifier",
+        "Description": "description",
+        "DeviceState": "device_state",
+        "DriverId": "driver_identifier",
+        "DriverName": "driver_name",
+        "DriverPackageStrongName": "driver_package_strong_name",
+        "DriverVerDate": "driver_version_time",
+        "DriverVerVersion": "driver_version",
+        "Enumerator": "enumerator",
+        "FirstInstallDate": "first_installation_time",
+        "HWID": "hardware_identifiers",
+        "Inf": "inf_name",
+        "InstallDate": "installation_time",
+        "InstallState": "install_state",
+        "LocationPaths": "location_paths",
+        "Manufacturer": "manufacturer",
+        "MatchingID": "matching_identifier",
+        "Model": "model",
+        "ParentId": "parent_identifier",
+        "ProblemCode": "problem_code",
+        "Provider": "provider",
+        "Service": "service",
+        "STACKID": "stack_identifiers",
+    }
+
+    _INVENTORY_DRIVER_BINARY_VALUES = {
+        "DriverCheckSum": "checksum",
+        "DriverCompany": "company_name",
+        "DriverId": "driver_identifier",
+        "DriverInBox": "is_in_box",
+        "DriverIsKernelMode": "is_kernel_mode",
+        "DriverLastWriteTime": "file_modification_time",
+        "DriverName": "filename",
+        "DriverPackageStrongName": "driver_package_strong_name",
+        "DriverSigned": "is_signed",
+        "DriverType": "driver_type",
+        "DriverVersion": "driver_version",
+        "ImageSize": "image_size",
+        "Inf": "inf_name",
+        "Product": "product_name",
+        "ProductVersion": "product_version",
+        "Service": "service",
+        "WdfVersion": "wdf_version",
+    }
+
+    _INVENTORY_DRIVER_PACKAGE_VALUES = {
+        "Class": "device_class",
+        "ClassGuid": "class_identifier",
+        "Date": "driver_version_time",
+        "Directory": "directory",
+        "Hwids": "hardware_identifiers",
+        "Inf": "inf_name",
+        "Provider": "provider",
+        "SubmissionId": "submission_identifier",
+        "SYSFILE": "system_file",
+        "Version": "driver_version",
+    }
+
+    _INVENTORY_INTEGER_VALUE_NAMES = frozenset(
+        [
+            "DeviceState",
+            "DriverCheckSum",
+            "DriverType",
+            "ImageSize",
+            "InstallState",
+            "Language",
+            "ProblemCode",
+            "State",
+        ]
     )
 
     _AMCACHE_LINK_TIME = "f"
@@ -681,19 +837,13 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         event_data = AMCacheApplicationShortcutEventData()
         event_data.last_written_time = shortcut_sub_key.last_written_time
 
-        event_data.application_user_model_identifier = self._GetInventoryStringValue(
-            parser_mediator, shortcut_sub_key, "ShortcutAumid"
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            shortcut_sub_key,
+            self._INVENTORY_APPLICATION_SHORTCUT_VALUES,
+            event_data,
         )
-        event_data.program_identifier = self._GetInventoryStringValue(
-            parser_mediator, shortcut_sub_key, "ShortcutProgramId"
-        )
-        event_data.shortcut_path = self._GetInventoryStringValue(
-            parser_mediator, shortcut_sub_key, "ShortcutPath"
-        )
-        event_data.target_path = self._GetInventoryStringValue(
-            parser_mediator, shortcut_sub_key, "ShortcutTargetPath"
-        )
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _ParseApplicationSubKey(self, parser_mediator, application_sub_key):
         """Parses a Root\\InventoryApplicationFile\\%NAME%|%IDENTIFIER% key.
@@ -827,52 +977,13 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         event_data.container_identifier = container_sub_key.name
         event_data.last_written_time = container_sub_key.last_written_time
 
-        event_data.categories = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "Categories"
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            container_sub_key,
+            self._INVENTORY_DEVICE_CONTAINER_VALUES,
+            event_data,
         )
-        event_data.discovery_method = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "DiscoveryMethod"
-        )
-        event_data.friendly_name = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "FriendlyName"
-        )
-        event_data.icon = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "Icon"
-        )
-        event_data.is_active = self._GetInventoryBooleanValue(
-            parser_mediator, container_sub_key, "IsActive"
-        )
-        event_data.is_connected = self._GetInventoryBooleanValue(
-            parser_mediator, container_sub_key, "IsConnected"
-        )
-        event_data.is_machine_container = self._GetInventoryBooleanValue(
-            parser_mediator, container_sub_key, "IsMachineContainer"
-        )
-        event_data.is_networked = self._GetInventoryBooleanValue(
-            parser_mediator, container_sub_key, "IsNetworked"
-        )
-        event_data.is_paired = self._GetInventoryBooleanValue(
-            parser_mediator, container_sub_key, "IsPaired"
-        )
-        event_data.manufacturer = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "Manufacturer"
-        )
-        event_data.model_identifier = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "ModelId"
-        )
-        event_data.model_name = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "ModelName"
-        )
-        event_data.model_number = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "ModelNumber"
-        )
-        event_data.primary_category = self._GetInventoryStringValue(
-            parser_mediator, container_sub_key, "PrimaryCategory"
-        )
-        event_data.state = self._GetInventoryIntegerValue(
-            parser_mediator, container_sub_key, "State"
-        )
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _ParseDevicePnpSubKey(self, parser_mediator, device_sub_key):
         """Parses a Root\\InventoryDevicePnp\\%DEVICE% key.
@@ -889,95 +1000,12 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         event_data.device_instance_identifier = device_sub_key.name.replace("/", "\\")
         event_data.last_written_time = device_sub_key.last_written_time
 
-        event_data.bus_reported_description = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "BusReportedDescription"
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            device_sub_key,
+            self._INVENTORY_DEVICE_PNP_VALUES,
+            event_data,
         )
-        event_data.class_identifier = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "ClassGuid"
-        )
-        event_data.compatible_identifiers = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "COMPID"
-        )
-        event_data.container_identifier = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "ContainerId"
-        )
-        event_data.description = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Description"
-        )
-        event_data.device_class = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Class"
-        )
-        event_data.device_state = self._GetInventoryIntegerValue(
-            parser_mediator, device_sub_key, "DeviceState"
-        )
-        event_data.driver_identifier = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "DriverId"
-        )
-        event_data.driver_name = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "DriverName"
-        )
-        event_data.driver_package_strong_name = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "DriverPackageStrongName"
-        )
-        event_data.driver_version = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "DriverVerVersion"
-        )
-        event_data.enumerator = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Enumerator"
-        )
-        event_data.hardware_identifiers = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "HWID"
-        )
-        event_data.inf_name = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Inf"
-        )
-        event_data.install_state = self._GetInventoryIntegerValue(
-            parser_mediator, device_sub_key, "InstallState"
-        )
-        event_data.location_paths = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "LocationPaths"
-        )
-        event_data.manufacturer = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Manufacturer"
-        )
-        event_data.matching_identifier = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "MatchingID"
-        )
-        event_data.model = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Model"
-        )
-        event_data.parent_identifier = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "ParentId"
-        )
-        event_data.problem_code = self._GetInventoryIntegerValue(
-            parser_mediator, device_sub_key, "ProblemCode"
-        )
-        event_data.provider = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Provider"
-        )
-        event_data.service = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "Service"
-        )
-        event_data.stack_identifiers = self._GetInventoryStringValue(
-            parser_mediator, device_sub_key, "STACKID"
-        )
-        event_data.driver_version_time, corrupted = self._ParseInventoryDateTimeValue(
-            parser_mediator, device_sub_key, "DriverVerDate"
-        )
-        event_data.first_installation_time, value_corrupted = (
-            self._ParseInventoryDateTimeValue(
-                parser_mediator, device_sub_key, "FirstInstallDate"
-            )
-        )
-        corrupted = corrupted or value_corrupted
-
-        event_data.installation_time, value_corrupted = (
-            self._ParseInventoryDateTimeValue(
-                parser_mediator, device_sub_key, "InstallDate"
-            )
-        )
-        corrupted = corrupted or value_corrupted
-
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _ParseDriverBinarySubKey(self, parser_mediator, driver_sub_key):
@@ -992,15 +1020,13 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         event_data = AMCacheDriverBinaryEventData()
         event_data.last_written_time = driver_sub_key.last_written_time
 
-        event_data.checksum = self._GetInventoryIntegerValue(
-            parser_mediator, driver_sub_key, "DriverCheckSum"
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            driver_sub_key,
+            self._INVENTORY_DRIVER_BINARY_VALUES,
+            event_data,
         )
-        event_data.company_name = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "DriverCompany"
-        )
-        event_data.driver_identifier = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "DriverId"
-        )
+
         # The name of the key is either the path of the driver binary, with
         # the path segment separators replaced by a forward slash, or the driver
         # identifier depending on the Windows version.
@@ -1009,50 +1035,6 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         elif not event_data.driver_identifier:
             event_data.driver_identifier = driver_sub_key.name
 
-        event_data.driver_package_strong_name = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "DriverPackageStrongName"
-        )
-        event_data.driver_type = self._GetInventoryIntegerValue(
-            parser_mediator, driver_sub_key, "DriverType"
-        )
-        event_data.driver_version = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "DriverVersion"
-        )
-        event_data.filename = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "DriverName"
-        )
-        event_data.image_size = self._GetInventoryIntegerValue(
-            parser_mediator, driver_sub_key, "ImageSize"
-        )
-        event_data.inf_name = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "Inf"
-        )
-        event_data.is_in_box = self._GetInventoryBooleanValue(
-            parser_mediator, driver_sub_key, "DriverInBox"
-        )
-        event_data.is_kernel_mode = self._GetInventoryBooleanValue(
-            parser_mediator, driver_sub_key, "DriverIsKernelMode"
-        )
-        event_data.is_signed = self._GetInventoryBooleanValue(
-            parser_mediator, driver_sub_key, "DriverSigned"
-        )
-        event_data.product_name = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "Product"
-        )
-        event_data.product_version = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "ProductVersion"
-        )
-        event_data.service = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "Service"
-        )
-        event_data.wdf_version = self._GetInventoryStringValue(
-            parser_mediator, driver_sub_key, "WdfVersion"
-        )
-        event_data.file_modification_time, corrupted = (
-            self._ParseInventoryDateTimeValue(
-                parser_mediator, driver_sub_key, "DriverLastWriteTime"
-            )
-        )
         timestamp = self._GetInventoryIntegerValue(
             parser_mediator, driver_sub_key, "DriverTimeStamp"
         )
@@ -1074,35 +1056,11 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         event_data.driver_package_strong_name = package_sub_key.name
         event_data.last_written_time = package_sub_key.last_written_time
 
-        event_data.class_identifier = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "ClassGuid"
-        )
-        event_data.device_class = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "Class"
-        )
-        event_data.directory = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "Directory"
-        )
-        event_data.driver_version = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "Version"
-        )
-        event_data.hardware_identifiers = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "Hwids"
-        )
-        event_data.inf_name = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "Inf"
-        )
-        event_data.provider = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "Provider"
-        )
-        event_data.submission_identifier = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "SubmissionId"
-        )
-        event_data.system_file = self._GetInventoryStringValue(
-            parser_mediator, package_sub_key, "SYSFILE"
-        )
-        event_data.driver_version_time, corrupted = self._ParseInventoryDateTimeValue(
-            parser_mediator, package_sub_key, "Date"
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            package_sub_key,
+            self._INVENTORY_DRIVER_PACKAGE_VALUES,
+            event_data,
         )
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
@@ -1252,79 +1210,12 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         event_data = AMCacheApplicationEventData()
         event_data.last_written_time = application_sub_key.last_written_time
 
-        event_data.bundle_manifest_path = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "BundleManifestPath"
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            application_sub_key,
+            self._INVENTORY_APPLICATION_VALUES,
+            event_data,
         )
-        event_data.entry_source = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "Source"
-        )
-        event_data.entry_type = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "Type"
-        )
-        event_data.installation_os_version = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "OSVersionAtInstallTime"
-        )
-        event_data.is_hidden = self._GetInventoryBooleanValue(
-            parser_mediator, application_sub_key, "HiddenArp"
-        )
-        event_data.is_inbox_modern_application = self._GetInventoryBooleanValue(
-            parser_mediator, application_sub_key, "InboxModernApp"
-        )
-        event_data.language_code = self._GetInventoryIntegerValue(
-            parser_mediator, application_sub_key, "Language"
-        )
-        event_data.manifest_path = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "ManifestPath"
-        )
-        event_data.msi_package_code = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "MsiPackageCode"
-        )
-        event_data.msi_product_code = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "MsiProductCode"
-        )
-        event_data.name = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "Name"
-        )
-        event_data.package_full_name = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "PackageFullName"
-        )
-        event_data.program_identifier = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "ProgramId"
-        )
-        event_data.program_instance_identifier = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "ProgramInstanceId"
-        )
-        event_data.publisher = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "Publisher"
-        )
-        event_data.registry_key_path = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "RegistryKeyPath"
-        )
-        event_data.root_directory_path = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "RootDirPath"
-        )
-        event_data.store_application_type = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "StoreAppType"
-        )
-        event_data.uninstall_string = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "UninstallString"
-        )
-        event_data.version = self._GetInventoryStringValue(
-            parser_mediator, application_sub_key, "Version"
-        )
-        event_data.installation_time, corrupted = self._ParseInventoryDateTimeValue(
-            parser_mediator, application_sub_key, "InstallDate"
-        )
-        # The value is named InstallDateMsi or MsiInstallDate depending on
-        # the Windows version.
-        for value_name in ("InstallDateMsi", "MsiInstallDate"):
-            date_time, value_corrupted = self._ParseInventoryDateTimeValue(
-                parser_mediator, application_sub_key, value_name
-            )
-            corrupted = corrupted or value_corrupted
-            if date_time:
-                event_data.msi_installation_time = date_time
-
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _ParseInventoryDateTimeValue(self, parser_mediator, registry_key, value_name):
@@ -1416,6 +1307,50 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         """
         for inventory_sub_key in inventory_key.GetSubkeys():
             callback(parser_mediator, inventory_sub_key)
+
+    def _ParseInventoryValues(
+        self, parser_mediator, registry_key, value_mappings, event_data
+    ):
+        """Parses the values of an inventory sub key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_mappings (dict[str, str]): event data attribute name per value name.
+          event_data (EventData): event data to set the values of.
+
+        Returns:
+          bool: value to indicate a date and time string value was corrupted.
+        """
+        corrupted = False
+
+        for value_name, attribute_name in value_mappings.items():
+            if value_name in self._INVENTORY_DATE_TIME_VALUE_NAMES:
+                value, value_corrupted = self._ParseInventoryDateTimeValue(
+                    parser_mediator, registry_key, value_name
+                )
+                corrupted = corrupted or value_corrupted
+
+            elif value_name in self._INVENTORY_BOOLEAN_VALUE_NAMES:
+                value = self._GetInventoryBooleanValue(
+                    parser_mediator, registry_key, value_name
+                )
+
+            elif value_name in self._INVENTORY_INTEGER_VALUE_NAMES:
+                value = self._GetInventoryIntegerValue(
+                    parser_mediator, registry_key, value_name
+                )
+
+            else:
+                value = self._GetInventoryStringValue(
+                    parser_mediator, registry_key, value_name
+                )
+
+            if value is not None:
+                setattr(event_data, attribute_name, value)
+
+        return corrupted
 
     def _ParseProgramKey(self, parser_mediator, program_key):
         """Parses a program key (a sub key of Root\\Programs) for events.
