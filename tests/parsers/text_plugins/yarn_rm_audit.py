@@ -309,6 +309,46 @@ class YARNResourceManagerAuditLogTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertEqual(number_of_warnings, 1)
 
+    def testProcessWithCallerSignature(self):
+        """Tests the Process function with a caller signature in one of two lines."""
+        plugin = yarn_rm_audit.YARNResourceManagerAuditLogTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "yarn-rm-audit.log",
+            (
+                b"2026-11-26 11:15:43,731 INFO resourcemanager.RMAuditLogger: "
+                b"USER=alice\tOPERATION=Submit Application Request\t"
+                b"TARGET=ClientRMService\tRESULT=SUCCESS\tCALLERCONTEXT=CLI\t"
+                b"CALLERSIGNATURE=ZGVtbw==\tQUEUENAME=default\n"
+                b"2026-11-26 11:15:44,731 INFO resourcemanager.RMAuditLogger: "
+                b"USER=alice\tOPERATION=Submit Application Request\t"
+                b"TARGET=ClientRMService\tRESULT=SUCCESS\tQUEUENAME=batch\n"
+            ),
+        )
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+
+        result = plugin.CheckRequiredFormat(parser_mediator, text_reader)
+        self.assertTrue(result)
+
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        values = [
+            (event_data.caller_context, event_data.caller_signature, event_data.queue)
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(
+            values, [("CLI", "ZGVtbw==", "default"), (None, None, "batch")]
+        )
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
