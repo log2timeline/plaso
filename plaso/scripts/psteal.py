@@ -85,11 +85,17 @@ def Main():
     if tool.dependencies_check and not dependencies.CheckDependencies(
         verbose_output=False
     ):
+        tool.Close()
         return 1
 
+    tool_closed = False
     try:
         tool.ExtractEventsFromSources()
         tool.ProcessStorage()
+        try:
+            tool.Close()
+        finally:
+            tool_closed = True
 
     # Writing to stdout and stderr will raise BrokenPipeError if it
     # receives a SIGPIPE.
@@ -112,7 +118,11 @@ def Main():
         return 1
 
     finally:
-        tool.Close()
+        if not tool_closed:
+            try:
+                tool.Close()
+            except Exception as exception:  # pylint: disable=broad-except
+                logging.error(f"Unable to close tool with error: {exception!s}")
 
     return 0
 

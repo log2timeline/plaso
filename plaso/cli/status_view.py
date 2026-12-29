@@ -446,8 +446,10 @@ class StatusView:
             and not workers_status
         )
         self._output_writer.Write(
-            f"plaso - {self._tool_name:s} version {plaso.__version__:s}\n\n"
+            f"plaso - {self._tool_name:s} version {plaso.__version__:s}\n"
         )
+        if not self._processing_settings:
+            self._output_writer.Write("\n")
         self.PrintExtractionStatusHeader(processing_status)
 
         if show_events:
@@ -614,6 +616,8 @@ class StatusView:
         Args:
           processing_status (ProcessingStatus): processing status.
         """
+        self._PrintProcessingSettings()
+
         self._output_writer.Write(f"Source path\t\t: {self._source_path:s}\n")
         self._output_writer.Write(f"Source type\t\t: {self._source_type:s}\n")
 
@@ -628,8 +632,6 @@ class StatusView:
 
         self._PrintTasksStatus(processing_status)
         self._output_writer.Write("\n")
-
-        self._PrintProcessingSettings()
 
     def PrintExtractionSummary(self, processing_status, number_of_extraction_warnings):
         """Prints a summary of the extraction.

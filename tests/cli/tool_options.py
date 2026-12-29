@@ -180,6 +180,32 @@ class _TestMissingParametersOutputModule:
         return
 
 
+class _TestFailingOpenOutputModule:
+    """Test output module whose Open method raises OSError."""
+
+    NAME = "test_failing_open"
+    DESCRIPTION = "Test output module that fails to open."
+    SUPPORTS_ADDITIONAL_FIELDS = False
+    SUPPORTS_CUSTOM_FIELDS = False
+    WRITES_OUTPUT_FILE = True
+
+    def GetMissingArguments(self):
+        """Retrieves missing output module arguments.
+
+        Returns:
+          list[str]: names of missing arguments.
+        """
+        return []
+
+    def Open(self, **unused_kwargs):
+        """Opens the output module.
+
+        Raises:
+          OSError: always.
+        """
+        raise OSError("Unable to open output path.")
+
+
 class OutputModuleOptionsTest(test_lib.CLIToolTestCase):
     """Tests for the output module options."""
 
@@ -334,6 +360,19 @@ Test argument parser.
             output_manager.OutputManager.DeregisterOutput(
                 _TestMissingParametersOutputModule
             )
+
+        # OSError from Open() raises BadConfigOption.
+        test_tool = TestToolWithOutputModuleOptions(output_writer=output_writer)
+        test_tool._output_format = _TestFailingOpenOutputModule.NAME
+        test_tool._output_filename = "/nonexistent/output.txt"
+        output_manager.OutputManager.RegisterOutput(_TestFailingOpenOutputModule)
+        try:
+            with self.assertRaisesRegex(
+                errors.BadConfigOption, "Unable to open output module"
+            ):
+                test_tool._CreateOutputModule(test_lib.TestOptions())
+        finally:
+            output_manager.OutputManager.DeregisterOutput(_TestFailingOpenOutputModule)
 
     def testParseOutputOptions(self):
         """Tests the _ParseOutputOptions function."""
