@@ -616,6 +616,9 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(path_helper.PathHelper.IsMetadataFile(path_spec))
 
+        # Test without a path specification.
+        self.assertFalse(path_helper.PathHelper.IsMetadataFile(None))
+
     def testSanitizePathSegments(self):
         """Tests the SanitizePathSegments function."""
         # Test with an empty list of path segments.

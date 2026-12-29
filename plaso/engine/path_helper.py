@@ -600,6 +600,9 @@ class PathHelper:
           bool: True if the path specification refers to a file system metadata
               file.
         """
+        if not path_spec:
+            return False
+
         location = getattr(path_spec, "location", None)
         if path_spec.type_indicator == dfvfs_definitions.TYPE_INDICATOR_NTFS:
             return location in cls._METADATA_FILE_LOCATIONS_NTFS
