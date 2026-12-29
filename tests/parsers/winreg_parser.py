@@ -4,6 +4,7 @@
 import contextlib
 import gzip
 import os
+import struct
 import types
 import unittest
 
@@ -59,10 +60,6 @@ def _PatchAttribute(target, attribute_name, value):
 
 class _DamagedFakeFileSystem(fake_file_system.FakeFileSystem):
     """Fake file system of which the directories cannot be read."""
-
-    def FileEntryExistsByPathSpec(self, path_spec):
-        """Raises BackEndError to simulate a damaged directory."""
-        raise dfvfs_errors.BackEndError("damaged directory")
 
     def GetFileEntryByPathSpec(self, path_spec):
         """Raises BackEndError to simulate a damaged directory."""
@@ -263,8 +260,43 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
             "/Users/test/NTUSER.DAT"
         )
         self._CheckParseDirtyFileEntry(
-            file_entry, ["ntuser.dat.LOG1", "ntuser.dat.LOG2"]
+            file_entry, ["ntuser.dat.LOG", "ntuser.dat.LOG1", "ntuser.dat.LOG2"]
         )
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/SYSTEM", file_data)
+        file_system_builder.AddFile("/system.log1", b"")
+
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/SYSTEM")
+        self._CheckParseDirtyFileEntry(file_entry, ["system.log1"])
+
+    def testParseDirtyWithTransactionLogFileType(self):
+        """Tests the Parse function on a file with a transaction log file type."""
+        parser = winreg_parser.WinRegistryParser()
+
+        for file_type in (1, 6):
+            file_data = bytearray(self._ReadDirtyFileData())
+            file_data[28:32] = file_type.to_bytes(4, "little")
+
+            # Update the checksum, which is a XOR of the preceding 32-bit values.
+            checksum = 0
+            for value in struct.unpack("<127I", file_data[:508]):
+                checksum ^= value
+            file_data[508:512] = checksum.to_bytes(4, "little")
+
+            # The file header of a file of type 1 is followed by a dirty vector.
+            file_data[512:516] = b"DIRT"
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            file_object = self._CreateFileObject("dirty.hiv.LOG1", bytes(file_data))
+
+            parser.Parse(parser_mediator, file_object)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 0)
 
     def testParseDirtyWithoutParent(self):
         """Tests the Parse function on a dirty file without a parent directory."""

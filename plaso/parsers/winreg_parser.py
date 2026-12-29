@@ -30,7 +30,7 @@ class WinRegistryParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
     _FILE_TYPE_PRIMARY = 0
 
-    _TRANSACTION_LOG_FILE_SUFFIXES = (".log1", ".log2")
+    _TRANSACTION_LOG_FILE_SUFFIXES = (".LOG", ".LOG1", ".LOG2")
 
     _ARTIFACTS_FILTER_HELPER = artifact_filters.ArtifactDefinitionsFiltersHelper
 
@@ -177,22 +177,19 @@ class WinRegistryParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
 
         # Note that the case of the names can differ, for example NTUSER.DAT and
         # ntuser.dat.LOG1.
-        file_name_lower = file_entry.name.lower()
-        lookup_names = [
-            f"{file_name_lower:s}{suffix:s}"
-            for suffix in self._TRANSACTION_LOG_FILE_SUFFIXES
-        ]
-
         try:
             parent_file_entry = file_entry.GetParentFileEntry()
             if parent_file_entry:
-                for sub_file_entry in parent_file_entry.sub_file_entries:
-                    name = sub_file_entry.name
-                    if name and name.lower() in lookup_names:
-                        transaction_log_file_names.append(name)
+                for suffix in self._TRANSACTION_LOG_FILE_SUFFIXES:
+                    sub_file_entry = parent_file_entry.GetSubFileEntryByName(
+                        f"{file_entry.name:s}{suffix:s}", case_sensitive=False
+                    )
+                    if sub_file_entry:
+                        transaction_log_file_names.append(sub_file_entry.name)
 
         except (
             OSError,
+            ValueError,
             dfvfs_errors.AccessError,
             dfvfs_errors.BackEndError,
             dfvfs_errors.PathSpecError,
@@ -201,7 +198,7 @@ class WinRegistryParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
                 f"Unable to determine transaction log files with error: {exception!s}"
             )
 
-        return sorted(transaction_log_file_names, key=lambda name: (name.lower(), name))
+        return transaction_log_file_names
 
     def _NormalizeKeyPath(self, key_path):
         """Normalizes a Windows Registry key path.
@@ -367,10 +364,10 @@ class WinRegistryParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
             )
             return
 
-        if file_header:
-            self._ProduceDirtyFileWarning(parser_mediator, file_header)
-
         try:
+            if file_header:
+                self._ProduceDirtyFileWarning(parser_mediator, file_header)
+
             win_registry = dfwinreg_registry.WinRegistry()
 
             key_path_prefix = win_registry.GetRegistryFileMapping(registry_file)
