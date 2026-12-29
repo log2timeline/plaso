@@ -131,14 +131,6 @@ class SuperPuTTYSessionsParser(interface.FileObjectParser):
                 "Not a SuperPuTTY sessions file [missing XML root element]"
             )
 
-        file_size = file_object.get_size()
-        if file_size > self._MAXIMUM_FILE_SIZE:
-            parser_mediator.ProduceWarning(
-                f"unsupported file size: {file_size:d} exceeds maximum: "
-                f"{self._MAXIMUM_FILE_SIZE:d}"
-            )
-            return
-
         # The current offset of the file-like object needs to point at the start of
         # the file for ElementTree to parse the XML data correctly.
         file_object.seek(0, os.SEEK_SET)
@@ -161,9 +153,12 @@ class SuperPuTTYSessionsParser(interface.FileObjectParser):
             )
 
         for session_node in root_node.iterfind("SessionData"):
+            if parser_mediator.abort:
+                break
+
             corrupted = False
 
-            port_number = session_node.get("Port")
+            port_number = session_node.get("Port") or None
             if port_number is not None:
                 try:
                     port_number = int(port_number, 10)

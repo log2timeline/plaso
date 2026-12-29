@@ -259,12 +259,33 @@ class SuperPuTTYSessionsParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 1)
 
-    def testParseFileObjectWithUnsupportedFileSize(self):
-        """Tests the ParseFileObject function with an unsupported file size."""
+    def testParseWithUnsupportedFileSize(self):
+        """Tests the Parse function with an unsupported file size."""
         parser = TestSuperPuTTYSessionsParser()
 
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "Sessions.XML",
+            (
+                b'<?xml version="1.0" encoding="utf-8"?>\r\n'
+                b"<ArrayOfSessionData>\r\n"
+                b'  <SessionData SessionId="router01" Host="198.51.100.1" '
+                b'Port="22" Proto="SSH" />\r\n'
+                b"</ArrayOfSessionData>"
+            ),
+        )
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+    def testParseFileObjectWithAbort(self):
+        """Tests the ParseFileObject function when parsing is aborted."""
+        parser = superputty.SuperPuTTYSessionsParser()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
 
         file_object = self._CreateFileObject(
             "Sessions.XML",
@@ -283,10 +304,44 @@ class SuperPuTTYSessionsParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_event_data, 0)
 
+    def testParseFileObjectWithEmptyPortNumber(self):
+        """Tests the ParseFileObject function with an empty port number."""
+        parser = superputty.SuperPuTTYSessionsParser()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "Sessions.XML",
+            (
+                b'<?xml version="1.0" encoding="utf-8"?>\r\n'
+                b"<ArrayOfSessionData>\r\n"
+                b'  <SessionData SessionId="router01" Host="198.51.100.1" '
+                b'Port="" Proto="SSH" />\r\n'
+                b"</ArrayOfSessionData>"
+            ),
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 1)
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "_corrupted": False,
+            "data_type": "superputty:session",
+            "hostname": "198.51.100.1",
+            "port_number": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testParseFileObjectWithMalformedData(self):
         """Tests the ParseFileObject function with malformed data."""
