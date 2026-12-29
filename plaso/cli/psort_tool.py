@@ -467,8 +467,10 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
     def Close(self):
         """Closes any output module opened by the tool."""
         if self._output_module:
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                self._output_module.Close()
+            finally:
+                self._output_module = None
 
     def ProcessStorage(self):
         """Processes a Plaso storage file.
@@ -485,6 +487,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         status_update_callback = self._status_view.GetAnalysisStatusUpdateCallback()
 
         storage_reader = self._GetStorageReader()
+        storage_reader_closed = False
 
         try:
             self._number_of_stored_analysis_reports = (
@@ -492,8 +495,18 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                     self._CONTAINER_TYPE_ANALYSIS_REPORT
                 )
             )
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
         finally:
-            storage_reader.Close()
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )
 
         session = engine.BaseEngine.CreateSession()
 
@@ -516,6 +529,9 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
             output_engine.SetStatusUpdateInterval(self._status_view_interval)
 
+            storage_reader_closed = False
+            output_closed = False
+
             try:
                 output_engine.ExportEvents(
                     storage_reader,
@@ -527,9 +543,30 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                     time_slice=self._time_slice,
                     use_time_slicer=self._use_time_slicer,
                 )
+                try:
+                    storage_reader.Close()
+                finally:
+                    storage_reader_closed = True
+
+                try:
+                    self.Close()
+                finally:
+                    output_closed = True
             finally:
-                storage_reader.Close()
-                self.Close()
+                if not storage_reader_closed:
+                    try:
+                        storage_reader.Close()
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to close storage reader with error: {exception!s}"
+                        )
+                if not output_closed:
+                    try:
+                        self.Close()
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to close output module with error: {exception!s}"
+                        )
         else:
             self.Close()
 
@@ -539,7 +576,18 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         self._output_writer.Write("Processing completed.\n")
 
         storage_reader = self._GetStorageReader()
+        storage_reader_closed = False
         try:
             self._PrintAnalysisReportsDetails(storage_reader)
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
         finally:
-            storage_reader.Close()
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )
