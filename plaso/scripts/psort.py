@@ -8,14 +8,14 @@ See additional details here:
   https://plaso.readthedocs.io/en/latest/sources/user/Using-psort.html
 """
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 import sys
 
 from plaso import dependencies
-from plaso.cli import tools as cli_tools
 from plaso.cli import psort_tool
+from plaso.cli import tools as cli_tools
 from plaso.lib import errors
 
 
@@ -77,8 +77,13 @@ def Main():
     if have_list_option:
         return 0
 
+    tool_closed = False
     try:
         tool.ProcessStorage()
+        try:
+            tool.Close()
+        finally:
+            tool_closed = True
 
     # Writing to stdout and stderr will raise BrokenPipeError if it
     # receives a SIGPIPE.
@@ -94,8 +99,17 @@ def Main():
         return 1
 
     except errors.BadConfigOption as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
+
+    finally:
+        if not tool_closed:
+            try:
+                tool.Close()
+            except Exception as exception:  # pylint: disable=broad-except
+                logging.error(f"Unable to close tool with error: {exception!s}")
 
     return 0
 

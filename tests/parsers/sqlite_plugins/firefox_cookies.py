@@ -85,6 +85,15 @@ class Firefox10CookiesPluginTest(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredTablesAndColumnsExcludesSchema2(self):
+        """Tests FirefoxCookie10Plugin skips schema-2 databases with baseDomain."""
+        plugin = firefox_cookies.FirefoxCookie10Plugin()
+        _, database = self._OpenDatabaseFile(["firefox", "firefox_2_cookies.sqlite"])
+        try:
+            self.assertFalse(plugin.CheckRequiredTablesAndColumns(database))
+        finally:
+            database.Close()
+
 
 if __name__ == "__main__":
     unittest.main()

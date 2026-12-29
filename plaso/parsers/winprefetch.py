@@ -121,8 +121,12 @@ class WinPrefetchParser(interface.FileObjectParser):
         """
         format_version = scca_file.format_version
         executable_filename = scca_file.executable_filename
-        executable_filename_lower = executable_filename.lower()
-        executable_filename_length = len(executable_filename)
+        executable_filename_lower = (
+            executable_filename.lower() if executable_filename else ""
+        )
+        executable_filename_length = (
+            len(executable_filename) if executable_filename else 0
+        )
         prefetch_hash = scca_file.prefetch_hash
         run_count = scca_file.run_count
         number_of_volumes = scca_file.number_of_volumes
@@ -149,6 +153,9 @@ class WinPrefetchParser(interface.FileObjectParser):
                 event_data.serial_number = volume_serial_number
 
                 parser_mediator.ProduceEventData(event_data)
+
+            if not volume_device_path or not executable_filename_lower:
+                continue
 
             volume_device_path_length = len(volume_device_path)
             for filename in iter(scca_file.filenames):
