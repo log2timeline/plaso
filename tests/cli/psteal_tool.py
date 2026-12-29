@@ -820,6 +820,7 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
     def testProcessStorageWithMissingStorageFileAfterAnalysis(self):
         """Tests ProcessStorage if the storage file cannot be read after analysis."""
+        # pylint: disable=invalid-name
         output_writer = test_lib.TestOutputWriter(encoding="utf-8")
         test_tool = psteal_tool.PstealTool(output_writer=output_writer)
         test_tool._analysis_plugins = {"tagging": None}
