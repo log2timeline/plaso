@@ -11,8 +11,8 @@ See additional details here:
   https://plaso.readthedocs.io/en/latest/sources/user/Creating-a-timeline.html#using-psteal
 """
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 import sys
 
@@ -85,11 +85,17 @@ def Main():
     if tool.dependencies_check and not dependencies.CheckDependencies(
         verbose_output=False
     ):
+        tool.Close()
         return 1
 
+    tool_closed = False
     try:
         tool.ExtractEventsFromSources()
         tool.ProcessStorage()
+        try:
+            tool.Close()
+        finally:
+            tool_closed = True
 
     # Writing to stdout and stderr will raise BrokenPipeError if it
     # receives a SIGPIPE.
@@ -100,9 +106,23 @@ def Main():
         logging.warning("Aborted by user.")
         return 1
 
-    except errors.SourceScannerError as exception:
+    except (
+        OSError,
+        RuntimeError,
+        errors.BadConfigOption,
+        errors.SourceScannerError,
+    ) as exception:
+        # Display message on stdout as well as the log file.
+        print(exception)
         logging.warning(exception)
         return 1
+
+    finally:
+        if not tool_closed:
+            try:
+                tool.Close()
+            except Exception as exception:  # pylint: disable=broad-except
+                logging.error(f"Unable to close tool with error: {exception!s}")
 
     return 0
 

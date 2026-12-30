@@ -76,10 +76,10 @@ class SRUMNetworkConnectivityUsageEventData(events.EventData):
       application (str): application.
       identifier (int): record identifier.
       interface_luid (int): interface locally unique identifier (LUID).
-      last_connected_time (dfdatetime.DateTimeValues): last date and time the connection
-          was established.
       l2_profile_flags (int): L2 profile flags.
       l2_profile_identifier (int): L2 profile identifier.
+      last_connected_time (dfdatetime.DateTimeValues): last date and time the connection
+          was established.
       recorded_time (dfdatetime.DateTimeValues): date and time the sample was recorded.
       user_identifier (str): user identifier, which is a Windows NT security identifier.
     """
@@ -90,6 +90,7 @@ class SRUMNetworkConnectivityUsageEventData(events.EventData):
         """Initializes event data."""
         super().__init__(data_type=self.DATA_TYPE)
         self.application = None
+        self.connected_time = None
         self.identifier = None
         self.interface_luid = None
         self.last_connected_time = None
@@ -410,12 +411,18 @@ class SystemResourceUsageMonitorESEDBPlugin(interface.ESEDBPlugin):
             )
             return None, None
 
+        if not isinstance(mapped_value, bytes):
+            parser_mediator.ProduceWarning(
+                "unsupported non-bytes IdBlob value in SruDbIdMapTable"
+            )
+            return None, None
+
         if identifier_type == 3:
             try:
                 fwnt_identifier = pyfwnt.security_identifier()
                 fwnt_identifier.copy_from_byte_stream(mapped_value)
                 mapped_value = fwnt_identifier.get_string()
-            except OSError:
+            except (OSError, TypeError, ValueError):
                 parser_mediator.ProduceWarning(
                     "unable to decode IdBlob value as Windows NT security identifier"
                 )
@@ -458,7 +465,7 @@ class SystemResourceUsageMonitorESEDBPlugin(interface.ESEDBPlugin):
 
             if identifier in identifier_mappings:
                 parser_mediator.ProduceWarning(
-                    f"identifier: {identifier:d} already exists in mappings."
+                    f"identifier: {identifier!s} already exists in mappings."
                 )
                 continue
 
