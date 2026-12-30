@@ -302,13 +302,24 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
             data_type="test", format_string_pieces=self._TEST_FORMAT_STRING_PIECES
         )
         event_formatter._CreateFormatStringMaps()
+        self.assertEqual(
+            event_formatter._format_string_pieces_map,
+            [["description"], [], ["numeric"], ["optional"], ["text"]],
+        )
 
-        with self.assertRaises(RuntimeError):
-            format_string_pieces = ["{too} {many} formatting placeholders"]
-            event_formatter = interface.ConditionalEventFormatter(
-                data_type="test", format_string_pieces=format_string_pieces
-            )
-            event_formatter._CreateFormatStringMaps()
+        format_string_pieces = [
+            "Device: {device_name} ({hardware})",
+            "Repeated: {value} (0x{value:02x})",
+            "Static text",
+        ]
+        event_formatter = interface.ConditionalEventFormatter(
+            data_type="test", format_string_pieces=format_string_pieces
+        )
+        event_formatter._CreateFormatStringMaps()
+        self.assertEqual(
+            event_formatter._format_string_pieces_map,
+            [["device_name", "hardware"], ["value"], []],
+        )
 
     def testGetFormatStringAttributeNames(self):
         """Tests the GetFormatStringAttributeNames function."""
@@ -320,6 +331,16 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
         )
         attribute_names = event_formatter.GetFormatStringAttributeNames()
         self.assertEqual(sorted(attribute_names), expected_attribute_names)
+
+        multi_attr_formatter = interface.ConditionalEventFormatter(
+            data_type="test",
+            format_string_pieces=[
+                "Device: {device_name} ({hardware})",
+                "Repeated: {value} (0x{value:02x})",
+            ],
+        )
+        attribute_names = multi_attr_formatter.GetFormatStringAttributeNames()
+        self.assertEqual(sorted(attribute_names), ["device_name", "hardware", "value"])
 
     def testGetMessage(self):
         """Tests the GetMessage function."""
@@ -338,6 +359,53 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
             "Text: but we're still trying to say something about the event"
         )
         self.assertEqual(message, expected_message)
+
+        # Piece with multiple attribute names is included only when all
+        # referenced attributes are present and not None.
+        multi_attr_formatter = interface.ConditionalEventFormatter(
+            data_type="test",
+            format_string_pieces=[
+                "Device: {device_name} ({hardware})",
+                "Source: {source_name} (v{software_version})",
+                "Fallback",
+            ],
+        )
+        message = multi_attr_formatter.GetMessage(
+            {
+                "device_name": "iPhone",
+                "hardware": "iPhone14,2",
+                "source_name": "Health",
+                "software_version": "17.0",
+            }
+        )
+        self.assertEqual(
+            message,
+            "Device: iPhone (iPhone14,2) Source: Health (v17.0) Fallback",
+        )
+
+        # Omit pieces where any referenced attribute is missing or None.
+        message = multi_attr_formatter.GetMessage(
+            {
+                "device_name": "iPhone",
+                "source_name": "Health",
+                "software_version": None,
+            }
+        )
+        self.assertEqual(message, "Fallback")
+
+        # Falsy non-None values (such as 0 and empty string) and repeated
+        # attribute placeholders are still formatted and included.
+        edge_formatter = interface.ConditionalEventFormatter(
+            data_type="test",
+            format_string_pieces=[
+                "Pair: {label}={count}",
+                "Repeated: {count} (0x{count:02x})",
+            ],
+        )
+        self.assertEqual(
+            edge_formatter.GetMessage({"label": "", "count": 0}),
+                "Pair: =0 Repeated: 0 (0x00)",
+        )
 
     def testGetMessageShort(self):
         """Tests the GetMessageShort function."""
@@ -367,6 +435,32 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
         )
         message_short = event_formatter.GetMessageShort(event_values)
         self.assertEqual(message_short, "Desc: this is beyond words")
+
+        # Short pieces also support multiple attribute names per piece.
+        multi_attr_formatter = interface.ConditionalEventFormatter(
+            data_type="test",
+            format_string_pieces=["Device: {device_name} ({hardware})"],
+            format_string_short_pieces=[
+                "{device_name} ({hardware})",
+                "Fallback",
+            ],
+        )
+        self.assertEqual(
+            multi_attr_formatter.GetMessageShort(
+                {"device_name": "iPhone", "hardware": "iPhone14,2"}
+            ),
+                "iPhone (iPhone14,2) Fallback",
+        )
+        self.assertEqual(
+            multi_attr_formatter.GetMessageShort({"device_name": "iPhone"}),
+                "Fallback",
+        )
+        self.assertEqual(
+            multi_attr_formatter.GetMessageShort(
+                {"device_name": "iPhone", "hardware": None}
+            ),
+                "Fallback",
+        )
 
 
 if __name__ == "__main__":
