@@ -86,6 +86,15 @@ class ESEDBParserTest(test_lib.ParserTestCase):
         expected_message = "unable to open file with error: Missing file object."
         self.assertEqual(test_warning.message, expected_message)
 
+    def testParseWithMalformedDefinitionFile(self):
+        """Tests the Parse function with a malformed definition file."""
+        messages = self._ParseFileWithMalformedDefinitionFile(
+            ["SRUDB.dat"], esedb.ESEDBParser(), "srum"
+        )
+        messages = [message for message in messages if "definition file" in message]
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages[0].startswith("srum skipped, "))
+
 
 if __name__ == "__main__":
     unittest.main()

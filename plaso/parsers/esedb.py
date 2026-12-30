@@ -2,6 +2,7 @@
 
 import pyesedb
 
+from plaso.lib import errors
 from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import logger
@@ -138,6 +139,8 @@ class ESEDBParser(interface.FileObjectParser):
                     plugin.UpdateChainAndProcess(
                         parser_mediator, cache=cache, database=database
                     )
+                except errors.MalformedDefinitionFileError as exception:
+                    parser_mediator.ProduceDefinitionFileWarning(plugin.NAME, exception)
                 except Exception as exception:  # pylint: disable=broad-except
                     parser_mediator.ProduceWarning(
                         f"plugin: {plugin_name:s} unable to parse ESE database with "

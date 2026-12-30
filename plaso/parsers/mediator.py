@@ -10,6 +10,7 @@ from plaso.engine import path_helper
 from plaso.engine import profilers
 from plaso.helpers import language_tags
 from plaso.helpers.windows import languages
+from plaso.parsers import logger
 
 
 class ParserMediator:
@@ -71,6 +72,7 @@ class ParserMediator:
         self._parsers_memory_profiler = None
         self._preferred_code_page = None
         self._process_information = None
+        self._reported_definition_errors = set()
         self._resolver_context = resolver_context
         self._storage_writer = None
         self._temporary_directory = None
@@ -484,6 +486,28 @@ class ParserMediator:
         """Removes the last added parser or parser plugin from the parser chain."""
         self._cached_parser_chain = None
         self._parser_chain_components.pop()
+
+    def ProduceDefinitionFileWarning(self, name, error, path_spec=None):
+        """Produces an extraction warning about a malformed definition file.
+
+        A parser or plugin cannot be used until its definition file is fixed, so the
+        warning is produced once instead of for every file, key or record.
+
+        Args:
+          name (str): name of the parser or plugin that is skipped.
+          error (MalformedDefinitionFileError): error that was raised.
+          path_spec (Optional[dfvfs.PathSpec]): path specification, where None
+              will use the path specification of current file entry set in
+              the mediator.
+
+        Raises:
+          RuntimeError: when storage writer is not set.
+        """
+        message = f"{name:s} skipped, {error!s}"
+        if message not in self._reported_definition_errors:
+            self._reported_definition_errors.add(message)
+            logger.error(message)
+            self.ProduceWarning(message, path_spec=path_spec)
 
     def ProduceEventData(self, event_data, corrupted=False, recovered=False):
         """Produces event data.

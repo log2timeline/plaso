@@ -152,6 +152,39 @@ class ParserTestCase(shared_test_lib.BaseTestCase):
 
         return storage_writer
 
+    def _ParseFileWithMalformedDefinitionFile(self, path_segments, parser, plugin_name):
+        """Parses a file twice with a plugin that has a malformed definition file.
+
+        Args:
+          path_segments (list[str]): path segments inside the test data directory.
+          parser (FileObjectParser): parser.
+          plugin_name (str): name of the plugin.
+
+        Returns:
+          list[str]: messages of the extraction warnings.
+
+        Raises:
+          SkipTest: if the path inside the test data directory does not exist and
+              the test should be skipped.
+        """
+        # pylint: disable=protected-access
+        parser.EnablePlugins([plugin_name])
+        parser._plugins_per_name[plugin_name]._definition = b"name: malformed\n"
+
+        file_entry = self._GetTestFileEntry(path_segments)
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        for _ in range(2):
+            parser.Parse(parser_mediator, file_entry.GetFileObject())
+
+        return [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+
     def CheckEventData(self, event_data, expected_event_values):
         """Asserts that event data matches the expected values.
 

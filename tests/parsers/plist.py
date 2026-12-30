@@ -400,6 +400,16 @@ class PlistParserTest(test_lib.ParserTestCase):
         finally:
             setattr(parser, "_ReadPlist", original_read_plist)
 
+    def testParseWithMalformedDefinitionFile(self):
+        """Tests the Parse function with a malformed definition file."""
+        messages = self._ParseFileWithMalformedDefinitionFile(
+            ["plist", "com.apple.loginitems.plist"],
+            plist.PlistParser(),
+            "macos_login_items_plist",
+        )
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages[0].startswith("macos_login_items_plist skipped, "))
+
 
 if __name__ == "__main__":
     unittest.main()

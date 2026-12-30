@@ -98,6 +98,18 @@ class OLECFParserTest(test_lib.ParserTestCase):
         )
         self.assertTrue(test_warning.message.startswith(expected_message))
 
+    def testParseWithMalformedDefinitionFile(self):
+        """Tests the Parse function with a malformed definition file."""
+        messages = self._ParseFileWithMalformedDefinitionFile(
+            ["automaticDestinations-ms", "1b4dd67f29cb1962.automaticDestinations-ms"],
+            olecf.OLECFParser(),
+            "olecf_automatic_destinations",
+        )
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(
+            messages[0].startswith("olecf_automatic_destinations skipped, ")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

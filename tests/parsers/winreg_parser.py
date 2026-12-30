@@ -467,6 +467,14 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
+    def testParseWithMalformedDefinitionFile(self):
+        """Tests the Parse function with a malformed definition file."""
+        messages = self._ParseFileWithMalformedDefinitionFile(
+            ["NTUSER-WIN7.DAT"], winreg_parser.WinRegistryParser(), "userassist"
+        )
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages[0].startswith("userassist skipped, "))
+
 
 if __name__ == "__main__":
     unittest.main()

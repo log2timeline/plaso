@@ -305,6 +305,9 @@ class PlistParser(interface.FileObjectParser):
                 )
                 found_matching_plugin = True
 
+            except errors.MalformedDefinitionFileError as exception:
+                parser_mediator.ProduceDefinitionFileWarning(plugin.NAME, exception)
+
             except Exception as exception:  # pylint: disable=broad-except
                 parser_mediator.ProduceWarning(
                     f"plugin: {plugin_name:s} unable to parse plist file with error: "
