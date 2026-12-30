@@ -82,10 +82,26 @@ class AnalysisMediatorTest(test_lib.AnalysisPluginTestCase):
         )
         self.assertEqual(username, "testuser1")
 
+        # Forensic disk-image paths lack a Windows drive letter and may use
+        # either backslashes (NTFS) or forward slashes (TSK).
+        username = analysis_mediator.GetUsernameForPath("\\Users\\testuser1\\Downloads")
+        self.assertEqual(username, "testuser1")
+
+        username = analysis_mediator.GetUsernameForPath("/Users/testuser1/Downloads")
+        self.assertEqual(username, "testuser1")
+
         username = analysis_mediator.GetUsernameForPath(
             "C:\\Users\\testuser2\\Downloads"
         )
         self.assertIsNone(username)
+
+    def testProduceAnalysisResult(self):
+        """Tests the ProduceAnalysisResult function updates activity timestamp."""
+        analysis_mediator = mediator.AnalysisMediator()
+        self.assertEqual(analysis_mediator.last_activity_timestamp, 0.0)
+
+        analysis_mediator.ProduceAnalysisResult(reports.AnalysisReport())
+        self.assertGreater(analysis_mediator.last_activity_timestamp, 0.0)
 
     def testProduceAnalysisReport(self):
         """Tests the ProduceAnalysisReport function."""

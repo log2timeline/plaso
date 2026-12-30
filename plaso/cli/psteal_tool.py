@@ -7,6 +7,7 @@ import textwrap
 from plaso import output  # pylint: disable=unused-import
 
 from plaso.cli import extraction_tool
+from plaso.cli import logger
 from plaso.cli import tool_options
 from plaso.cli import views
 from plaso.cli.helpers import manager as helpers_manager
@@ -357,8 +358,10 @@ class PstealTool(
     def Close(self):
         """Closes any output module opened by the tool."""
         if self._output_module:
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                self._output_module.Close()
+            finally:
+                self._output_module = None
 
     def ProcessStorage(self):
         """Processes a Plaso storage file.
@@ -372,9 +375,7 @@ class PstealTool(
             self._storage_file_path
         )
         if not storage_reader:
-            if self._output_module:
-                self._output_module.Close()
-                self._output_module = None
+            self.Close()
             raise errors.BadConfigOption(
                 f"Format of storage file: {self._storage_file_path:s} not supported"
             )
@@ -401,6 +402,9 @@ class PstealTool(
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
+            storage_reader_closed = False
+            output_closed = False
+
             try:
                 output_engine.ExportEvents(
                     storage_reader,
@@ -411,9 +415,30 @@ class PstealTool(
                     time_slice=self._time_slice,
                     use_time_slicer=self._use_time_slicer,
                 )
+                try:
+                    storage_reader.Close()
+                finally:
+                    storage_reader_closed = True
+
+                try:
+                    self.Close()
+                finally:
+                    output_closed = True
             finally:
-                storage_reader.Close()
-                self.Close()
+                if not storage_reader_closed:
+                    try:
+                        storage_reader.Close()
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to close storage reader with error: {exception!s}"
+                        )
+                if not output_closed:
+                    try:
+                        self.Close()
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to close output module with error: {exception!s}"
+                        )
         else:
             self.Close()
 
