@@ -203,6 +203,7 @@ class LANDeskSoftwareMonitoringPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+        self.assertFalse(getattr(event_data, "_corrupted"))
 
         expected_event_values = {
             "data_type": "windows:registry:landesk:software_monitoring",
@@ -212,6 +213,7 @@ class LANDeskSoftwareMonitoringPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+        self.assertFalse(getattr(event_data, "_corrupted"))
 
         expected_event_values = {
             "data_type": "windows:registry:landesk:software_monitoring",
@@ -224,6 +226,50 @@ class LANDeskSoftwareMonitoringPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+    def testProcessCorrupted(self):
+        """Tests that only values that cannot be read are marked as corrupted."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "MonitorLog",
+            key_path_prefix="HKEY_LOCAL_MACHINE",
+            relative_key_path=self._KEY_PATH,
+        )
+        expected_corrupted = {}
+        for value_name, data_type in (
+            ("Current User", dfwinreg_definitions.REG_SZ),
+            ("First Started", dfwinreg_definitions.REG_BINARY),
+            ("Last Started", dfwinreg_definitions.REG_BINARY),
+            ("Total Runs", dfwinreg_definitions.REG_DWORD),
+        ):
+            for value_class, corrupted in (
+                (_FakeUnreadableWinRegistryValue, True),
+                (dfwinreg_fake.FakeWinRegistryValue, False),
+            ):
+                name = f"C:/Temp/{value_name:s} {corrupted!s}.exe"
+                subkey = dfwinreg_fake.FakeWinRegistryKey(name)
+                subkey.AddValue(value_class(value_name, data_type=data_type))
+                registry_key.AddSubkey(name, subkey)
+                expected_corrupted[name] = corrupted
+
+        # A string value with a lone surrogate can be read but not decoded.
+        name = "C:/Temp/surrogate.exe"
+        subkey = dfwinreg_fake.FakeWinRegistryKey(name)
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Current User", data=b"\x00\xd8", data_type=dfwinreg_definitions.REG_SZ
+        )
+        subkey.AddValue(registry_value)
+        registry_key.AddSubkey(name, subkey)
+        expected_corrupted[name] = True
+
+        plugin = landesk.LANDeskSoftwareMonitoringPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        corrupted_per_path = {
+            event_data.path: getattr(event_data, "_corrupted")
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        }
+        self.assertEqual(corrupted_per_path, expected_corrupted)
 
     def testProcessWithUnreadableValues(self):
         """Tests the Process function on values of which the data cannot be read."""
@@ -269,6 +315,7 @@ class LANDeskSoftwareMonitoringPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+        self.assertTrue(getattr(event_data, "_corrupted"))
 
 
 if __name__ == "__main__":
