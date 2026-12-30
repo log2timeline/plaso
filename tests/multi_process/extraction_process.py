@@ -278,6 +278,36 @@ class TestEventExtractionWorkerWithMissingDirectory(worker.EventExtractionWorker
         return super().PopLocalDirectoryPathSpec()
 
 
+class TestStorageFileRecordingExtractionWorker(worker.EventExtractionWorker):
+    """Event extraction worker that records if the task storage file exists.
+
+    Attributes:
+      storage_file_exists (list[bool]): whether the task storage file existed, per
+          processed file entry.
+    """
+
+    def __init__(self, storage_file_path):
+        """Initializes an event extraction worker.
+
+        Args:
+          storage_file_path (str): path of the task storage file.
+        """
+        super().__init__()
+        self._storage_file_path = storage_file_path
+        self.storage_file_exists = []
+
+    # pylint: disable=unused-argument
+    def ProcessFileEntry(self, parser_mediator, file_entry):
+        """Processes a file entry.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          file_entry (dfvfs.FileEntry): file entry.
+        """
+        self.storage_file_exists.append(os.path.exists(self._storage_file_path))
+
+
 class TestExtractionWorkerProcess(extraction_process.ExtractionWorkerProcess):
     """Extraction worker process for testing."""
 
@@ -737,6 +767,51 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             self.assertTrue(task.aborted)
             self.assertEqual(extraction_worker.processed_locations, test_file_paths[:1])
             self.assertEqual(test_process._number_of_consumed_sources, 1)
+
+    def testProcessTaskWithInMemoryStorage(self):
+        """Tests the _ProcessTask function keeps the task storage in memory."""
+        test_file_path = self._GetTestFilePath(["testdir", "filter_1.txt"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+
+        session = sessions.Session()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            task = tasks.Task(session_identifier=session.identifier)
+            task.path_specs = [path_spec]
+
+            storage_file_path = test_process._GetTaskStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            extraction_worker = TestStorageFileRecordingExtractionWorker(
+                storage_file_path
+            )
+            test_process._extraction_worker = extraction_worker
+
+            task_storage_writer = self._CreateStorageWriter()
+            test_process._parser_mediator = self._CreateParserMediator(
+                task_storage_writer
+            )
+            test_process._ProcessTask(task)
+
+            # The task storage file is only written after the task was processed.
+            self.assertEqual(extraction_worker.storage_file_exists, [False])
+
+            processed_storage_file_path = test_process._GetProcessedStorageFilePath(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            self.assertTrue(os.path.exists(processed_storage_file_path))
 
     def testStartAndStopProfiling(self):
         """Tests the _StartProfiling and _StopProfiling functions."""
