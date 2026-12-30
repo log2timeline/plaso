@@ -63,14 +63,17 @@ class TestThread:
     # The method names match those of threading.Thread.
     # pylint: disable=invalid-name
 
-    def __init__(self, alive=True):
+    def __init__(self, alive=True, exit_on_join=False):
         """Initializes a thread stand-in.
 
         Args:
           alive (Optional[bool]): value returned by is_alive.
+          exit_on_join (Optional[bool]): True if the thread is no longer alive after
+              join was called.
         """
         super().__init__()
         self._alive = alive
+        self._exit_on_join = exit_on_join
         self.join_calls = []
 
     def is_alive(self):
@@ -88,6 +91,8 @@ class TestThread:
           timeout (Optional[float]): timeout in seconds.
         """
         self.join_calls.append(timeout)
+        if self._exit_on_join:
+            self._alive = False
 
 
 class TestZMQContext:
@@ -792,11 +797,26 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.QueueAlreadyClosed):
             test_queue.Close(abort=False)
 
-        # Close with abort=True when responder thread is still alive logs error.
+        # Close with abort=True when responder thread is still alive logs error and
+        # does not close the socket.
+        fake_socket = TestZMQSocket()
+        test_queue._zmq_socket = fake_socket
+        test_queue._zmq_context = (
+            zmq.Context()
+        )  # pylint: disable=abstract-class-instantiated
         fake_thread = TestThread(alive=True)
         test_queue._zmq_thread = fake_thread
         test_queue.Close(abort=True)
         self.assertEqual(len(fake_thread.join_calls), 1)
+        self.assertEqual(fake_socket.close_calls, [])
+        self.assertIsNotNone(test_queue._zmq_context)
+
+        # Close with abort=True closes the socket and terminates the context once the
+        # responder thread has exited.
+        test_queue._zmq_thread = TestThread(alive=True, exit_on_join=True)
+        test_queue.Close(abort=True)
+        self.assertEqual(fake_socket.close_calls, [0])
+        self.assertIsNone(test_queue._zmq_context)
 
         def _RaiseQueueEmpty(unused_socket, deserialize=True):
             _ = deserialize
