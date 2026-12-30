@@ -70,8 +70,12 @@ class WindowsVersionPlugin(interface.WindowsRegistryPlugin):
             event_data.service_pack = self._GetValueFromKey(registry_key, "CSDVersion")
             event_data.version = self._GetValueFromKey(registry_key, "CurrentVersion")
 
-            installation_time = registry_value.GetDataAsObject()
-            if installation_time:
+            installation_time = self._GetValueFromKey(registry_key, "InstallDate")
+            if (
+                isinstance(installation_time, int)
+                and not isinstance(installation_time, bool)
+                and installation_time
+            ):
                 event_data.installation_time = dfdatetime_posix_time.PosixTime(
                     timestamp=installation_time
                 )

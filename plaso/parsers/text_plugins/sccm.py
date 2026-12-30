@@ -126,7 +126,9 @@ class SCCMTextPlugin(interface.TextPlugin):
     # so we look for match anywhere in lines.
 
     VERIFICATION_GRAMMAR = (
-        pyparsing.Regex(r".*<!\[LOG\[.*]LOG]!><", re.DOTALL) + _DATE_TIME + _COMPONENT
+        pyparsing.Regex(r".*?<!\[LOG\[(?:(?!<!\[LOG\[).)*?]LOG]!><", re.DOTALL)
+        + _DATE_TIME
+        + _COMPONENT
     )
 
     VERIFICATION_LITERALS = ["<![LOG[", ']LOG]!><time="']
@@ -185,8 +187,10 @@ class SCCMTextPlugin(interface.TextPlugin):
                     year,
                 ) = time_elements_structure
 
+                # SCCM writes Windows TIME_ZONE_INFORMATION.Bias where
+                # UTC = local + bias (for example -330 for UTC+05:30).
                 time_zone_offset = utc_offset_minutes[1]
-                if utc_offset_minutes[0] == "-":
+                if utc_offset_minutes[0] == "+":
                     time_zone_offset *= -1
 
             else:
@@ -221,7 +225,7 @@ class SCCMTextPlugin(interface.TextPlugin):
             else:
                 # TODO: improve precision support, but for now ignore the 100ns
                 # precision.
-                microseconds = int(fraction_of_second[:6], 10)
+                microseconds = int(fraction_of_second[:6].ljust(6, "0"), 10)
                 time_elements_tuple = (
                     year,
                     month,

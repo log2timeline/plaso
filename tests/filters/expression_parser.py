@@ -294,20 +294,15 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(parser._stack), 3)
         self.assertEqual(binary_expression.args, [])
 
-    def testCombineParenthesis(self):
-        """Tests the _CombineParenthesis function."""
+    def testParseUnmatchedParenthesis(self):
+        """Tests Parse rejects standalone or unmatched parentheses."""
         parser = expression_parser.EventFilterExpressionParser()
-        parser._Reset()
 
-        parser._CombineParenthesis()
+        with self.assertRaises(errors.ParseError):
+            parser.Parse("(")
 
-        parser._AddBracketOpen()
-        parser._AddBinaryOperator(string="&&")
-        parser._AddBracketClose()
-        self.assertEqual(len(parser._stack), 3)
-
-        parser._CombineParenthesis()
-        self.assertEqual(len(parser._stack), 1)
+        with self.assertRaises(errors.ParseError):
+            parser.Parse(")")
 
     def testGetNextToken(self):
         """Tests the _GetNextToken function."""
@@ -578,6 +573,25 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.ParseError):
             parser.Parse("a is 3)")
 
+    def testParseWithHexadecimalIntegers(self):
+        """Tests the Parse function with hexadecimal integers."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("a == 0xff")
+        self.assertEqual(expression.args, [255])
+
+        expression = parser.Parse("a == 0x1F")
+        self.assertEqual(expression.args, [31])
+
+        expression = parser.Parse("a == 0x10")
+        self.assertEqual(expression.args, [16])
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse("a == 0xZZ")
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse("a == 0x1g")
+
     def testParseWithEscaping(self):
         """Tests the Parse function with escaping."""
         parser = expression_parser.EventFilterExpressionParser()
@@ -616,6 +630,28 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
         # This fails as it's not really a hex escaped string.
         with self.assertRaises(errors.ParseError):
             parser.Parse(r'a is "\xJZ"')
+
+    def testParseWithNonASCIIHexadecimalEscaping(self):
+        """Tests the Parse function with non-ASCII hexadecimal escaping."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse(r'a is "\xff"')
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse(r"a is '\x80'")
+
+    def testParseOperatorPrecedenceWithParentheses(self):
+        """Tests AND/OR precedence with parenthesized right-hand operands."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("a == 1 or b == 2 and (c == 3 or d == 4)")
+        self.assertEqual(expression.operator, "or")
+        self.assertEqual(expression.args[0].attribute, "a")
+        self.assertEqual(expression.args[1].operator, "and")
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse('data_type is "fs:stat" and filename contains PATH()')
 
     def testParseWithEvents(self):
         """Tests the Parse function with events."""
@@ -679,6 +715,48 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
             event_tag,
             True,
         )
+
+    def testParseWithSymbolicBinaryOperators(self):
+        """Tests the Parse function with the && and || binary operators."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("a is 1 && b is 2")
+        event_filter = expression.Compile()
+        self.assertIsInstance(event_filter, filters.AndFilter)
+
+        expression = parser.Parse("a is 1 || b is 2")
+        event_filter = expression.Compile()
+        self.assertIsInstance(event_filter, filters.OrFilter)
+
+        # Test that && takes precedence over ||, the same as "and" over "or".
+        expression = parser.Parse("a is 1 || b is 2 && c is 3")
+        event_filter = expression.Compile()
+        self.assertIsInstance(event_filter, filters.OrFilter)
+        self.assertIsInstance(event_filter.args[1], filters.AndFilter)
+
+        expression = parser.Parse("(a is 1 || b is 2) && c is 3")
+        event_filter = expression.Compile()
+        self.assertIsInstance(event_filter, filters.AndFilter)
+        self.assertIsInstance(event_filter.args[0], filters.OrFilter)
+
+        # Test a single & or | is not a binary operator.
+        with self.assertRaises(errors.ParseError):
+            parser.Parse("a is 1 & b is 2")
+
+        with self.assertRaises(errors.ParseError):
+            parser.Parse("a is 1 | b is 2")
+
+    def testParseNegativeNumericLiterals(self):
+        """Tests Parse supports negative integers, floats, and DATETIME values."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("longitude < -122.5 and offset == -42")
+        event_filter = expression.Compile()
+        self.assertIsInstance(event_filter, filters.AndFilter)
+
+        dt_expression = parser.Parse("timestamp < DATETIME(-1000000)")
+        dt_filter = dt_expression.Compile()
+        self.assertIsInstance(dt_filter, filters.LessThanOperator)
 
 
 if __name__ == "__main__":

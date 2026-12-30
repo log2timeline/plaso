@@ -69,9 +69,17 @@ class MacOSBluetoothPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        paired_devices = match.get("PairedDevices", [])
+        paired_devices = match.get("PairedDevices")
+        if not isinstance(paired_devices, (list, set, tuple)):
+            paired_devices = ()
 
-        for device_identifier, plist_key in match.get("DeviceCache", {}).items():
+        device_cache = match.get("DeviceCache")
+        if not isinstance(device_cache, dict):
+            return
+
+        for device_identifier, plist_key in device_cache.items():
+            if not isinstance(plist_key, dict):
+                continue
             event_data = MacOSBluetoothEventData()
             event_data.device_identifier = device_identifier
             event_data.device_name = plist_key.get("Name")

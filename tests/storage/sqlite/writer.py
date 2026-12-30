@@ -11,8 +11,8 @@ from plaso.storage import time_range as storage_time_range
 from plaso.storage.sqlite import writer as sqlite_writer
 
 from tests import test_lib as shared_test_lib
-from tests.storage import test_lib
 from tests.containers import test_lib as containers_test_lib
+from tests.storage import test_lib
 
 
 class SQLiteStorageWriterTest(test_lib.StorageTestCase):
@@ -46,6 +46,16 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
             test_events.append(event)
 
         return test_events
+
+    def testInitialize(self):
+        """Tests the __init__ function."""
+        storage_writer = sqlite_writer.SQLiteStorageWriter()
+        self.assertEqual(storage_writer._storage_type, definitions.STORAGE_TYPE_SESSION)
+
+        storage_writer = sqlite_writer.SQLiteStorageWriter(
+            storage_type=definitions.STORAGE_TYPE_TASK
+        )
+        self.assertEqual(storage_writer._storage_type, definitions.STORAGE_TYPE_TASK)
 
     def testAddAttributeContainer(self):
         """Tests the AddAttributeContainer function."""
@@ -213,6 +223,32 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
 
                 event_source = storage_writer.GetNextWrittenEventSource()
                 self.assertIsNone(event_source)
+
+                # Calling GetNextWrittenEventSource at end-of-stream must not
+                # trigger GetAttributeContainerByIndex (which flushes caches).
+                original_get_by_index = (
+                    storage_writer._store.GetAttributeContainerByIndex
+                )
+                index_calls = []
+
+                def _RecordingGetByIndex(container_type, index):
+                    index_calls.append((container_type, index))
+                    return original_get_by_index(container_type, index)
+
+                setattr(
+                    storage_writer._store,
+                    "GetAttributeContainerByIndex",
+                    _RecordingGetByIndex,
+                )
+                try:
+                    self.assertIsNone(storage_writer.GetNextWrittenEventSource())
+                finally:
+                    setattr(
+                        storage_writer._store,
+                        "GetAttributeContainerByIndex",
+                        original_get_by_index,
+                    )
+                self.assertEqual(index_calls, [])
 
                 # An event source written after the last one was read is returned
                 # by the next call.

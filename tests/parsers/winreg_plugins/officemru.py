@@ -185,10 +185,9 @@ class OfficeMRUPluginTest(test_lib.RegistryPluginTestCase):
     def testProcessWithLongValue(self):
         """Tests the Process function on a key with a long item value.
 
-        Office MRU items can hold long file references such as deep local
-        paths or OneDrive and SharePoint URLs. This verifies that such a long
-        value is still parsed into the expected FILETIME and value string
-        fields.
+        Office MRU items can hold long file references such as deep local paths or
+        OneDrive and SharePoint URLs. This verifies that such a long value is still
+        parsed into the expected FILETIME and value string fields.
         """
         value_string = (
             "[F00000000][T01CD0146EA1EADB0][O00000000]*"

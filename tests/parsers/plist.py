@@ -222,6 +222,34 @@ class PlistParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.WrongParser):
             self._ParseFile(["SAFStore.xml"], parser)
 
+    def testParseWithXMLPlistFileTrailingData(self):
+        """Tests the Parse function on an XML plist file with trailing data."""
+        parser = plist.PlistParser()
+        storage_writer = self._ParseFile(["plist", "signed.plist"], parser)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Trailing data without plist XML root element end tag.
+        with self.assertRaises(errors.WrongParser):
+            self._ParseFile(["plist", "signed_truncated.plist"], parser)
+
+        # XML file with a plist XML element that is not the root element.
+        with self.assertRaises(errors.WrongParser):
+            self._ParseFile(["plist", "embedded_plist.xml"], parser)
+
     def testParseWithEmptyBinaryPlistFile(self):
         """Tests the Parse function on an empty binary plist file."""
         parser = plist.PlistParser()
@@ -282,6 +310,95 @@ class PlistParserTest(test_lib.ParserTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testParseWithXMLPlistFileEncodingUnicode(self):
+        """Tests the Parse function on an XML plist file with encoding Unicode."""
+        parser = plist.PlistParser()
+
+        # UTF-16 little-endian encoded XML plist file with byte-order-mark.
+        storage_writer = self._ParseFile(["plist", "encoding_unicode.plist"], parser)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # UTF-8 encoded XML plist file without byte-order-mark.
+        storage_writer = self._ParseFile(
+            ["plist", "encoding_unicode_no_bom.plist"], parser
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+    def testParseRejectsNonPlistEarlyAndHandlesRecursionError(self):
+        """Tests early non-plist rejection, whitespace handling, and RecursionError."""
+        parser = plist.PlistParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Non-plist file should be rejected after peeking without reading all data.
+        class _PeekOnlyFileObject:
+            """File-like object that fails if more than the initial header is read."""
+
+            def __init__(self):
+                self.reads = 0
+
+            # pylint: disable=invalid-name
+            def read(self, size=-1):
+                """Returns a non-plist header on first read."""
+                self.reads += 1
+                if self.reads > 1:
+                    raise AssertionError("Should not read past header for non-plist")
+                if size > 0:
+                    return b"plain text not a plist" * 10
+                return b""
+
+        peek_file = _PeekOnlyFileObject()
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, peek_file)
+        self.assertEqual(peek_file.reads, 1)
+
+        # RecursionError in _ReadPlist must be converted into WrongParser.
+        original_read_plist = parser._ReadPlist
+
+        def _RaiseRecursionError(unused_data, unused_bom_size, unused_encoding):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        setattr(parser, "_ReadPlist", _RaiseRecursionError)
+        try:
+            xml_plist = (
+                b'   \n<?xml version="1.0" encoding="UTF-8"?>\n'
+                b"<plist><dict/></plist>   \n"
+            )
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(
+                    parser_mediator, self._CreateFileObject("nested.plist", xml_plist)
+                )
+        finally:
+            setattr(parser, "_ReadPlist", original_read_plist)
 
 
 if __name__ == "__main__":
