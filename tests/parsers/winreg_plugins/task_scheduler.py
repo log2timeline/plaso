@@ -221,10 +221,14 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         self.assertEqual(task_name, self._TASK_IDENTIFIER)
         self.assertEqual(number_of_warnings, 1)
 
-        # The "Id" value contains a GUID string without curly brackets.
+        # The "Id" value is 78 bytes in size but contains a GUID string without
+        # curly brackets.
+        id_value_data = self._TASK_IDENTIFIER[1:-1].encode("utf-16-le")
+        id_value_data += b"\x00\x00" * 3
+        self.assertEqual(len(id_value_data), 78)
+
         task_name, number_of_warnings = self._ParseTestKey(
-            self._TASK_IDENTIFIER[1:-1].encode("utf-16-le"),
-            dfwinreg_definitions.REG_SZ,
+            id_value_data, dfwinreg_definitions.REG_SZ
         )
         self.assertEqual(task_name, self._TASK_IDENTIFIER)
         self.assertEqual(number_of_warnings, 1)
