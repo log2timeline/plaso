@@ -1,6 +1,7 @@
 """Extractor classes, used to extract information from sources."""
 
 import copy
+import time
 
 import pysigscan
 
@@ -20,9 +21,69 @@ from plaso.parsers import mediator as parsers_mediator
 class _DiscardingStorageWriter:
     """Storage writer that discards everything that is written to it."""
 
+    def __init__(self, parser_mediator):
+        """Initializes a discarding storage writer.
+
+        Args:
+          parser_mediator (ParserMediator): parser mediator of which the last
+              activity timestamp is updated.
+        """
+        super().__init__()
+        self._parser_mediator = parser_mediator
+
     def AddAttributeContainer(self, unused_attribute_container):
         """Discards an attribute container."""
-        return
+        self._parser_mediator.last_activity_timestamp = time.time()
+
+
+class _FormatCheckCompleted(Exception):
+    """Raised to stop a parser after it produced the first event data."""
+
+
+class _FormatCheckParserMediator(parsers_mediator.ParserMediator):
+    """Parser mediator to check if a parser can extract event data.
+
+    What the parser produces is discarded and the parser is stopped after it produced
+    the first event data. Since not every parser checks abort an exception is raised,
+    and since some parsers catch every exception of a plugin abort is signaled as well.
+    """
+
+    def __init__(self, parser_mediator, file_entry):
+        """Initializes a format check parser mediator.
+
+        Args:
+          parser_mediator (ParserMediator): parser mediator of the extraction.
+          file_entry (dfvfs.FileEntry): file entry.
+        """
+        super().__init__(
+            registry_find_specs=parser_mediator.registry_find_specs,
+            resolver_context=parser_mediator.resolver_context,
+        )
+        self._parser_mediator = parser_mediator
+
+        self.SetFileEntry(file_entry)
+        self.SetStorageWriter(_DiscardingStorageWriter(parser_mediator))
+        self.SetTemporaryDirectory(parser_mediator.temporary_directory)
+
+    @property
+    def abort(self):
+        """bool: True if parsing should be aborted."""
+        return self.number_of_produced_event_data > 0 or self._parser_mediator.abort
+
+    def ProduceEventData(self, event_data, corrupted=False, recovered=False):
+        """Produces event data.
+
+        Args:
+          event_data (EventData): event data.
+          corrupted (Optional[bool]): True if the item was corrupted.
+          recovered (Optional[bool]): True if the item was recovered.
+
+        Raises:
+          _FormatCheckCompleted: when the event data was produced.
+        """
+        super().ProduceEventData(event_data, corrupted=corrupted, recovered=recovered)
+
+        raise _FormatCheckCompleted("Event data produced.")
 
 
 class EventDataExtractor:
@@ -31,6 +92,10 @@ class EventDataExtractor:
     _PARSE_RESULT_FAILURE = 1
     _PARSE_RESULT_SUCCESS = 2
     _PARSE_RESULT_UNSUPPORTED = 3
+
+    # Non-signature parsers of formats that can be preceded by data of another
+    # format, such as a ZIP file that is appended to a PE file.
+    _POLYGLOT_PARSER_NAMES = frozenset(["czip"])
 
     def __init__(self, force_parser=False, parser_filter_expression=None):
         """Initializes an event extractor.
@@ -124,12 +189,7 @@ class EventDataExtractor:
           bool: True if the file-like object is of the format of one of the
               disabled parsers.
         """
-        scratch_mediator = parsers_mediator.ParserMediator(
-            registry_find_specs=parser_mediator.registry_find_specs,
-            resolver_context=parser_mediator.resolver_context,
-        )
-        scratch_mediator.SetStorageWriter(_DiscardingStorageWriter())
-        scratch_mediator.SetFileEntry(file_entry)
+        scratch_mediator = _FormatCheckParserMediator(parser_mediator, file_entry)
 
         for parser_name in parser_names:
             parser = self._disabled_parsers.get(parser_name, None)
@@ -142,9 +202,14 @@ class EventDataExtractor:
             if not parser:
                 continue
 
-            self._ParseFileEntryWithParser(
-                scratch_mediator, parser, file_entry, file_object=file_object
-            )
+            try:
+                self._ParseFileEntryWithParser(
+                    scratch_mediator, parser, file_entry, file_object=file_object
+                )
+            except _FormatCheckCompleted:
+                return True
+
+            # The exception does not get here if the parser caught it.
             if scratch_mediator.number_of_produced_event_data > 0:
                 return True
 
@@ -364,7 +429,7 @@ class EventDataExtractor:
             parser_name for parser_name in parser_names if parser_name in self._parsers
         ]
 
-        parse_with_non_sigscan_parsers = True
+        non_sigscan_parser_names = self._non_sigscan_parser_names
         if enabled_parser_names:
             parse_result = self._ParseFileEntryWithParsers(
                 parser_mediator,
@@ -373,28 +438,31 @@ class EventDataExtractor:
                 file_object=file_object,
             )
             if parse_result in (self._PARSE_RESULT_FAILURE, self._PARSE_RESULT_SUCCESS):
-                parse_with_non_sigscan_parsers = False
+                non_sigscan_parser_names = set()
 
         elif parser_names and self._IsFormatOfDisabledParsers(
             parser_mediator, parser_names, file_entry, file_object
         ):
-            # A data stream that is of the format of a disabled parser is not
-            # parsed by the non-signature parsers.
-            parse_with_non_sigscan_parsers = False
+            # A data stream that is of the format of a disabled parser is only
+            # parsed by the non-signature parsers that support polyglot files.
+            non_sigscan_parser_names = (
+                self._non_sigscan_parser_names & self._POLYGLOT_PARSER_NAMES
+            )
 
             display_name = parser_mediator.GetDisplayName(file_entry=file_entry)
             disabled_parser_names = ", ".join(parser_names)
             logger.debug(
                 (
-                    f"[ParseDataStream] skipped file: {display_name:s} that is of "
-                    f"the format of disabled parsers: {disabled_parser_names:s}"
+                    f"[ParseDataStream] skipped non-signature parsers for file: "
+                    f"{display_name:s} that is of the format of disabled parsers: "
+                    f"{disabled_parser_names:s}"
                 )
             )
 
-        if parse_with_non_sigscan_parsers:
+        if non_sigscan_parser_names:
             self._ParseFileEntryWithParsers(
                 parser_mediator,
-                self._non_sigscan_parser_names,
+                non_sigscan_parser_names,
                 file_entry,
                 file_object=file_object,
             )

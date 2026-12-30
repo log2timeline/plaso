@@ -193,6 +193,42 @@ class _FailingFileSystem:
         raise self._error
 
 
+class _TestEventDataExtractor(extractors.EventDataExtractor):
+    """Event data extractor that records the parsers it tries, for testing.
+
+    Attributes:
+      tried_parser_names (list[str]): names of the parsers that were tried.
+    """
+
+    def __init__(self, parser_filter_expression=None):
+        """Initializes an event data extractor for testing.
+
+        Args:
+          parser_filter_expression (Optional[str]): parser filter expression.
+        """
+        super().__init__(parser_filter_expression=parser_filter_expression)
+        self.tried_parser_names = []
+
+    def _ParseFileEntryWithParsers(
+        self, parser_mediator, parser_names, file_entry, file_object=None
+    ):
+        """Parses a file entry with a specific parsers.
+
+        Args:
+          parser_mediator (ParserMediator): parser mediator.
+          parser_names (set[str]): names of parsers.
+          file_entry (dfvfs.FileEntry): file entry.
+          file_object (Optional[file]): file-like object to parse.
+
+        Returns:
+          int: parse result.
+        """
+        self.tried_parser_names.extend(sorted(parser_names))
+        return super()._ParseFileEntryWithParsers(
+            parser_mediator, parser_names, file_entry, file_object=file_object
+        )
+
+
 class EventDataExtractorTest(test_lib.EngineTestCase):
     """Tests for the event data extractor."""
 
@@ -224,9 +260,10 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
           parser_filter_expression (str): parser filter expression.
 
         Returns:
-          int: number of event data extracted.
+          tuple[int, list[str]]: number of event data extracted and names of
+              the parsers that were tried.
         """
-        test_extractor = extractors.EventDataExtractor(
+        test_extractor = _TestEventDataExtractor(
             parser_filter_expression=parser_filter_expression
         )
 
@@ -252,7 +289,10 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
 
             resolver_context.Empty()
 
-        return storage_writer.GetNumberOfAttributeContainers("event_data")
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        return number_of_event_data, test_extractor.tried_parser_names
 
     def _GetTestNTFSFileEntry(self, location, data_stream=None):
         """Retrieves a file entry of the NTFS file system in a test image.
@@ -378,6 +418,127 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         self.assertIsNone(test_extractor._filestat_parser)
         self.assertIsNone(test_extractor._mft_parser)
         self.assertIsNone(test_extractor._usnjrnl_parser)
+
+    def testIsFormatOfDisabledParsers(self):
+        """Tests the _IsFormatOfDisabledParsers function."""
+        test_extractor = extractors.EventDataExtractor(
+            parser_filter_expression="bodyfile"
+        )
+
+        file_entry = self._GetTestOSFileEntry(["evtx", "System.evtx"])
+        file_object = file_entry.GetFileObject()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        result = test_extractor._IsFormatOfDisabledParsers(
+            parser_mediator, ["winevtx"], file_entry, file_object
+        )
+        self.assertTrue(result)
+        self.assertGreater(parser_mediator.last_activity_timestamp, 0.0)
+
+        # What the disabled parser produces is discarded.
+        self.assertEqual(parser_mediator.number_of_produced_event_data, 0)
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+        # Test with a parser that does not support the file.
+        result = test_extractor._IsFormatOfDisabledParsers(
+            parser_mediator, ["prefetch"], file_entry, file_object
+        )
+        self.assertFalse(result)
+
+        # Test with a parser that does not exist.
+        result = test_extractor._IsFormatOfDisabledParsers(
+            parser_mediator, ["bogus"], file_entry, file_object
+        )
+        self.assertFalse(result)
+
+        # Test that an abort of the extraction stops the disabled parser.
+        parser_mediator.SignalAbort()
+        result = test_extractor._IsFormatOfDisabledParsers(
+            parser_mediator, ["winevtx"], file_entry, file_object
+        )
+        self.assertFalse(result)
+
+    def testFormatCheckParserMediator(self):
+        """Tests the format check parser mediator."""
+        test_extractor = extractors.EventDataExtractor(
+            parser_filter_expression="winevtx"
+        )
+
+        file_entry = self._GetTestOSFileEntry(["evtx", "System.evtx"])
+
+        parser_mediator = self._CreateParserMediator(
+            self._CreateStorageWriter(), file_entry=file_entry
+        )
+        parser_mediator.SetTemporaryDirectory("temporary")
+
+        test_mediator = extractors._FormatCheckParserMediator(
+            parser_mediator, file_entry
+        )
+        self.assertEqual(test_mediator.temporary_directory, "temporary")
+        self.assertFalse(test_mediator.abort)
+
+        # The parser stops after the first event data.
+        with self.assertRaises(extractors._FormatCheckCompleted):
+            test_extractor._ParseDataStreamWithParser(
+                test_mediator, test_extractor._parsers["winevtx"], file_entry, ""
+            )
+        self.assertTrue(test_mediator.abort)
+        self.assertEqual(test_mediator.number_of_produced_event_data, 1)
+        self.assertFalse(parser_mediator.abort)
+
+    def testFormatCheckParserMediatorWithoutAbortCheck(self):
+        """Tests the format check with a parser that does not check abort."""
+        test_extractor = extractors.EventDataExtractor(parser_filter_expression="mft")
+
+        file_entry = self._GetTestOSFileEntry(["MFT"])
+
+        parser_mediator = self._CreateParserMediator(
+            self._CreateStorageWriter(), file_entry=file_entry
+        )
+        test_mediator = extractors._FormatCheckParserMediator(
+            parser_mediator, file_entry
+        )
+
+        with self.assertRaises(extractors._FormatCheckCompleted):
+            test_extractor._ParseDataStreamWithParser(
+                test_mediator, test_extractor._parsers["mft"], file_entry, ""
+            )
+        self.assertEqual(test_mediator.number_of_produced_event_data, 1)
+
+        result = test_extractor._IsFormatOfDisabledParsers(
+            parser_mediator, ["mft"], file_entry, file_entry.GetFileObject()
+        )
+        self.assertTrue(result)
+
+    def testFormatCheckParserMediatorWithPlugins(self):
+        """Tests the format check with a parser that catches every exception."""
+        test_extractor = extractors.EventDataExtractor(parser_filter_expression="olecf")
+
+        file_entry = self._GetTestOSFileEntry(["Document.doc"])
+
+        parser_mediator = self._CreateParserMediator(
+            self._CreateStorageWriter(), file_entry=file_entry
+        )
+        test_mediator = extractors._FormatCheckParserMediator(
+            parser_mediator, file_entry
+        )
+
+        test_extractor._ParseDataStreamWithParser(
+            test_mediator, test_extractor._parsers["olecf"], file_entry, ""
+        )
+        self.assertEqual(test_mediator.number_of_produced_event_data, 1)
+
+        result = test_extractor._IsFormatOfDisabledParsers(
+            parser_mediator, ["olecf"], file_entry, file_entry.GetFileObject()
+        )
+        self.assertTrue(result)
 
     def testParseDataStreamWithParser(self):
         """Tests the _ParseDataStreamWithParser function."""
@@ -611,11 +772,34 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         with open(test_file_path, "rb") as file_object:
             data = file_object.read()
 
-        number_of_event_data = self._ParseDataWithExtractor(data, "bodyfile")
+        number_of_event_data, parser_names = self._ParseDataWithExtractor(
+            data, "bodyfile"
+        )
         self.assertEqual(number_of_event_data, 0)
+        self.assertEqual(parser_names, [])
 
-        number_of_event_data = self._ParseDataWithExtractor(data, "!prefetch")
+        number_of_event_data, parser_names = self._ParseDataWithExtractor(
+            data, "!prefetch"
+        )
         self.assertEqual(number_of_event_data, 0)
+        self.assertEqual(parser_names, ["czip"])
+
+    def testParseDataStreamWithPolyglot(self):
+        """Tests the ParseDataStream function with a polyglot file."""
+        # A PE file with an Office Open XML file appended.
+        data = []
+        for filename in ("test_pe.exe", "Document.docx"):
+            test_file_path = self._GetTestFilePath([filename])
+            self._SkipIfPathNotExists(test_file_path)
+
+            with open(test_file_path, "rb") as file_object:
+                data.append(file_object.read())
+
+        number_of_event_data, parser_names = self._ParseDataWithExtractor(
+            b"".join(data), "bodyfile,czip"
+        )
+        self.assertEqual(number_of_event_data, 1)
+        self.assertEqual(parser_names, ["czip"])
 
     def testParseDataStreamWithSignatureOfDisabledParser(self):
         """Tests the ParseDataStream function with a disabled parser signature."""
@@ -623,16 +807,19 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         # signature "SCCA" but that is not a Windows Prefetch file.
         data = b"0|/aSCCA|12|r/rrwxr-xr-x|0|0|1|1337961350|1337961350|1337961350|0\n"
 
-        number_of_event_data = self._ParseDataWithExtractor(data, "bodyfile")
+        number_of_event_data, parser_names = self._ParseDataWithExtractor(
+            data, "bodyfile"
+        )
         self.assertEqual(number_of_event_data, 1)
+        self.assertEqual(parser_names, ["bodyfile"])
 
-        number_of_event_data = self._ParseDataWithExtractor(data, "!prefetch")
+        number_of_event_data, _ = self._ParseDataWithExtractor(data, "!prefetch")
         self.assertEqual(number_of_event_data, 1)
 
         # Bodyfile line that is similar but does not contain the signature.
         data = b"0|/aSCCB|12|r/rrwxr-xr-x|0|0|1|1337961350|1337961350|1337961350|0\n"
 
-        number_of_event_data = self._ParseDataWithExtractor(data, "bodyfile")
+        number_of_event_data, _ = self._ParseDataWithExtractor(data, "bodyfile")
         self.assertEqual(number_of_event_data, 1)
 
     def testParseDataStreamWithForceParser(self):
