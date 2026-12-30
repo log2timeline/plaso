@@ -190,6 +190,19 @@ class SuperPuTTYSessionsParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileObject(parser_mediator, file_object)
 
+        # Test with XML data with a root element that has a similar name.
+        file_object = self._CreateFileObject(
+            "Sessions.XML",
+            (
+                b'<?xml version="1.0" encoding="utf-8"?>\r\n'
+                b"<ArrayOfSessionDataV2>\r\n"
+                b'  <SessionData SessionId="router01" Host="198.51.100.1" />\r\n'
+                b"</ArrayOfSessionDataV2>"
+            ),
+        )
+        with self.assertRaisesRegex(errors.WrongParser, "unsupported XML root element"):
+            parser.ParseFileObject(parser_mediator, file_object)
+
         # Test with XML data with a document type declaration.
         file_object = self._CreateFileObject(
             "Sessions.XML",
