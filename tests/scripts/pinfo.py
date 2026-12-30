@@ -43,6 +43,7 @@ class TestPinfoTool:
         super().__init__()
         self.called_list_methods = []
         self.check_outdated_exception = None
+        self.close_exception = None
         self.compare_storage_information = False
         self.compare_stores_calls = 0
         self.compare_stores_result = True
@@ -64,7 +65,8 @@ class TestPinfoTool:
 
     def Close(self):
         """Closes any open resources."""
-        return
+        if self.close_exception is not None:
+            raise self.close_exception
 
     def CompareStores(self):
         """Records a call to CompareStores.
@@ -273,6 +275,19 @@ class PinfoScriptTest(shared_test_lib.BaseTestCase):
                     exit_code = self._RunMain(test_tool)
 
             self.assertEqual(exit_code, expected_code)
+
+        # Secondary Close error after KeyboardInterrupt must not crash Main.
+        test_tool = TestPinfoTool()
+        test_tool.print_storage_information_exception = KeyboardInterrupt()
+        test_tool.close_exception = OSError("close failed")
+
+        with self.assertLogs(level="WARNING") as log_context:
+            exit_code = self._RunMain(test_tool)
+
+        self.assertEqual(exit_code, 1)
+        self.assertTrue(
+            any("Unable to close tool" in msg for msg in log_context.output)
+        )
 
 
 if __name__ == "__main__":
