@@ -100,6 +100,7 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
                     f"{extension_identifier:s}"
                 )
             )
+            self._extensions[extension_identifier] = None
             return None
 
         match = self._TITLE_RE.search(page_content[:65536])

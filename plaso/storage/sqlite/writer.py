@@ -58,6 +58,14 @@ class SQLiteStorageWriter(writer.StorageWriter):
         if not self._store:
             raise OSError("Unable to read from closed storage writer.")
 
+        if (
+            self._first_written_event_data_index
+            >= self._store.GetNumberOfAttributeContainers(
+                self._CONTAINER_TYPE_EVENT_DATA
+            )
+        ):
+            return None
+
         event_data = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_DATA, self._first_written_event_data_index
         )
@@ -77,6 +85,14 @@ class SQLiteStorageWriter(writer.StorageWriter):
         """
         if not self._store:
             raise OSError("Unable to read from closed storage writer.")
+
+        if (
+            self._written_event_data_index
+            >= self._store.GetNumberOfAttributeContainers(
+                self._CONTAINER_TYPE_EVENT_DATA
+            )
+        ):
+            return None
 
         event_data = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_DATA, self._written_event_data_index
@@ -100,6 +116,14 @@ class SQLiteStorageWriter(writer.StorageWriter):
         if not self._store:
             raise OSError("Unable to read from closed storage writer.")
 
+        if (
+            self._first_written_event_source_index
+            >= self._store.GetNumberOfAttributeContainers(
+                self._CONTAINER_TYPE_EVENT_SOURCE
+            )
+        ):
+            return None
+
         event_source = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_SOURCE, self._first_written_event_source_index
         )
@@ -121,6 +145,14 @@ class SQLiteStorageWriter(writer.StorageWriter):
         """
         if not self._store:
             raise OSError("Unable to read from closed storage writer.")
+
+        if (
+            self._written_event_source_index
+            >= self._store.GetNumberOfAttributeContainers(
+                self._CONTAINER_TYPE_EVENT_SOURCE
+            )
+        ):
+            return None
 
         event_source = self._store.GetAttributeContainerByIndex(
             self._CONTAINER_TYPE_EVENT_SOURCE, self._written_event_source_index

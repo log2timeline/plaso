@@ -182,10 +182,12 @@ class StorageWriter(reader.StorageReader):
         """
         self._RaiseIfNotWritable()
 
-        self._store.Close()
-        self._store = None
-        self._event_tag_cache_complete = None
-        self._event_tag_per_event_identifier.clear()
+        try:
+            self._store.Close()
+        finally:
+            self._store = None
+            self._event_tag_cache_complete = None
+            self._event_tag_per_event_identifier.clear()
 
     @abc.abstractmethod
     def GetFirstWrittenEventData(self):
