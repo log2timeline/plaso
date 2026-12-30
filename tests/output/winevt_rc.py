@@ -557,7 +557,8 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             "Param message",
         )
 
-        # Storage reader without windows_eventlog_message_string returns None.
+        # Storage reader without windows_eventlog_message_string leaves
+        # _storage_reader unset so winevt-rc.db fallback can still be used.
         storage_writer = fake_writer.FakeStorageWriter()
         storage_writer.Open()
         try:
@@ -565,6 +566,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             helper_no_strings = winevt_rc.WinevtResourcesHelper(
                 storage_writer, None, 0x0409
             )
+            self.assertIsNone(helper_no_strings._storage_reader)
             self.assertIsNone(
                 helper_no_strings.GetMessageString(
                     "{11111111-1111-1111-1111-111111111111}", "TestSource", 100, None

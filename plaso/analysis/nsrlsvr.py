@@ -52,7 +52,12 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         hash_analyses = []
         try:
             for digest in hashes:
-                response = self._QueryHash(nsrl_socket, digest)
+                try:
+                    response = self._QueryHash(nsrl_socket, digest)
+                except socket.error:
+                    # Stop reusing the socket after a transport or framing error
+                    # so delayed bytes cannot desynchronize later responses.
+                    break
                 if response is not None:
                     hash_analysis = hash_tagging.HashAnalysis(digest, response)
                     hash_analyses.append(hash_analysis)
@@ -106,7 +111,11 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
           digest (str): hash to look up.
 
         Returns:
-          bool: True if the hash was found, False if not or None on error.
+          bool: True if the hash was found, False if not or None if the digest
+              is invalid.
+
+        Raises:
+          socket.error: if the connection fails or returns an invalid response.
         """
         if not digest or any(character.isspace() for character in digest):
             logger.error(f"Invalid digest for nsrlsvr query: {digest!r}.")
@@ -119,6 +128,7 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
             return None
 
         response_chunks = []
+        response_size = 0
 
         try:
             nsrl_socket.sendall(query)
@@ -127,16 +137,21 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
                 if not chunk:
                     break
                 response_chunks.append(chunk)
-                if b"\n" in chunk or len(chunk) < self._RECEIVE_BUFFER_SIZE:
+                response_size += len(chunk)
+                if b"\n" in chunk:
                     break
+                if response_size >= self._RECEIVE_BUFFER_SIZE:
+                    raise socket.error(
+                        "Response from nsrlsvr exceeded maximum buffer size."
+                    )
 
         except socket.error as exception:
             logger.error(f"Unable to query nsrlsvr with error: {exception!s}.")
-            return None
+            raise
 
         response = b"".join(response_chunks)
         if not response:
-            return None
+            raise socket.error("Empty response from nsrlsvr.")
 
         # Strip end-of-line characters since they can differ per platform on which
         # nsrlsvr is running.
@@ -148,7 +163,7 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
             return False
 
         logger.error(f"Unexpected nsrlsvr response: {response!r}.")
-        return None
+        raise socket.error(f"Unexpected nsrlsvr response: {response!r}.")
 
     def SetLabel(self, label):
         """Sets the tagging label.
