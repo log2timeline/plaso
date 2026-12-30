@@ -5,11 +5,20 @@ import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 
 from plaso.parsers.winreg_plugins import featureusage
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _FakeErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value whose GetDataAsObject raises an error."""
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate corrupt value data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
 class FeatureUsagePluginTest(test_lib.RegistryPluginTestCase):
@@ -43,6 +52,14 @@ class FeatureUsagePluginTest(test_lib.RegistryPluginTestCase):
         registry_value = dfwinreg_fake.FakeWinRegistryValue(
             "Microsoft.Windows.Explorer",
             data=value_data,
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+        registry_key.AddValue(registry_value)
+
+        # Value with data that cannot be read.
+        registry_value = _FakeErrorWinRegistryValue(
+            "C:\\Tools\\unreadable.exe",
+            data=b"\x01\x00\x00\x00",
             data_type=dfwinreg_definitions.REG_DWORD,
         )
         registry_key.AddValue(registry_value)
@@ -167,7 +184,13 @@ class FeatureUsagePluginTest(test_lib.RegistryPluginTestCase):
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 3)
+        self.assertEqual(number_of_warnings, 4)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "unable to read value: C:\\Tools\\unreadable.exe with error: bad",
+        )
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "recovery_warning"
