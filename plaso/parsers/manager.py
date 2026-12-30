@@ -40,8 +40,8 @@ class ParsersManager:
         )
 
         for parser_name, parser_class in cls._parser_classes.items():
-            # If there are no includes all parsers are included by default.
-            if not includes and parser_name in excludes:
+            parser_excludes = excludes.get(parser_name, set())
+            if "*" in parser_excludes:
                 continue
 
             if includes and parser_name not in includes:
@@ -67,6 +67,7 @@ class ParsersManager:
                 pattern_offset = signature.offset
 
                 if pattern_offset is None:
+                    pattern_offset = 0
                     signature_flags = pysigscan.signature_flags.NO_OFFSET
                 elif pattern_offset < 0:
                     pattern_offset *= -1
@@ -140,6 +141,8 @@ class ParsersManager:
 
                 elif not plugin_name:
                     known_parser_elements.add(element)
+                else:
+                    unknown_parser_elements.add(element)
 
         return known_parser_elements, unknown_parser_elements
 
@@ -252,7 +255,7 @@ class ParsersManager:
                     data_format = getattr(plugin_class, "DATA_FORMAT", "")
                     if data_format:
                         if data_format.endswith(" file"):
-                            description = f"Parser for {data_format}s."
+                            description = f"Parser for {data_format:s}s."
                         else:
                             description = f"Parser for {data_format:s}."
 
@@ -285,8 +288,8 @@ class ParsersManager:
 
         parser_objects = {}
         for parser_name, parser_class in cls._parser_classes.items():
-            # If there are no includes all parsers are included by default.
-            if not includes and parser_name in excludes:
+            parser_excludes = excludes.get(parser_name, set())
+            if "*" in parser_excludes:
                 continue
 
             if includes and parser_name not in includes:
@@ -295,6 +298,13 @@ class ParsersManager:
             parser_object = parser_class()
             if parser_class.SupportsPlugins():
                 plugin_includes = includes.get(parser_name, cls.ALL_PLUGINS)
+                if parser_excludes:
+                    if "*" in plugin_includes:
+                        plugin_includes = (
+                            set(parser_class.GetPluginNames()) - parser_excludes
+                        )
+                    else:
+                        plugin_includes = plugin_includes - parser_excludes
                 parser_object.EnablePlugins(plugin_includes)
 
             parser_objects[parser_name] = parser_object
@@ -315,7 +325,7 @@ class ParsersManager:
             data_format = getattr(parser_class, "DATA_FORMAT", "")
             if data_format:
                 if data_format.endswith(" file"):
-                    description = f"Parser for {data_format}s."
+                    description = f"Parser for {data_format:s}s."
                 else:
                     description = f"Parser for {data_format:s}."
 

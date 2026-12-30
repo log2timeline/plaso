@@ -4,7 +4,7 @@ import time
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
-from plaso.analysis import manager as analysis_manager
+from plaso.cli import logger
 from plaso.cli import tool_options
 from plaso.cli import tools
 from plaso.cli import views
@@ -38,7 +38,6 @@ class AnalysisTool(
               indicates that the stdout output writer should be used.
         """
         super().__init__(input_reader=input_reader, output_writer=output_writer)
-        self._analysis_manager = analysis_manager.AnalysisPluginManager
         self._analysis_plugins = None
         self._analysis_plugins_output_format = None
         self._command_line_arguments = None
@@ -88,9 +87,12 @@ class AnalysisTool(
         session.command_line_arguments = self._command_line_arguments
         session.debug_mode = self._debug_mode
 
+        storage_writer_closed = False
+
         try:
             storage_writer.AddAttributeContainer(session)
 
+            completed = False
             try:
                 processing_status = analysis_engine.AnalyzeEvents(
                     session,
@@ -103,14 +105,34 @@ class AnalysisTool(
                     status_update_callback=status_update_callback,
                     storage_file_path=self._storage_file_path,
                 )
+                completed = True
 
             finally:
                 session.aborted = getattr(processing_status, "aborted", True)
                 session.completion_time = int(time.time() * 1000000)
-                storage_writer.UpdateAttributeContainer(session)
+                if completed:
+                    storage_writer.UpdateAttributeContainer(session)
+                else:
+                    try:
+                        storage_writer.UpdateAttributeContainer(session)
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to update session with error: {exception!s}"
+                        )
+
+            try:
+                storage_writer.Close()
+            finally:
+                storage_writer_closed = True
 
         finally:
-            storage_writer.Close()
+            if not storage_writer_closed:
+                try:
+                    storage_writer.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage writer with error: {exception!s}"
+                    )
 
         return processing_status
 
