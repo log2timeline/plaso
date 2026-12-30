@@ -12,14 +12,6 @@ plaso.serializer.json\_serializer module
    :show-inheritance:
    :undoc-members:
 
-plaso.serializer.logger module
-------------------------------
-
-.. automodule:: plaso.serializer.logger
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 Module contents
 ---------------
 
