@@ -3,8 +3,11 @@
 
 import argparse
 import collections
+import contextlib
+import io
 import os
 import platform
+import sys
 import unittest
 
 from dfvfs.resolver import resolver as dfvfs_resolver
@@ -19,6 +22,7 @@ from plaso.cli import views
 from plaso.containers import events
 from plaso.lib import definitions
 from plaso.lib import errors
+from plaso.lib import loggers
 from plaso.storage.sqlite import sqlite_file
 
 from tests import test_lib as shared_test_lib
@@ -213,6 +217,61 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
         self.assertTrue(test_tool.show_info)
         self.assertEqual(len(test_tool.print_user_warning_calls), 1)
         self.assertEqual(test_tool.wait_user_warning_calls, 1)
+
+    def testParseArgumentsWithRedactedSecrets(self):
+        """Tests the ParseArguments function with redacted secrets."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        for redact_arguments, credential, in_log_file in (
+            ([], "password:secret1", False),
+            (["--redact_secrets"], "password:<redacted>", True),
+        ):
+            output_writer = test_lib.TestOutputWriter(encoding=self._OUTPUT_ENCODING)
+            test_tool = TestLog2TimelineTool(output_writer=output_writer)
+
+            with shared_test_lib.TempDirectory() as temp_directory:
+                log_file_path = os.path.join(temp_directory, "log2timeline.log")
+                arguments = redact_arguments + [
+                    "--logfile",
+                    log_file_path,
+                    "--artifact_definitions",
+                    test_artifacts_path,
+                    "--data",
+                    shared_test_lib.DATA_PATH,
+                    "--credential",
+                    "password:secret1",
+                    "--storage_file",
+                    os.path.join(temp_directory, "storage.plaso"),
+                    test_file_path,
+                ]
+                error_output = io.StringIO()
+
+                original_argv = sys.argv
+                sys.argv = ["log2timeline.py"] + arguments
+                try:
+                    with contextlib.redirect_stderr(error_output):
+                        result = test_tool.ParseArguments(arguments)
+                finally:
+                    sys.argv = original_argv
+                    # Close the log file before the directory is removed.
+                    loggers.ConfigureLogging()
+
+                with open(log_file_path, encoding="utf-8") as file_object:
+                    log_data = file_object.read()
+
+            self.assertTrue(result)
+
+            arguments[arguments.index("password:secret1")] = credential
+            self.assertEqual(
+                test_tool._command_line_arguments,
+                " ".join(["log2timeline.py"] + arguments),
+            )
+            self.assertEqual("Redacted the values" in log_data, in_log_file)
+            self.assertNotIn("Redacted the values", error_output.getvalue())
 
     def testParseOptions(self):
         """Tests the ParseOptions function."""
