@@ -320,6 +320,7 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
                     )
                 ],
             )
+            self.assertGreater(test_mediator.last_activity_timestamp, 0.0)
 
             number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
                 "analysis_warning"

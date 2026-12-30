@@ -95,10 +95,11 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertEqual(number_of_event_data, 3)
 
+        # The transcript has no footer.
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 0)
+        self.assertEqual(number_of_warnings, 1)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "recovery_warning"
@@ -178,6 +179,115 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "commands": "PS C:\\Users\\User> rm .\\filename",
+            "data_type": "powershell:transcript_log:entry",
+            "start_time": "2022-08-24T12:42:37",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessIncomplete(self):
+        """Tests the Process function on a file without footer."""
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["powershell_transcript_incomplete.txt"], plugin
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        generator = storage_writer.GetAttributeContainers("extraction_warning")
+        test_warnings = list(generator)
+        test_warning = test_warnings[0]
+        self.assertIsNotNone(test_warning)
+        self.assertEqual(
+            test_warning.message,
+            "missing PowerShell transcript footer, file is likely incomplete.",
+        )
+
+        # Command output that contains "Windows PowerShell" is not a footer.
+        expected_event_values = {
+            "commands": (
+                "PS C:\\Users\\user> (Get-Host).Name; Windows PowerShell ISE Host"
+            ),
+            "data_type": "powershell:transcript_log:entry",
+            "start_time": "2023-04-02T10:15:00",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "commands": "PS C:\\Users\\user> whoami; host\\user",
+            "data_type": "powershell:transcript_log:entry",
+            "start_time": "2023-04-02T10:15:30",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRecordWithEmptyLine(self):
+        """Tests the _ParseRecord function with an empty line between separators."""
+        # pylint: disable=protected-access
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        plugin._event_data = powershell_transcript.PowerShellTranscriptLogEventData()
+
+        for line in ("\n", "  \n"):
+            structure = plugin._LOG_LINE.parse_string(line)
+            plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertFalse(plugin._has_footer)
+        self.assertIsNone(plugin._event_data.start_time)
+
+        structure = plugin._LOG_LINE.parse_string(
+            "Command start time: 20230402101530\n"
+        )
+        plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertIsNotNone(plugin._event_data.start_time)
+
+    def testParseRecordWithAppendedTranscript(self):
+        """Tests the _ParseRecord function with a transcript after a footer."""
+        # pylint: disable=protected-access
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        plugin._event_data = powershell_transcript.PowerShellTranscriptLogEventData()
+
+        for line in (
+            "Windows PowerShell transcript end\n",
+            "End time: 20230402101530\n",
+            "Windows PowerShell transcript start\n",
+            "Start time: 20230402111530\n",
+        ):
+            structure = plugin._LOG_LINE.parse_string(line)
+            plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertTrue(plugin._has_footer)
+        self.assertEqual(
+            plugin._event_data.start_time.CopyToDateTimeString(),
+            "2023-04-02 11:15:30",
+        )
+
+        plugin._in_command_history = True
+
+        structure = plugin._LOG_LINE.parse_string("PS C:\\Users\\user> whoami\n")
+        plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertFalse(plugin._has_footer)
 
 
 if __name__ == "__main__":

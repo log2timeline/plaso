@@ -139,6 +139,28 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         return configuration
 
+    def _GetStorageReader(self):
+        """Retrieves a storage reader.
+
+        The output module is closed if the storage reader cannot be created.
+
+        Returns:
+          StorageReader: storage reader.
+
+        Raises:
+          BadConfigOption: if the storage file format is not supported.
+        """
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            self._storage_file_path
+        )
+        if not storage_reader:
+            self.Close()
+            raise errors.BadConfigOption(
+                f"Format of storage file: {self._storage_file_path:s} not supported"
+            )
+
+        return storage_reader
+
     def _ParseInformationalOptions(self, options):
         """Parses the informational options.
 
@@ -445,8 +467,10 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
     def Close(self):
         """Closes any output module opened by the tool."""
         if self._output_module:
-            self._output_module.Close()
-            self._output_module = None
+            try:
+                self._output_module.Close()
+            finally:
+                self._output_module = None
 
     def ProcessStorage(self):
         """Processes a Plaso storage file.
@@ -462,11 +486,8 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         status_update_callback = self._status_view.GetAnalysisStatusUpdateCallback()
 
-        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-            self._storage_file_path
-        )
-        if not storage_reader:
-            raise RuntimeError("Unable to create storage reader.")
+        storage_reader = self._GetStorageReader()
+        storage_reader_closed = False
 
         try:
             self._number_of_stored_analysis_reports = (
@@ -474,8 +495,18 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                     self._CONTAINER_TYPE_ANALYSIS_REPORT
                 )
             )
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
         finally:
-            storage_reader.Close()
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )
 
         session = engine.BaseEngine.CreateSession()
 
@@ -491,16 +522,15 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         # TODO: abort if session.aborted is True
 
         if self._output_format != "null":
-            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-                self._storage_file_path
-            )
-            if not storage_reader:
-                self.Close()
-                raise RuntimeError("Unable to create storage reader.")
+            storage_reader = self._GetStorageReader()
+
             # TODO: add single process output and formatting engine support.
             output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
 
             output_engine.SetStatusUpdateInterval(self._status_view_interval)
+
+            storage_reader_closed = False
+            output_closed = False
 
             try:
                 output_engine.ExportEvents(
@@ -513,9 +543,30 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                     time_slice=self._time_slice,
                     use_time_slicer=self._use_time_slicer,
                 )
+                try:
+                    storage_reader.Close()
+                finally:
+                    storage_reader_closed = True
+
+                try:
+                    self.Close()
+                finally:
+                    output_closed = True
             finally:
-                storage_reader.Close()
-                self.Close()
+                if not storage_reader_closed:
+                    try:
+                        storage_reader.Close()
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to close storage reader with error: {exception!s}"
+                        )
+                if not output_closed:
+                    try:
+                        self.Close()
+                    except Exception as exception:  # pylint: disable=broad-except
+                        logger.error(
+                            f"Unable to close output module with error: {exception!s}"
+                        )
         else:
             self.Close()
 
@@ -524,10 +575,19 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         self._output_writer.Write("Processing completed.\n")
 
-        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-            self._storage_file_path
-        )
+        storage_reader = self._GetStorageReader()
+        storage_reader_closed = False
         try:
             self._PrintAnalysisReportsDetails(storage_reader)
+            try:
+                storage_reader.Close()
+            finally:
+                storage_reader_closed = True
         finally:
-            storage_reader.Close()
+            if not storage_reader_closed:
+                try:
+                    storage_reader.Close()
+                except Exception as exception:  # pylint: disable=broad-except
+                    logger.error(
+                        f"Unable to close storage reader with error: {exception!s}"
+                    )

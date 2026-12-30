@@ -53,25 +53,39 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
     # TODO: use groups to build a single RE.
 
-    # Here we define filters and callback methods for all hits on each filter.
+    # Here we define filters, callback methods and callback method arguments
+    # for all hits on each filter.
     _URL_FILTERS = frozenset(
         [
-            ("Bing", re.compile(r"bing\.com/search"), "_ExtractSearchQueryFromURL"),
+            (
+                "Bing",
+                re.compile(r"bing\.com/search"),
+                "_ExtractSearchQueryStringValue",
+                ("q",),
+            ),
             (
                 "DuckDuckGo",
                 re.compile(r"duckduckgo\.com"),
-                "_ExtractDuckDuckGoSearchQuery",
+                "_ExtractQueryStringValue",
+                ("q",),
             ),
-            ("GMail", re.compile(r"mail\.google\.com"), "_ExtractGMailSearchQuery"),
+            (
+                "GMail",
+                re.compile(r"mail\.google\.com"),
+                "_ExtractGMailSearchQuery",
+                (),
+            ),
             (
                 "Google Docs",
                 re.compile(r"docs\.google\.com"),
-                "_ExtractGoogleDocsSearchQuery",
+                "_ExtractQueryStringValue",
+                ("q",),
             ),
             (
                 "Google Drive",
                 re.compile(r"drive\.google\.com/drive/search"),
-                "_ExtractGoogleSearchQuery",
+                "_ExtractSearchQueryStringValue",
+                ("q",),
             ),
             (
                 "Google Search",
@@ -82,34 +96,35 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
                 # token, making the examine time grow with the square of the
                 # URL length on long values.
                 re.compile(r"(www\.|encrypted\.|/)google\.[^/]{0,256}/search"),
-                "_ExtractGoogleSearchQuery",
+                "_ExtractSearchQueryStringValue",
+                ("q",),
             ),
             (
                 "Google Sites",
                 re.compile(r"sites\.google\.com/site"),
-                "_ExtractGoogleSearchQuery",
+                "_ExtractSearchQueryStringValue",
+                ("q",),
             ),
-            ("Yahoo", re.compile(r"yahoo\.com/search"), "_ExtractYahooSearchQuery"),
-            ("Yandex", re.compile(r"yandex\.com/search"), "_ExtractYandexSearchQuery"),
-            ("Youtube", re.compile(r"youtube\.com"), "_ExtractYouTubeSearchQuery"),
+            (
+                "Yahoo",
+                re.compile(r"yahoo\.com/search"),
+                "_ExtractQueryStringValue",
+                ("p",),
+            ),
+            (
+                "Yandex",
+                re.compile(r"yandex\.com/search"),
+                "_ExtractQueryStringValue",
+                ("text",),
+            ),
+            (
+                "Youtube",
+                re.compile(r"youtube\.com"),
+                "_ExtractYouTubeSearchQuery",
+                (),
+            ),
         ]
     )
-
-    def _ExtractDuckDuckGoSearchQuery(self, url):
-        """Extracts a search query from a DuckDuckGo search URL.
-
-        DuckDuckGo: https://duckduckgo.com/?q=query
-
-        Args:
-          url (str): URL.
-
-        Returns:
-          str: search query or None if no query was found.
-        """
-        if "q=" not in url:
-            return None
-
-        return self._GetBetweenQEqualsAndAmpersand(url).replace("+", " ")
 
     def _ExtractGMailSearchQuery(self, url):
         """Extracts a search query from a GMail search URL.
@@ -131,29 +146,42 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
         return line.replace("+", " ")
 
-    def _ExtractGoogleDocsSearchQuery(self, url):
-        """Extracts a search query from a Google docs URL.
+    def _ExtractQueryStringValue(self, url, key):
+        """Extracts a search query from the query string of a URL.
 
+        DuckDuckGo: https://duckduckgo.com/?q=query
         Google Docs: https://docs.google.com/.*/u/0/?q=query
+        Yahoo: https://search.yahoo.com/search?p=query
+        Yahoo: https://search.yahoo.com/search;?p=query
+        Yandex: https://www.yandex.com/search/?text=query
 
         Args:
           url (str): URL.
+          key (str): key of the key value pair, such as "q".
 
         Returns:
-          str: search query  or None if no query was found.
+          str: search query, the first value of the key that is not empty, or None
+              if no query was found.
         """
-        if "q=" not in url:
-            return None
+        # Make sure we're analyzing the query part of the URL without fragment.
+        _, _, query = url.partition("?")
+        query, _, _ = query.partition("#")
+        for parameter in query.split("&"):
+            if parameter.startswith(f"{key:s}="):
+                _, _, value = parameter.partition("=")
+                value = value.strip()
+                if value:
+                    return value.replace("+", " ")
 
-        line = self._GetBetweenQEqualsAndAmpersand(url)
-        if not line:
-            return None
+        return None
 
-        return line.replace("+", " ")
+    def _ExtractSearchQueryStringValue(self, url, key):
+        """Extracts a search query from the query string of a search URL.
 
-    def _ExtractGoogleSearchQuery(self, url):
-        """Extracts a search query from a Google URL.
+        This is the same as _ExtractQueryStringValue for URLs that contain
+        "search".
 
+        Bing: https://www.bing.com/search?q=query
         Google Drive: https://drive.google.com/drive/search?q=query
         Google Search: https://www.google.com/search?q=query
         Google Sites: https://sites.google.com/site/.*/system/app/pages/
@@ -161,118 +189,33 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
         Args:
           url (str): URL.
+          key (str): key of the key value pair, such as "q".
 
         Returns:
           str: search query or None if no query was found.
         """
-        if "search" not in url or "q=" not in url:
+        if "search" not in url:
             return None
 
-        line = self._GetBetweenQEqualsAndAmpersand(url)
-        if not line:
-            return None
-
-        return line.replace("+", " ")
-
-    def _ExtractYahooSearchQuery(self, url):
-        """Extracts a search query from a Yahoo search URL.
-
-        Examples:
-          https://search.yahoo.com/search?p=query
-          https://search.yahoo.com/search;?p=query
-
-        Args:
-          url (str): URL.
-
-        Returns:
-          str: search query or None if no query was found.
-        """
-        _, _, query = url.partition("?")
-        query, _, _ = query.partition("#")
-        for parameter in query.split("&"):
-            if parameter.startswith("p="):
-                value = parameter[2:].strip()
-                if value:
-                    return value.replace("+", " ")
-        return None
-
-    def _ExtractYandexSearchQuery(self, url):
-        """Extracts a search query from a Yandex search URL.
-
-        Yandex: https://www.yandex.com/search/?text=query
-
-        Args:
-          url (str): URL.
-
-        Returns:
-          str: search query or None if no query was found.
-        """
-        _, _, query = url.partition("?")
-        query, _, _ = query.partition("#")
-        for parameter in query.split("&"):
-            if parameter.startswith("text="):
-                value = parameter[5:].strip()
-                if value:
-                    return value.replace("+", " ")
-        return None
+        return self._ExtractQueryStringValue(url, key)
 
     def _ExtractYouTubeSearchQuery(self, url):
         """Extracts a search query from a YouTube search URL.
 
         YouTube: https://www.youtube.com/results?search_query=query
+        YouTube: https://www.youtube.com/search?q=query
 
         Args:
           url (str): URL.
 
         Returns:
-          str: search query.
+          str: search query or None if no query was found.
         """
-        _, _, query = url.partition("?")
-        query, _, _ = query.partition("#")
-        for parameter in query.split("&"):
-            if parameter.startswith("search_query="):
-                value = parameter[13:].strip()
-                if value:
-                    return value.replace("+", " ")
+        search_query = self._ExtractQueryStringValue(url, "search_query")
+        if search_query:
+            return search_query
 
-        return self._ExtractSearchQueryFromURL(url)
-
-    def _ExtractSearchQueryFromURL(self, url):
-        """Extracts a search query from the URL.
-
-        Bing: https://www.bing.com/search?q=query
-        GitHub: https://github.com/search?q=query
-
-        Args:
-          url (str): URL.
-
-        Returns:
-          str: search query, the value between 'q=' and '&' or None if no
-              query was found.
-        """
-        if "search" not in url or "q=" not in url:
-            return None
-
-        return self._GetBetweenQEqualsAndAmpersand(url).replace("+", " ")
-
-    def _GetBetweenQEqualsAndAmpersand(self, url):
-        """Retrieves the substring between the substrings 'q=' and '&'.
-
-        Args:
-          url (str): URL.
-
-        Returns:
-          str: search query, the value between 'q=' and '&'  or None if no query
-          was found.
-        """
-        # Make sure we're analyzing the query part of the URL without fragment.
-        _, _, query = url.partition("?")
-        query, _, _ = query.partition("#")
-        for parameter in query.split("&"):
-            if parameter.startswith("q="):
-                return parameter[2:]
-
-        return ""
+        return self._ExtractSearchQueryStringValue(url, "q")
 
     def CompileReport(self, analysis_mediator):
         """Compiles an analysis report.
@@ -314,7 +257,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
             return
 
         url_without_query, _, _ = url.partition("?")
-        for engine, url_expression, method_name in self._URL_FILTERS:
+        for engine, url_expression, method_name, arguments in self._URL_FILTERS:
             callback_method = getattr(self, method_name, None)
             if not callback_method:
                 logger.warning(
@@ -326,7 +269,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
             if not match:
                 continue
 
-            search_query = callback_method(url)
+            search_query = callback_method(url, *arguments)
             if not search_query:
                 message = (
                     f"Unable to determine search query: {method_name:s} in URL: {url:s}"

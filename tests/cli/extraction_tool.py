@@ -80,6 +80,7 @@ class _TestExtractionEngine:
         build_collection_filters_error=None,
         preprocess_error=None,
         preprocess_result=None,
+        process_source_error=None,
         process_source_result=None,
     ):
         """Initializes a test extraction engine.
@@ -91,6 +92,8 @@ class _TestExtractionEngine:
               PreprocessSource.
           preprocess_result (Optional[list[SystemConfigurationArtifact]]):
               system configurations to return from PreprocessSource.
+          process_source_error (Optional[BaseException]): exception to raise
+              from ProcessSource.
           process_source_result (Optional[ProcessingStatus]): processing status
               to return from ProcessSource.
         """
@@ -98,6 +101,7 @@ class _TestExtractionEngine:
         self._build_collection_filters_error = build_collection_filters_error
         self._preprocess_error = preprocess_error
         self._preprocess_result = preprocess_result or []
+        self._process_source_error = process_source_error
         self._process_source_result = process_source_result
         self.build_artifacts_registry_count = 0
         self.knowledge_base = knowledge_base.KnowledgeBase()
@@ -149,26 +153,39 @@ class _TestExtractionEngine:
           ProcessingStatus: configured processing status.
         """
         self.processing_configuration = processing_configuration
+        if self._process_source_error:
+            raise self._process_source_error
         return self._process_source_result
 
 
 class _TestStorageWriter(fake_writer.FakeStorageWriter):
-    """Fake storage writer that tracks close calls and supports open errors."""
+    """Fake storage writer that tracks close calls and supports errors."""
 
-    def __init__(self, open_error=None):
+    def __init__(self, close_error=None, open_error=None, update_error=None):
         """Initializes a test storage writer.
 
         Args:
+          close_error (Optional[Exception]): exception to raise from Close.
           open_error (Optional[Exception]): exception to raise from Open.
+          update_error (Optional[Exception]): exception to raise from
+              UpdateAttributeContainer.
         """
         super().__init__()
+        self._close_error = close_error
         self._open_error = open_error
+        self._update_error = update_error
         self.close_count = 0
 
     def Close(self):
-        """Closes the storage writer and records the call."""
+        """Closes the storage writer and records the call.
+
+        Raises:
+          Exception: if configured with a close error.
+        """
         self.close_count += 1
         super().Close()
+        if self._close_error:
+            raise self._close_error
 
     # pylint: disable=arguments-differ
     def Open(self, **unused_kwargs):
@@ -180,6 +197,19 @@ class _TestStorageWriter(fake_writer.FakeStorageWriter):
         if self._open_error:
             raise self._open_error
         super().Open()
+
+    def UpdateAttributeContainer(self, container):
+        """Updates an attribute container or raises the configured error.
+
+        Args:
+          container (AttributeContainer): attribute container.
+
+        Raises:
+          Exception: if configured with an update error.
+        """
+        if self._update_error:
+            raise self._update_error
+        super().UpdateAttributeContainer(container)
 
 
 class ExtractionToolTest(test_lib.CLIToolTestCase):
@@ -659,6 +689,15 @@ Test argument parser.
         output = output_writer.ReadOutput()
         self.assertIn("Parser presets (", output)
 
+        # Test ListParsersAndPlugins when _presets_file is outside source_path
+        # and longer than 63 characters (must not raise RuntimeError).
+        test_tool._presets_file = (
+            "/opt/forensics/environments/plaso-2026-long-path/share/plaso/presets.yaml"
+        )
+        test_tool.ListParsersAndPlugins()
+        output = output_writer.ReadOutput()
+        self.assertIn("Parser presets (presets.yaml)", output)
+
     def testCheckStorageFile(self):
         """Tests the _CheckStorageFile function."""
         test_tool = extraction_tool.ExtractionTool()
@@ -784,6 +823,50 @@ Test argument parser.
         finally:
             storage_writer.Close()
 
+        # Test the processing settings if the operating system determines the presets.
+        sys_config.operating_system = definitions.OPERATING_SYSTEM_FAMILY_LINUX
+        test_engine = _TestExtractionEngine(
+            preprocess_result=[sys_config],
+            process_source_result=expected_status,
+        )
+
+        for quiet_mode in (False, True):
+            test_tool._parser_filter_expression = None
+            test_tool._quiet_mode = quiet_mode
+            test_tool._status_view.SetProcessingSettings([])
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+            try:
+                with (
+                    self.subTest(quiet_mode=quiet_mode),
+                    _AttributeOverride(
+                        test_tool,
+                        "_CreateExtractionEngine",
+                        lambda unused_single_process: test_engine,
+                    ),
+                    self.assertLogs("cli", level="INFO") as log_context,
+                ):
+                    test_tool._ProcessSource(sessions.Session(), storage_writer)
+
+                    self.assertIn(
+                        "INFO:cli:Processing setting: Parser filter expression: linux",
+                        log_context.output,
+                    )
+
+                    expected_settings = []
+                    if not quiet_mode:
+                        expected_settings = test_tool._GetProcessingSettings()
+                        self.assertIn(
+                            ("Parser filter expression", "linux"), expected_settings
+                        )
+
+                    self.assertEqual(
+                        test_tool._status_view._processing_settings, expected_settings
+                    )
+            finally:
+                storage_writer.Close()
+
         # Test PreprocessSource OSError and BuildCollectionFilters InvalidFilter.
         test_engine = _TestExtractionEngine(
             build_collection_filters_error=errors.InvalidFilter("bad filter"),
@@ -823,6 +906,29 @@ Test argument parser.
             ):
                 test_tool._ProcessSource(session, storage_writer)
             self.assertTrue(test_engine.processing_configuration.force_parser)
+        finally:
+            storage_writer.Close()
+
+        # Test KeyboardInterrupt is not masked by session update failure.
+        test_engine = _TestExtractionEngine(process_source_error=KeyboardInterrupt())
+        storage_writer = _TestStorageWriter(update_error=OSError("update failed"))
+        storage_writer.Open()
+        try:
+            session = sessions.Session()
+            with (
+                _AttributeOverride(
+                    test_tool,
+                    "_CreateExtractionEngine",
+                    lambda unused_single_process: test_engine,
+                ),
+                self.assertLogs("cli", level="ERROR") as log_context,
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    test_tool._ProcessSource(session, storage_writer)
+            self.assertTrue(session.aborted)
+            self.assertTrue(
+                any("Unable to update session" in msg for msg in log_context.output)
+            )
         finally:
             storage_writer.Close()
 
@@ -990,6 +1096,72 @@ Test argument parser.
             _AttributeOverride(test_tool, "_ProcessSource", _RaiseWriteError),
         ):
             with self.assertRaisesRegex(OSError, "Unable to write to storage"):
+                test_tool.ExtractEventsFromSources()
+        self.assertEqual(storage_writer.close_count, 1)
+
+        # Secondary Close error must not mask the original storage write error.
+        storage_writer = _TestStorageWriter(close_error=TypeError("memoryview found"))
+        with (
+            _AttributeOverride(test_tool, "_CheckStorageFile", _NoOp),
+            _AttributeOverride(test_tool, "ScanSource", _NoOp),
+            _AttributeOverride(
+                storage_factory.StorageFactory,
+                "CreateStorageWriter",
+                staticmethod(lambda unused_format: storage_writer),
+            ),
+            _AttributeOverride(test_tool, "_ProcessSource", _RaiseWriteError),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
+            with self.assertRaisesRegex(
+                OSError, "Unable to write to storage with error: write failed"
+            ):
+                test_tool.ExtractEventsFromSources()
+        self.assertEqual(storage_writer.close_count, 1)
+        self.assertTrue(
+            any("Unable to close storage writer" in msg for msg in log_context.output)
+        )
+
+        # Secondary Close error must not mask KeyboardInterrupt.
+        def _RaiseKeyboardInterrupt(unused_session, unused_storage_writer):
+            raise KeyboardInterrupt()
+
+        storage_writer = _TestStorageWriter(close_error=OSError("close failed"))
+        with (
+            _AttributeOverride(test_tool, "_CheckStorageFile", _NoOp),
+            _AttributeOverride(test_tool, "ScanSource", _NoOp),
+            _AttributeOverride(
+                storage_factory.StorageFactory,
+                "CreateStorageWriter",
+                staticmethod(lambda unused_format: storage_writer),
+            ),
+            _AttributeOverride(test_tool, "_ProcessSource", _RaiseKeyboardInterrupt),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.ExtractEventsFromSources()
+        self.assertEqual(storage_writer.close_count, 1)
+        self.assertTrue(
+            any("Unable to close storage writer" in msg for msg in log_context.output)
+        )
+
+        # Close OSError on the normal path is wrapped as a storage write error.
+        def _ReturnStatus(unused_session, unused_writer):
+            return processing_status.ProcessingStatus()
+
+        storage_writer = _TestStorageWriter(close_error=OSError("flush failed"))
+        with (
+            _AttributeOverride(test_tool, "_CheckStorageFile", _NoOp),
+            _AttributeOverride(test_tool, "ScanSource", _NoOp),
+            _AttributeOverride(
+                storage_factory.StorageFactory,
+                "CreateStorageWriter",
+                staticmethod(lambda unused_format: storage_writer),
+            ),
+            _AttributeOverride(test_tool, "_ProcessSource", _ReturnStatus),
+        ):
+            with self.assertRaisesRegex(
+                OSError, "Unable to write to storage with error: flush failed"
+            ):
                 test_tool.ExtractEventsFromSources()
         self.assertEqual(storage_writer.close_count, 1)
 
