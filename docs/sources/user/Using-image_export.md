@@ -123,7 +123,7 @@ You can also extract files based on a YAML-based filter file, with the ``-f`` or
 image_export.py -f filter.yaml [IMAGE]
 ```
 
-The paths in the filter file are matched against the paths of the files to export, and can contain regular expressions. To export the files in a directory, use a regular expression that matches the files in that directory; the path of the directory alone does not export its files. For example the filter file:
+The paths in the filter file are matched against the paths of the files to export, and can contain regular expressions. Specifying the path of a directory exports its files and subdirectories, except those that match an exclusion filter. To only export specific files in a directory, use a regular expression that matches those files. For example the filter file:
 
 ```
 description: Include the files in a_directory.
