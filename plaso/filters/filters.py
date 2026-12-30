@@ -435,6 +435,26 @@ class NotEqualsOperator(GenericBinaryOperator):
         """
         return event_value != filter_value
 
+    def Matches(self, event, event_data, event_data_stream, event_tag):
+        """Determines if the event, data and tag match the filter.
+
+        Args:
+          event (EventObject): event to compare against the filter.
+          event_data (EventData): event data to compare against the filter.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag to compare against the filter.
+
+        Returns:
+          bool: True if the event, data and tag match the filter, False otherwise.
+        """
+        value = self._GetValue(
+            self.left_operand, event, event_data, event_data_stream, event_tag
+        )
+
+        if value is None or self._CompareValue(value, self.right_operand):
+            return self._bool_value
+        return not self._bool_value
+
 
 class LessThanOperator(GenericBinaryOperator):
     """Less than (<) operator."""

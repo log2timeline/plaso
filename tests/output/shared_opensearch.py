@@ -162,7 +162,13 @@ class FakeOpenSearchClient:
         self.bulk_calls = []
         self.bulk_error = None
         self.bulk_response = {"errors": False, "items": []}
+        self.closed = False
         self.indices = FakeOpenSearchIndices()
+
+    # pylint: disable=invalid-name
+    def close(self):
+        """Records that the client was closed."""
+        self.closed = True
 
     # pylint: disable=invalid-name
     def bulk(self, body=None, index=None, request_timeout=None):
@@ -359,12 +365,14 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         output_module = TestOpenSearchOutputModule()
 
         output_module._Connect()
+        fake_client = output_module._client
 
-        self.assertIsNotNone(output_module._client)
+        self.assertIsNotNone(fake_client)
 
         output_module.Close()
 
         self.assertIsNone(output_module._client)
+        self.assertTrue(fake_client.closed)
 
     def testFlushEvents(self):
         """Tests the _FlushEvents function.
@@ -459,6 +467,20 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         self.assertEqual(output_module._event_documents, [])
         self.assertEqual(output_module._number_of_buffered_events, 0)
 
+        # Fatal connection and authentication errors raise RuntimeError instead
+        # of silently dropping batches.
+        output_module._client.bulk_error = (
+            shared_opensearch.opensearchpy.exceptions.ConnectionError(
+                "N/A", "connection lost", Exception("lost")
+            )
+        )
+        output_module._event_documents = [{"index": {"_index": "test"}}, {}]
+        output_module._number_of_buffered_events = 1
+        with self.assertRaises(RuntimeError):
+            output_module._FlushEvents()
+        self.assertEqual(output_module._event_documents, [])
+        self.assertEqual(output_module._number_of_buffered_events, 0)
+
     def testSanitizeField(self):
         """Tests the _SanitizeField function."""
         output_module = TestOpenSearchOutputModule()
@@ -472,6 +494,26 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
                 "test:event", "raw_bytes", b"abc\xff"
             )
         self.assertEqual(sanitized, "abc\\xff")
+
+        with self.assertLogs("output", level="WARNING"):
+            sanitized_bytearray = output_module._SanitizeField(
+                "test:event", "raw_bytes", bytearray(b"xyz\xff")
+            )
+        self.assertEqual(sanitized_bytearray, "xyz\\xff")
+
+        self.assertEqual(
+            output_module._SanitizeField("test:event", "value", float("nan")), "nan"
+        )
+        self.assertEqual(
+            output_module._SanitizeField("test:event", "value", float("inf")), "inf"
+        )
+        self.assertEqual(
+            output_module._SanitizeField("test:event", "tags", {"alpha"}), ["alpha"]
+        )
+        self.assertEqual(
+            output_module._SanitizeField("test:event", "mapping", {1: "one"}),
+            {"1": "one"},
+        )
 
         # Nested bytes inside lists, tuples, and dicts are also sanitized.
         with self.assertLogs("output", level="WARNING"):
