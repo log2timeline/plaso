@@ -1625,7 +1625,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
     def testProcessSourceWithKilledWorkerWithoutReplacement(self):
         """Tests the ProcessSourceMulti function when the last worker is killed."""
-        # pylint: disable=invalid-name,protected-access
+        # pylint: disable=protected-access
         test_file_path = self._GetTestFilePath(["testdir"])
         self._SkipIfPathNotExists(test_file_path)
 
@@ -1639,9 +1639,6 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             number_of_worker_processes=1, replace_worker_processes=False
         )
         test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
-
-        # Limit the time the test takes if processing is not aborted.
-        test_engine._task_manager._TASK_INACTIVE_TIME = 5
 
         start_worker_process = test_engine._StartWorkerProcess
 
@@ -1664,8 +1661,14 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             storage_writer.Open(path=temp_file)
 
             try:
-                with _PatchAttribute(
-                    test_engine, "_StartWorkerProcess", _StartAndKillWorkerProcess
+                # Limit the time the test takes if processing is not aborted.
+                with (
+                    _PatchAttribute(
+                        test_engine._task_manager, "_TASK_INACTIVE_TIME", 5
+                    ),
+                    _PatchAttribute(
+                        test_engine, "_StartWorkerProcess", _StartAndKillWorkerProcess
+                    ),
                 ):
                     processing_status = test_engine.ProcessSourceMulti(
                         storage_writer,
