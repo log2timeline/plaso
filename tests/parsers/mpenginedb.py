@@ -100,6 +100,31 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
 
     # pylint: disable=protected-access
 
+    def _CreateWriteAheadLog(self, parser, page_size, frames):
+        """Creates a synthetic WAL with empty pages.
+
+        Args:
+          parser (MpEngineDbParser): parser.
+          page_size (int): database page size.
+          frames (list[tuple[int, int]]): page number and commit size per frame.
+
+        Returns:
+          bytes: WAL data.
+        """
+        wal_data = struct.pack(">6I", 0x377F0682, 3007000, page_size, 0, 1, 2)
+        sum1, sum2 = parser._CalculateWalChecksum(wal_data, 0, 0, False)
+        wal_data += struct.pack(">2I", sum1, sum2)
+
+        page_data = bytes(page_size)
+        for page_number, commit_size in frames:
+            frame_header = struct.pack(">2I", page_number, commit_size)
+            sum1, sum2 = parser._CalculateWalChecksum(
+                frame_header + page_data, sum1, sum2, False
+            )
+            wal_data += frame_header + struct.pack(">4I", 1, 2, sum1, sum2) + page_data
+
+        return wal_data
+
     def _ReadTestFile(self, filename):
         """Reads a test file.
 
@@ -159,7 +184,7 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
                 file_object.write(database_data)
 
             if wal_data is not None:
-                with open(f"{database_path}-wal", "wb") as file_object:
+                with open(f"{database_path:s}-wal", "wb") as file_object:
                     file_object.write(wal_data)
 
             path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -191,13 +216,6 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
             database_data, bytes(corrupt_wal_data)
         )
         self.assertEqual(decrypted_corrupt_data, decrypted_data)
-
-        # A WAL that is truncated inside a frame only applies the preceding frames.
-        truncated_wal_data = wal_data[: 32 + (24 + 4096) * 10 + 100]
-        decrypted_truncated_data = parser._DecryptDatabase(
-            database_data, truncated_wal_data
-        )
-        self.assertEqual(decrypted_truncated_data[:15], b"SQLite format 3")
 
         # A WAL that is smaller than the WAL header is ignored.
         decrypted_small_data = parser._DecryptDatabase(database_data, wal_data[:16])
@@ -246,6 +264,19 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
                 bytes(16) + struct.pack(">H", 4096) + bytes(4080), None
             )
 
+    def testDecryptDatabaseWithUnsupportedPageSize(self):
+        """Tests the _DecryptDatabase function with an unsupported page size."""
+        parser = mpenginedb.MpEngineDbParser()
+
+        for page_size in (0, 1000):
+            database_data = (
+                parser._ENCRYPTED_SIGNATURE + struct.pack(">H", page_size) + bytes(4078)
+            )
+            with self.assertRaisesRegex(
+                errors.WrongParser, f"Unsupported page size: {page_size:d}"
+            ):
+                parser._DecryptDatabase(database_data, None)
+
     def testDecryptDatabaseWithTruncatedFile(self):
         """Tests the _DecryptDatabase function with less data than a page."""
         parser = mpenginedb.MpEngineDbParser()
@@ -258,6 +289,23 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.WrongParser):
             parser._DecryptDatabase(database_data[:4095], None)
 
+    def testApplyWriteAheadLogWithTruncatedFrame(self):
+        """Tests the _ApplyWriteAheadLog function with a truncated frame."""
+        parser = mpenginedb.MpEngineDbParser()
+
+        # Create a WAL with a committed, an uncommitted and a truncated frame.
+        page_size = 4096
+        wal_data = self._CreateWriteAheadLog(
+            parser, page_size, [(1, 3), (2, 0), (3, 3)]
+        )
+
+        pages = {}
+        database_size = parser._ApplyWriteAheadLog(
+            wal_data[:-100], page_size, parser._GetKeyStream(page_size), pages
+        )
+        self.assertEqual(database_size, 3)
+        self.assertEqual(list(pages), [1])
+
     def testApplyWriteAheadLogWithUnsupportedCommitSize(self):
         """Tests the _ApplyWriteAheadLog function with a commit that is too large."""
         parser = mpenginedb.MpEngineDbParser()
@@ -267,20 +315,9 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
 
         # Create a WAL with 2 frames, where the commit of the second frame exceeds
         # the maximum file size.
-        wal_data = struct.pack(">6I", 0x377F0682, 3007000, page_size, 0, 1, 2)
-        sum1, sum2 = parser._CalculateWalChecksum(wal_data, 0, 0, False)
-        wal_data += struct.pack(">2I", sum1, sum2)
-
-        page_data = bytes(page_size)
-        for page_number, commit_size in (
-            (1, maximum_commit_size),
-            (2, maximum_commit_size + 1),
-        ):
-            frame_header = struct.pack(">2I", page_number, commit_size)
-            sum1, sum2 = parser._CalculateWalChecksum(
-                frame_header + page_data, sum1, sum2, False
-            )
-            wal_data += frame_header + struct.pack(">4I", 1, 2, sum1, sum2) + page_data
+        wal_data = self._CreateWriteAheadLog(
+            parser, page_size, [(1, maximum_commit_size), (2, maximum_commit_size + 1)]
+        )
 
         pages = {}
         database_size = parser._ApplyWriteAheadLog(
@@ -303,6 +340,20 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
             parser._XorData(signature.pattern, parser._GetKeyStream(16)),
             b"SQLite format 3\x00",
         )
+
+    def testParseFileEntryWithUnsupportedFileSize(self):
+        """Tests the ParseFileEntry function with a file that is too large."""
+        parser = mpenginedb.MpEngineDbParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = _TestFileObject(b"", size=parser._MAXIMUM_FILE_SIZE + 1)
+        file_entry = _TestFileEntry(file_object)
+
+        with self.assertRaisesRegex(errors.WrongParser, "too large"):
+            parser.ParseFileEntry(parser_mediator, file_entry)
+
+        self.assertTrue(file_object.closed)
 
     def testParseFileEntryWithUnsupportedWriteAheadLog(self):
         """Tests the ParseFileEntry function with a WAL that cannot be used."""
@@ -426,6 +477,80 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
                 "event_data", index
             )
             self.CheckEventData(event_data, {"process_identifier": pid})
+
+    def testParseWithBinaryValues(self):
+        """Tests the Parse function with binary values in other columns."""
+        storage_writer = self._ParseEncryptedDatabase(
+            [
+                "CREATE TABLE AttributePersistContext (FilePath TEXT, Context TEXT, "
+                "InsertTime INTEGER, ExpireTime INTEGER)",
+                "INSERT INTO AttributePersistContext VALUES (x'ff', 'b', 1, NULL)",
+                "INSERT INTO AttributePersistContext VALUES ('c', 'd', 1, NULL)",
+                "CREATE TABLE BackupProcessInfo (FilePath, NextUSN, "
+                "ImpactedCBPNameSpaces, InstanceTimeStamp)",
+                "INSERT INTO BackupProcessInfo VALUES ('e', x'01', x'02', NULL)",
+                "CREATE TABLE FileHashes (VSN, FileID, USN, InstanceTimeStamp, SHA1, "
+                "MD5, SHA256, CTPH)",
+                "INSERT INTO FileHashes VALUES (1, 2, x'03', NULL, x'04', NULL, "
+                "NULL, NULL)",
+                "CREATE TABLE FileLowFiAsync (FileName, SigSeq, SigSha, SigIsSync, "
+                "InstanceTimeStamp)",
+                "INSERT INTO FileLowFiAsync VALUES (x'05', x'06', x'07', 1, NULL)",
+                "CREATE TABLE RollingQueuesValues (EntryTable, EntryKey, EntryValue, "
+                "InsertTime, ExpireTime)",
+                "INSERT INTO RollingQueuesValues VALUES (x'08', x'09', x'0a', NULL, "
+                "NULL)",
+            ]
+        )
+
+        expected_event_values = [
+            {"_corrupted": True, "context": "b", "path": None},
+            {"_corrupted": False, "context": "d", "path": "c"},
+            {
+                "_corrupted": True,
+                "impacted_namespaces": None,
+                "next_usn": None,
+                "path": "e",
+            },
+            {"_corrupted": True, "md5_hash": "04", "usn": None},
+            {
+                "_corrupted": True,
+                "path": None,
+                "signature_sequence": None,
+                "signature_sha1": "07",
+            },
+            {
+                "_corrupted": True,
+                "entry_key": None,
+                "entry_value": None,
+                "queue_name": None,
+            },
+        ]
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("event_data"),
+            len(expected_event_values),
+        )
+        for index, expected_values in enumerate(expected_event_values):
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            for name, value in expected_values.items():
+                self.assertEqual(getattr(event_data, name), value)
+
+    def testParseWithDeeplyNestedJson(self):
+        """Tests the Parse function with deeply nested JSON."""
+        entry_value = '{"a":' + "[" * 100000
+        storage_writer = self._ParseEncryptedDatabase(
+            [
+                "CREATE TABLE RollingQueuesValues (EntryTable, EntryKey, EntryValue, "
+                "InsertTime, ExpireTime)",
+                f"INSERT INTO RollingQueuesValues VALUES ('q', 'k', '{entry_value:s}',"
+                " NULL, NULL)",
+                "INSERT INTO RollingQueuesValues VALUES ('q', 'l', 'v', NULL, NULL)",
+            ]
+        )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
 
     def testParseWithQueryError(self):
         """Tests the Parse function with a table that cannot be queried."""

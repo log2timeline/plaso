@@ -391,7 +391,7 @@ class MpEngineDbParser(interface.FileEntryParser):
           tuple[int, int]: updated checksum values.
         """
         format_string = ">" if big_endian else "<"
-        values = struct.unpack(f"{format_string}{len(data) // 4:d}I", data)
+        values = struct.unpack(f"{format_string:s}{len(data) // 4:d}I", data)
         for index in range(0, len(values), 2):
             sum1 = (sum1 + values[index] + sum2) & 0xFFFFFFFF
             sum2 = (sum2 + values[index + 1] + sum1) & 0xFFFFFFFF
@@ -456,7 +456,7 @@ class MpEngineDbParser(interface.FileEntryParser):
         wal_path_spec = path_spec_factory.Factory.NewPathSpec(
             file_system.type_indicator,
             parent=path_spec.parent,
-            location=f"{location}-wal",
+            location=f"{location:s}-wal",
         )
         try:
             wal_file_entry = file_system.GetFileEntryByPathSpec(wal_path_spec)
@@ -505,7 +505,7 @@ class MpEngineDbParser(interface.FileEntryParser):
             event_data.insertion_time = self._CreateFiletime(row["InsertTime"])
             event_data.path = row["FilePath"]
 
-            parser_mediator.ProduceEventData(event_data)
+            self._ProduceEventData(parser_mediator, event_data)
 
     def _ParseBackupProcessInfo(self, parser_mediator, database):
         """Parses the BackupProcessInfo table.
@@ -527,7 +527,7 @@ class MpEngineDbParser(interface.FileEntryParser):
             event_data.next_usn = row["NextUSN"]
             event_data.path = row["FilePath"]
 
-            parser_mediator.ProduceEventData(event_data)
+            self._ProduceEventData(parser_mediator, event_data)
 
     def _ParseFileHashes(self, parser_mediator, database):
         """Parses the FileHashes table.
@@ -570,7 +570,7 @@ class MpEngineDbParser(interface.FileEntryParser):
             if isinstance(volume_serial_number, int):
                 event_data.volume_serial_number = volume_serial_number & 0xFFFFFFFF
 
-            parser_mediator.ProduceEventData(event_data)
+            self._ProduceEventData(parser_mediator, event_data)
 
     def _ParseFileLowFidelity(self, parser_mediator, database):
         """Parses the FileLowFiAsync table.
@@ -595,7 +595,7 @@ class MpEngineDbParser(interface.FileEntryParser):
             event_data.signature_sequence = row["SigSeq"]
             event_data.signature_sha1 = self._GetHexadecimalString(row["SigSha"])
 
-            parser_mediator.ProduceEventData(event_data)
+            self._ProduceEventData(parser_mediator, event_data)
 
     def _ParseRollingQueues(self, parser_mediator, database):
         """Parses the RollingQueuesValues table.
@@ -645,7 +645,7 @@ class MpEngineDbParser(interface.FileEntryParser):
                     int(process_reference.group("start"))
                 )
 
-            parser_mediator.ProduceEventData(event_data)
+            self._ProduceEventData(parser_mediator, event_data)
 
     def _ParseJson(self, value):
         """Parses a JSON string.
@@ -655,11 +655,11 @@ class MpEngineDbParser(interface.FileEntryParser):
 
         Returns:
           object: parsed JSON or None if the string is not valid JSON, for
-              example because it was truncated.
+              example because it was truncated, or is nested too deeply.
         """
         try:
             return json.loads(value)
-        except ValueError:
+        except (RecursionError, ValueError):
             return None
 
     def _GetHexadecimalString(self, value):
@@ -675,6 +675,25 @@ class MpEngineDbParser(interface.FileEntryParser):
             return None
 
         return value.hex()
+
+    def _ProduceEventData(self, parser_mediator, event_data):
+        """Produces event data.
+
+        SQLite columns are dynamically typed. A binary value in a column that should
+        contain text or an integer is ignored and the event data is marked as
+        corrupted.
+
+        Args:
+          parser_mediator (ParserMediator): parser mediator.
+          event_data (EventData): event data.
+        """
+        corrupted = False
+        for attribute_name, attribute_value in list(event_data.GetAttributes()):
+            if isinstance(attribute_value, bytes):
+                setattr(event_data, attribute_name, None)
+                corrupted = True
+
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _QueryTable(self, parser_mediator, database, table_name, query):
         """Queries a table of the database, if it exists.
