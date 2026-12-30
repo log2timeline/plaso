@@ -453,10 +453,11 @@ class ConditionalEventFormatter(EventFormatter):
     ):
         """Initializes a conditional event formatter.
 
-        The syntax of the format strings pieces is similar to of the basic event
-        formatter (BasicEventFormatter). Every format string piece should contain
-        at maximum one unique attribute name. Format string pieces without an
-        attribute name are supported.
+       The syntax of the format strings pieces is similar to that of the basic event
+       formatter (BasicEventFormatter). Format string pieces without an
+       attribute name are supported. Format string pieces with one or more
+       attribute names are included only when all referenced attributes are
+       present and not None.
 
         Args:
           data_type (Optional[str]): unique identifier for the event data supported
@@ -481,48 +482,34 @@ class ConditionalEventFormatter(EventFormatter):
     def _CreateFormatStringMap(self, format_string_pieces, format_string_pieces_map):
         """Creates a format string map.
 
-        The format string pieces map is a list containing the attribute name
-        per format string piece. For example, ["Description: {description}"]
-        would be mapped to: [0] = "description". If the string piece does not
-        contain an attribute name it is treated as text that does not need
-        formatting.
+       The format string pieces map is a list containing the unique attribute
+       names per format string piece. For example,
+       ["Description: {description}"] would be mapped to:
+       [0] = ["description"], and ["Device: {device_name} ({hardware})"] would
+       be mapped to: [0] = ["device_name", "hardware"]. If the string piece
+       does not contain an attribute name it is treated as text that does not
+       need formatting.
 
         Args:
           format_string_pieces (list[str]): format string pieces.
-          format_string_pieces_map (list[str]): format string pieces map.
-
-        Raises:
-          RuntimeError: when an invalid format string piece is encountered.
+          format_string_pieces_map (list[list[str]]): format string pieces map.
         """
         for format_string_piece in format_string_pieces:
-            attribute_names = self._FORMAT_STRING_ATTRIBUTE_NAME_RE.findall(
-                format_string_piece
-            )
-
-            if len(set(attribute_names)) > 1:
-                raise RuntimeError(
-                    f"Invalid format string piece: [{format_string_piece:s}] contains "
-                    f"more than 1 attribute name."
+            attribute_names = list(
+                dict.fromkeys(
+                    self._FORMAT_STRING_ATTRIBUTE_NAME_RE.findall(format_string_piece)
                 )
-
-            if not attribute_names:
-                # The text format string piece is stored as an empty map entry to keep
-                # the index in the map equal to the format string pieces.
-                attribute_name = ""
-
-            else:
-                attribute_name = attribute_names[0]
-
-            format_string_pieces_map.append(attribute_name)
+            )
+            # A text format string piece without attribute names is stored as an
+            # empty list to keep the index in the map equal to the format string
+            # pieces.
+            format_string_pieces_map.append(attribute_names)
 
     def _CreateFormatStringMaps(self):
         """Creates the format string maps.
 
         Maps are built of the string pieces and their corresponding attribute
-        name to optimize conditional string formatting.
-
-        Raises:
-          RuntimeError: when an invalid format string piece is encountered.
+        names to optimize conditional string formatting.
         """
         self._format_string_pieces_map = []
         self._CreateFormatStringMap(
@@ -540,19 +527,19 @@ class ConditionalEventFormatter(EventFormatter):
         """Determines the conditional formatted message.
 
         Args:
-          format_string_pieces (dict[str, str]): format string pieces.
-          format_string_pieces_map (list[int, str]): format string pieces map.
+          format_string_pieces (list[str]): format string pieces.
+          format_string_pieces_map (list[list[str]]): format string pieces map.
           event_values (dict[str, object]): event values.
 
         Returns:
           str: conditional formatted message.
-
-        Raises:
-          RuntimeError: when an invalid format string piece is encountered.
         """
         string_pieces = []
-        for map_index, attribute_name in enumerate(format_string_pieces_map):
-            if not attribute_name or event_values.get(attribute_name, None) is not None:
+       for map_index, attribute_names in enumerate(format_string_pieces_map):
+           if all(
+               event_values.get(attribute_name, None) is not None
+               for attribute_name in attribute_names
+           ):
                 string_pieces.append(format_string_pieces[map_index])
 
         format_string = self._format_string_separator.join(string_pieces)
