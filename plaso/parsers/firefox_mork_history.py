@@ -79,6 +79,7 @@ class MorkReader:
         super().__init__()
         self._atoms = {}
         self._columns = {}
+        self._end_of_group = 0
         self._text = ""
         self.meta_rows = {}
         self.rows = {}
@@ -190,11 +191,15 @@ class MorkReader:
             if end_of_marker == -1:
                 raise ValueError(f"unterminated group marker at offset: {position:d}")
 
-            end_of_group = self._text.find(self._GROUP_END, end_of_marker)
-            if end_of_group != -1 and self._text.startswith(
-                self._GROUP_ABORT, end_of_group
+            # Only search for the next group end when the last one has been passed,
+            # where -1 indicates there are no more group ends.
+            if -1 < self._end_of_group < end_of_marker:
+                self._end_of_group = self._text.find(self._GROUP_END, end_of_marker)
+
+            if self._end_of_group != -1 and self._text.startswith(
+                self._GROUP_ABORT, self._end_of_group
             ):
-                return end_of_group + len(self._GROUP_ABORT)
+                return self._end_of_group + len(self._GROUP_ABORT)
 
             return end_of_marker + 2
 
@@ -405,7 +410,7 @@ class MorkReader:
             elif character == "-":
                 position += 1
 
-            elif character and character not in "()<>]":
+            elif character and character not in "()<>]" and not character.isspace():
                 # Skip a reference to an existing row.
                 position, _ = self._ReadIdentifier(position)
 
@@ -484,6 +489,7 @@ class MorkReader:
         """
         # Mork is byte oriented, the ISO 8859-1 codec maps each byte to a character.
         self._text = data.decode("latin-1")
+        self._end_of_group = 0
 
         position = 0
         text_size = len(self._text)
@@ -627,6 +633,7 @@ class FirefoxMorkHistoryParser(interface.FileObjectParser):
                 parser_mediator, cells, "LastVisitDate"
             )
             visit_count = self._GetStringValue(cells, "VisitCount")
+            visit_count_corrupted = False
 
             event_data = FirefoxMorkHistoryEventData()
             event_data.first_visited_time = first_visited_time
@@ -640,12 +647,26 @@ class FirefoxMorkHistoryParser(interface.FileObjectParser):
             event_data.typed = cells.get("Typed", None) == b"1"
             event_data.url = self._GetStringValue(cells, "URL")
 
-            if visit_count and visit_count.isdigit():
-                event_data.visit_count = int(visit_count, 10)
+            if visit_count:
+                try:
+                    # Note that int() also supports signs, underscores and whitespace.
+                    if not visit_count.isdigit():
+                        raise ValueError("unsupported visit count")
+
+                    event_data.visit_count = int(visit_count, 10)
+                except ValueError:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse VisitCount value: {visit_count!r}"
+                    )
+                    visit_count_corrupted = True
 
             parser_mediator.ProduceEventData(
                 event_data,
-                corrupted=first_visited_corrupted or last_visited_corrupted,
+                corrupted=(
+                    first_visited_corrupted
+                    or last_visited_corrupted
+                    or visit_count_corrupted
+                ),
             )
 
 

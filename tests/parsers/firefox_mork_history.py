@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Mozilla Firefox history Mork file parser."""
 
+import collections
 import unittest
 
 from plaso.lib import errors
@@ -9,8 +10,46 @@ from plaso.parsers import firefox_mork_history
 from tests.parsers import test_lib
 
 
+class SearchCountingString(str):
+    """String that counts the number of searches per substring."""
+
+    def __init__(self, *unused_arguments):
+        """Initializes a string that counts searches."""
+        super().__init__()
+        self.number_of_searches = collections.Counter()
+
+    def find(self, sub, start=None, end=None, /):
+        """Finds a substring.
+
+        Args:
+          sub (str): substring to find.
+          start (Optional[int]): offset to start searching from.
+          end (Optional[int]): offset to stop searching at.
+
+        Returns:
+          int: offset of the substring or -1 if not found.
+        """
+        self.number_of_searches[sub] += 1
+        return super().find(sub, start, end)
+
+
 class MorkReaderTest(test_lib.ParserTestCase):
     """Tests for the Mork file reader."""
+
+    # pylint: disable=protected-access
+
+    def testReadGroupMarker(self):
+        """Tests the _ReadGroupMarker function."""
+        # Test that the group end is searched once if there is none.
+        text = SearchCountingString("@$${1{@" * 4)
+        mork_reader = firefox_mork_history.MorkReader()
+        mork_reader._text = text
+
+        position = 0
+        while position < len(text):
+            position = mork_reader._ReadGroupMarker(position)
+
+        self.assertEqual(text.number_of_searches["@$$}"], 1)
 
     def testReadData(self):
         """Tests the ReadData function."""
@@ -43,6 +82,16 @@ class MorkReaderTest(test_lib.ParserTestCase):
         )
 
         self.assertEqual(mork_reader.rows["1"]["VisitCount"], b"1")
+
+        # Test with a committed, an aborted and an unterminated group.
+        mork_reader = firefox_mork_history.MorkReader()
+        mork_reader.ReadData(
+            b"@$${1{@[1(URL=a)]@$$}1}@\n"
+            b"@$${2{@[1(URL=b)]@$$}~~}@\n"
+            b"@$${3{@[1(VisitCount=3)]\n"
+        )
+
+        self.assertEqual(mork_reader.rows, {"1": {"URL": b"a", "VisitCount": b"3"}})
 
         # Test with a cut row that replaces all cells.
         mork_reader = firefox_mork_history.MorkReader()
@@ -84,9 +133,9 @@ class MorkReaderTest(test_lib.ParserTestCase):
 
         # Test with dictionary meta data that does not define column names.
         mork_reader = firefox_mork_history.MorkReader()
-        mork_reader.ReadData(b"< <(a=b)> (80=URL)>")
+        mork_reader.ReadData(b"< <(a=c)> (80=URL)>< <(a=b)> (80=x)>[1(^80^80)]")
 
-        self.assertEqual(mork_reader.rows, {})
+        self.assertEqual(mork_reader.rows, {"1": {"URL": b"x"}})
 
         # Test with unterminated and unsupported group markers.
         for data in (b"@$${1", b"@$$}1", b"@x"):
@@ -142,6 +191,11 @@ class MorkReaderTest(test_lib.ParserTestCase):
         mork_reader = firefox_mork_history.MorkReader()
         with self.assertRaises(ValueError):
             mork_reader.ReadData(b"{1 )}")
+
+        # Test with a vertical tab, which is not Mork whitespace, in a table.
+        mork_reader = firefox_mork_history.MorkReader()
+        with self.assertRaises(ValueError):
+            mork_reader.ReadData(b"{1 \x0b}")
 
         # Test with an unsupported character in table meta data.
         mork_reader = firefox_mork_history.MorkReader()
@@ -244,6 +298,67 @@ class FirefoxMorkHistoryParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseFileObjectWithBigEndianByteOrder(self):
+        """Tests the ParseFileObject function with a big-endian byte order."""
+        parser = firefox_mork_history.FirefoxMorkHistoryParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "history.dat",
+            (
+                b'// <!-- <mdb:mork:z v="1.4"/> -->\n'
+                b"{1 {[1(ByteOrder=BE)]} [2(URL=a)(Name=$65$E5$67$2C)]}\n"
+            ),
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.title, "\u65e5\u672c")
+
+    def testParseFileObjectWithInvalidVisitCount(self):
+        """Tests the ParseFileObject function with an invalid visit count."""
+        parser = firefox_mork_history.FirefoxMorkHistoryParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # The first visit count is a superscript two, the last two are not a number
+        # and a negative number.
+        file_object = self._CreateFileObject(
+            "history.dat",
+            (
+                b'// <!-- <mdb:mork:z v="1.4"/> -->\n'
+                b"[1(URL=a)(VisitCount=$C2$B2)][2(URL=b)(VisitCount=2)]\n"
+                b"[3(URL=c)(VisitCount=abc)][4(URL=d)(VisitCount=-1)]\n"
+            ),
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 3)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.url, "a")
+        self.assertIsNone(event_data.visit_count)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(event_data.url, "b")
+        self.assertEqual(event_data.visit_count, 2)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.assertEqual(event_data.url, "c")
+        self.assertIsNone(event_data.visit_count)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.assertEqual(event_data.url, "d")
+        self.assertIsNone(event_data.visit_count)
+        self.assertTrue(getattr(event_data, "_corrupted"))
 
     def testParseFileObjectOnNearMisses(self):
         """Tests the ParseFileObject function on data that is not supported."""
