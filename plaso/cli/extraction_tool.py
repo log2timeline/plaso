@@ -343,6 +343,8 @@ class ExtractionTool(
             ("Hashers", self._hasher_names_string or "none"),
         ]
 
+        if self._hasher_skip_excluded_files:
+            settings.append(("Skip hashing", "excluded files"))
         if self._archive_types_string and self._archive_types_string != "none":
             settings.append(("Archive types", self._archive_types_string))
         if self._yara_rules_string:
