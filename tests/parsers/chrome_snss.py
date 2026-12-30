@@ -440,6 +440,49 @@ class ChromeSNSSParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseTruncatedCommandHeader(self):
+        """Tests the Parse function on a file with a truncated command header."""
+        for trailing_data in (b"\x09", b"\x09\x00"):
+            # Window closed command followed by a truncated command header.
+            storage_writer = self._ParseData(
+                b"".join(
+                    [
+                        self._FILE_HEADER,
+                        b"\x11\x00\x11\x01\x00\x00\x00\x00\x00\x00\x00",
+                        b"\xcd\xf9\x16\x03\xc2\xbf\x2f\x00",
+                        trailing_data,
+                    ]
+                )
+            )
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 1)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            extraction_warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertTrue(
+                extraction_warning.message.startswith(
+                    "unable to parse command header at offset: 0x0000001b with error: "
+                )
+            )
+
+            expected_event_values = {
+                "close_time": "2026-11-26T10:51:41.798861+00:00",
+                "data_type": "chrome:session:window_closed",
+                "window_identifier": 1,
+            }
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()
