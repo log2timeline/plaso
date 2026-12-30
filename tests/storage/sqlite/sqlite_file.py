@@ -35,6 +35,22 @@ class _FailingSQLiteCursor:
         """
         raise sqlite3.OperationalError("query error")
 
+    def close(self):
+        """Closes the cursor."""
+
+
+class _FailingSQLiteConnection:
+    """Fake SQLite connection whose cursors raise OperationalError."""
+
+    # pylint: disable=invalid-name
+    def cursor(self):
+        """Creates a cursor.
+
+        Returns:
+          _FailingSQLiteCursor: cursor whose execute method raises OperationalError.
+        """
+        return _FailingSQLiteCursor()
+
 
 class _TestSQLiteStorageFileV20220716(sqlite_file.SQLiteStorageFile):
     """Test class for testing format compatibility checks."""
@@ -1219,8 +1235,34 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 serialized_data = zlib.decompress(stored_data)
                 self.assertNotIn(b"_event_data_stream_identifier", serialized_data)
 
+                original_connection = test_store._connection
+                test_store._connection = _FailingSQLiteConnection()
+                try:
+                    with self.assertRaisesRegex(
+                        OSError, "Unable to query storage file with error: query error"
+                    ):
+                        list(
+                            test_store.GetAttributeContainersWithStoredData(
+                                "event_data"
+                            )
+                        )
+                finally:
+                    test_store._connection = original_connection
+
+                event_data = events.EventData(data_type="test:event")
+                test_store.AddAttributeContainer(event_data)
+
+                generator = test_store.GetAttributeContainersWithStoredData(
+                    "event_data"
+                )
+                container, _ = next(generator)
+                self.assertEqual(container.data_type, "test:event")
+
             finally:
                 test_store.Close()
+
+            # Closing the generator after the store was closed must not raise.
+            generator.close()
 
     def testAddAttributeContainerWithStoredData(self):
         """Tests the AddAttributeContainerWithStoredData function."""
@@ -1242,6 +1284,9 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 container, stored_data = next(
                     task_store.GetAttributeContainersWithStoredData("event_data")
                 )
+                # Use another compression level so that serializing the event data
+                # again results in different stored data.
+                stored_data = zlib.compress(zlib.decompress(stored_data), 0)
             finally:
                 task_store.Close()
 
