@@ -49,12 +49,6 @@ $ log2timeline.py --storage-file timeline.plaso /PATH/image.E01
 Checking availability and versions of dependencies.
 [OK]
 
-
-Source path     : /PATH/image.E01
-Source type     : storage media image
-Processing time : 00:00:00
-
-
 ***************************** Processing settings ******************************
             Storage file : timeline.plaso
           Storage format : sqlite
@@ -62,6 +56,10 @@ Processing time : 00:00:00
 Parser filter expression : N/A
                  Hashers : sha256
 --------------------------------------------------------------------------------
+
+Source path     : /PATH/image.E01
+Source type     : storage media image
+Processing time : 00:00:00
 
 Processing started.
 ```
@@ -69,14 +67,6 @@ Processing started.
 ```bash
 plaso - log2timeline version 20210412
 
-Source path     : /PATH/image.E01
-Source type     : storage media image
-Processing time : 00:04:57
-
-Tasks:          Queued  Processing      Merging         Abandoned       Total
-                0       0               0               0               18675
-
-
 ***************************** Processing settings ******************************
             Storage file : timeline.plaso
           Storage format : sqlite
@@ -84,6 +74,13 @@ Tasks:          Queued  Processing      Merging         Abandoned       Total
 Parser filter expression : N/A
                  Hashers : sha256
 --------------------------------------------------------------------------------
+
+Source path     : /PATH/image.E01
+Source type     : storage media image
+Processing time : 00:04:57
+
+Tasks:          Queued  Processing      Merging         Abandoned       Total
+                0       0               0               0               18675
 
 Identifier      PID     Status          Memory          Sources         Events          File
 Main            3143050 completed       1.3 GiB         18675 (0)       499347 (0)
