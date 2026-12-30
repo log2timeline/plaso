@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the NTFS metadata file parser."""
 
+import io
 import struct
 import types
 import unittest
@@ -56,6 +57,56 @@ class TestMFTAttribute:
         self.attribute_type = attribute_type
         self.droid_file_identifier = droid_file_identifier
         self.birth_droid_file_identifier = birth_droid_file_identifier
+
+
+class TestFailingFileObject(io.BytesIO):
+    """File-like object that fails to read data past a specific offset."""
+
+    def __init__(self, data, failure_offset, raise_error=True):
+        """Initializes a failing file-like object.
+
+        Args:
+          data (bytes): data of the file-like object.
+          failure_offset (int): offset past which data cannot be read.
+          raise_error (Optional[bool]): True if reading past the failure offset
+              should raise OSError, False if it should return less data.
+        """
+        super().__init__(data)
+        self._failure_offset = failure_offset
+        self._raise_error = raise_error
+        self._size = len(data)
+
+    # pylint: disable=invalid-name
+
+    def get_size(self):
+        """Retrieves the size of the file-like object.
+
+        Returns:
+          int: size of the file-like object.
+        """
+        return self._size
+
+    def read(self, size=-1):
+        """Reads data at the current offset.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where -1 is all
+              remaining data.
+
+        Returns:
+          bytes: data read.
+
+        Raises:
+          OSError: if data past the failure offset is read.
+        """
+        available_size = max(0, self._failure_offset - self.tell())
+        if size < 0 or size > available_size:
+            if self._raise_error:
+                raise OSError("read error")
+
+            size = available_size
+
+        return super().read(size)
 
 
 class NTFSMFTParserTest(test_lib.ParserTestCase):
@@ -671,6 +722,78 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 1)
 
+    def testParseExportedDataStreamWithReadError(self):
+        """Tests the Parse function on a data stream that cannot be fully read."""
+        parser = ntfs.NTFSUsnJrnlParser()
+
+        usn_records_data = self._ReadTestFileData(["UsnJrnl.raw"])
+        sparse_data = b"".join([usn_records_data, bytes(0x20000), usn_records_data])
+
+        # Test with a failure within the 12th USN record and with a failure
+        # within a sparse range.
+        for test_data, failure_offset, expected_number_of_event_data in (
+            (usn_records_data, 1000, 11),
+            (sparse_data, len(usn_records_data) + 0x10000, 19),
+        ):
+            for raise_error in (False, True):
+                file_object = TestFailingFileObject(
+                    test_data, failure_offset, raise_error=raise_error
+                )
+
+                storage_writer = self._CreateStorageWriter()
+                parser_mediator = self._CreateParserMediator(storage_writer)
+
+                parser.Parse(parser_mediator, file_object)
+
+                number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                    "event_data"
+                )
+                self.assertEqual(number_of_event_data, expected_number_of_event_data)
+
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "extraction_warning"
+                )
+                self.assertEqual(number_of_warnings, 1)
+
+    def testParseExportedDataStreamWithMaximumRecordSize(self):
+        """Tests the Parse function on an USN record of the maximum size."""
+        parser = ntfs.NTFSUsnJrnlParser()
+
+        usn_records_data = self._ReadTestFileData(["UsnJrnl.raw"])
+        usn_record_data = self._ReadUSNRecords(usn_records_data)[0]
+
+        test_data = b"".join(
+            [
+                struct.pack("<I", 4096),
+                usn_record_data[4:],
+                bytes(4096 - len(usn_record_data)),
+                usn_records_data,
+            ]
+        )
+        file_object = self._CreateFileObject("UsnJrnl.raw", test_data)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        parser.Parse(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 20)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Test with a record size that exceeds the maximum.
+        test_data = b"".join([struct.pack("<I", 4104), test_data[4:]])
+        file_object = self._CreateFileObject("UsnJrnl.raw", test_data)
+
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
     def testParseExportedDataStreamWithTruncatedRecord(self):
         """Tests the Parse function on a data stream that ends within a record."""
         parser = ntfs.NTFSUsnJrnlParser()
@@ -980,6 +1103,15 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
         usn_records = self._ReadUSNRecords(usn_records_data)
         usn_record_data = self._CreateUSNRecordV3(usn_records[0])
         test_data = b"".join([usn_record_data[:74], b"\x3c\x00", usn_record_data[76:]])
+        file_object = self._CreateFileObject("UsnJrnl.raw", test_data)
+
+        with self.assertRaises(errors.WrongParser):
+            parser.Parse(parser_mediator, file_object)
+
+        # Test with a name that exceeds the record.
+        test_data = b"".join(
+            [usn_records_data[:56], b"\x36\x00", usn_records_data[58:]]
+        )
         file_object = self._CreateFileObject("UsnJrnl.raw", test_data)
 
         with self.assertRaises(errors.WrongParser):

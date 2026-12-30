@@ -393,7 +393,8 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
     _INITIAL_FILE_OFFSET = None
 
     # Block size used to resynchronize after an unsupported USN record in
-    # an exported $UsnJrnl:$J data stream.
+    # an exported $UsnJrnl:$J data stream. Since an USN record does not cross
+    # a journal block this is also the maximum size of an USN record.
     _JOURNAL_BLOCK_SIZE = 4096
 
     # Size of the data read at once when skipping sparse ranges in an exported
@@ -441,22 +442,20 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
         Returns:
           int: 8-byte aligned offset of the next non-zero data or the size of
               the file-like object if no non-zero data was found.
-        """
-        file_object.seek(file_offset, os.SEEK_SET)
 
+        Raises:
+          ParseError: if the data cannot be read.
+        """
         while file_offset < file_size:
             read_size = min(self._SPARSE_RANGE_READ_SIZE, file_size - file_offset)
-            data = file_object.read(read_size)
-            if not data:
-                break
+            data = self._ReadData(file_object, file_offset, read_size)
 
-            data_size = len(data)
             non_zero_data_size = len(data.lstrip(b"\x00"))
             if non_zero_data_size:
-                zero_data_size = data_size - non_zero_data_size
+                zero_data_size = read_size - non_zero_data_size
                 return file_offset + (zero_data_size & ~7)
 
-            file_offset += data_size
+            file_offset += read_size
 
         return file_size
 
@@ -503,7 +502,7 @@ class NTFSUsnJrnlParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelp
             is_supported = (
                 header_size is not None
                 and minor_version == 0
-                and usn_record_size >= header_size
+                and header_size <= usn_record_size <= self._JOURNAL_BLOCK_SIZE
                 and usn_record_size % 8 == 0
                 and file_offset + usn_record_size <= file_size
             )
