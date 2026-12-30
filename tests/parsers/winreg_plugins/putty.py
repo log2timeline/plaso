@@ -5,11 +5,25 @@ import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 
 from plaso.parsers.winreg_plugins import putty
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _FakeErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value of which the data cannot be read."""
+
+    @property
+    def data(self):
+        """Raises WinRegistryValueError to simulate corrupt value data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate corrupt value data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
 class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
@@ -128,7 +142,7 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 2)
+        self.assertEqual(number_of_event_data, 3)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -156,7 +170,7 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 2)
+        self.assertEqual(number_of_event_data, 3)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -191,6 +205,129 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "windows:registry:key_value",
+            "key_path": expected_key_path,
+            "last_written_time": "2018-08-15T10:11:12.1234560+00:00",
+            "values": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnreadableValues(self):
+        """Tests the Process function on a session with unreadable values."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Sessions",
+            key_path_prefix="HKEY_CURRENT_USER",
+            relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
+        )
+
+        session_subkey = dfwinreg_fake.FakeWinRegistryKey("corrupt")
+        registry_key.AddSubkey("corrupt", session_subkey)
+
+        # String value with truncated UTF-16 data.
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "HostName", data=b"s\x00s", data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        registry_value = _FakeErrorWinRegistryValue(
+            "PortNumber", data=b"\x16\x00", data_type=dfwinreg_definitions.REG_DWORD
+        )
+        session_subkey.AddValue(registry_value)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Protocol",
+            data="ssh".encode("utf_16_le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        session_subkey.AddValue(registry_value)
+
+        registry_value = _FakeErrorWinRegistryValue(
+            "UserName", data=b"a\x00", data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        session_subkey = dfwinreg_fake.FakeWinRegistryKey("valid")
+        registry_key.AddSubkey("valid", session_subkey)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "PortNumber",
+            data=(2222).to_bytes(4, "little"),
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+        session_subkey.AddValue(registry_value)
+
+        plugin = putty.PuTTYSessionsPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 3)
+
+        expected_key_path = "HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions"
+        expected_event_values = {
+            "data_type": "windows:registry:putty:session",
+            "hostname": None,
+            "key_path": f"{expected_key_path:s}\\corrupt",
+            "port_number": None,
+            "protocol": "ssh",
+            "username": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+        expected_event_values = {
+            "data_type": "windows:registry:putty:session",
+            "key_path": f"{expected_key_path:s}\\valid",
+            "port_number": 2222,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+    def testProcessWithUnreadableValue(self):
+        """Tests the Process function on sessions with one unreadable value."""
+        for value_name, data_type in (
+            ("HostName", dfwinreg_definitions.REG_SZ),
+            ("PortNumber", dfwinreg_definitions.REG_DWORD),
+            ("Protocol", dfwinreg_definitions.REG_SZ),
+            ("UserName", dfwinreg_definitions.REG_SZ),
+        ):
+            with self.subTest(value_name=value_name):
+                registry_key = dfwinreg_fake.FakeWinRegistryKey(
+                    "Sessions",
+                    key_path_prefix="HKEY_CURRENT_USER",
+                    relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
+                )
+                session_subkey = dfwinreg_fake.FakeWinRegistryKey("corrupt")
+                registry_key.AddSubkey("corrupt", session_subkey)
+
+                registry_value = _FakeErrorWinRegistryValue(
+                    value_name, data=b"a\x00", data_type=data_type
+                )
+                session_subkey.AddValue(registry_value)
+
+                plugin = putty.PuTTYSessionsPlugin()
+                storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "extraction_warning"
+                )
+                self.assertEqual(number_of_warnings, 1)
+
+                event_data = storage_writer.GetAttributeContainerByIndex(
+                    "event_data", 0
+                )
+                self.assertTrue(getattr(event_data, "_corrupted"))
 
 
 class PuTTYSSHHostKeysPluginTest(test_lib.RegistryPluginTestCase):
@@ -294,6 +431,43 @@ class PuTTYSSHHostKeysPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+    def testProcessWithUnreadableValue(self):
+        """Tests the Process function on a host key with unreadable data."""
+        registry_key = self._CreateTestKey()
+
+        registry_value = _FakeErrorWinRegistryValue(
+            "rsa2@22:corrupt.example.com",
+            data=b"0\x00",
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        registry_key.AddValue(registry_value)
+
+        plugin = putty.PuTTYSSHHostKeysPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "windows:registry:putty:ssh_host_keys",
+            "entries": (
+                "rsa2@22:server.example.com ssh-ed25519@2222:192.168.1.10 "
+                "rsa2@22:corrupt.example.com"
+            ),
+            "last_written_time": "2018-08-15T10:11:12.1234560+00:00",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+        self.assertTrue(getattr(event_data, "_corrupted"))
 
 
 if __name__ == "__main__":

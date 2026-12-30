@@ -1,5 +1,7 @@
 """This file contains the PuTTY Windows Registry plugins."""
 
+from dfwinreg import errors as dfwinreg_errors
+
 from plaso.containers import events
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
@@ -67,43 +69,66 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
         ]
     )
 
-    def _GetIntegerValue(self, registry_key, value_name):
+    def _GetIntegerValue(self, parser_mediator, registry_key, value_name):
         """Retrieves an integer value from a Windows Registry key.
 
         Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
           value_name (str): name of the value.
 
         Returns:
-          int: value data or None if the value is not available or does not
-              contain an integer.
+          tuple: containing:
+
+              int: value data or None if the value is not available, cannot be
+                  read or does not contain an integer.
+              bool: value to indicate the value data was corrupted.
         """
         registry_value = registry_key.GetValueByName(value_name)
         if not registry_value or not registry_value.DataIsInteger():
-            return None
+            return None, False
 
-        return registry_value.GetDataAsObject()
+        try:
+            return registry_value.GetDataAsObject(), False
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to retrieve integer from value: {value_name:s} in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return None, True
 
-    def _GetStringValue(self, registry_key, value_name):
+    def _GetStringValue(self, parser_mediator, registry_key, value_name):
         """Retrieves a string value from a Windows Registry key.
 
         Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
           value_name (str): name of the value.
 
         Returns:
-          str: value data or None if the value is not available, is empty or
-              does not contain a string.
+          tuple: containing:
+
+              str: value data or None if the value is not available, cannot be
+                  read, is empty or does not contain a string.
+              bool: value to indicate the value data was corrupted.
         """
         registry_value = registry_key.GetValueByName(value_name)
-        if (
-            not registry_value
-            or not registry_value.data
-            or not registry_value.DataIsString()
-        ):
-            return None
+        if not registry_value or not registry_value.DataIsString():
+            return None, False
 
-        return registry_value.GetDataAsObject() or None
+        try:
+            if not registry_value.data:
+                return None, False
+
+            return registry_value.GetDataAsObject() or None, False
+        except dfwinreg_errors.WinRegistryValueError as exception:
+            parser_mediator.ProduceWarning(
+                f"Unable to retrieve string from value: {value_name:s} in key: "
+                f"{registry_key.path:s} with error: {exception!s}"
+            )
+            return None, True
 
     def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
         """Extracts events from a PuTTY sessions Windows Registry key.
@@ -115,14 +140,29 @@ class PuTTYSessionsPlugin(interface.WindowsRegistryPlugin):
         """
         for subkey in registry_key.GetSubkeys():
             event_data = PuTTYSessionEventData()
-            event_data.hostname = self._GetStringValue(subkey, "HostName")
+            event_data.hostname, corrupted = self._GetStringValue(
+                parser_mediator, subkey, "HostName"
+            )
             event_data.key_path = subkey.path
             event_data.last_written_time = subkey.last_written_time
-            event_data.port_number = self._GetIntegerValue(subkey, "PortNumber")
-            event_data.protocol = self._GetStringValue(subkey, "Protocol")
-            event_data.username = self._GetStringValue(subkey, "UserName")
+            event_data.port_number, value_corrupted = self._GetIntegerValue(
+                parser_mediator, subkey, "PortNumber"
+            )
+            corrupted = corrupted or value_corrupted
 
-            parser_mediator.ProduceEventData(event_data)
+            event_data.protocol, value_corrupted = self._GetStringValue(
+                parser_mediator, subkey, "Protocol"
+            )
+            corrupted = corrupted or value_corrupted
+
+            event_data.username, value_corrupted = self._GetStringValue(
+                parser_mediator, subkey, "UserName"
+            )
+            corrupted = corrupted or value_corrupted
+
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+        self._ProduceDefaultWindowsRegistryEvent(parser_mediator, registry_key)
 
 
 class PuTTYSSHHostKeysPlugin(interface.WindowsRegistryPlugin):
@@ -147,6 +187,7 @@ class PuTTYSSHHostKeysPlugin(interface.WindowsRegistryPlugin):
               and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
         """
+        corrupted = False
         entries = []
         for registry_value in registry_key.GetValues():
             # Ignore the default value.
@@ -154,8 +195,18 @@ class PuTTYSSHHostKeysPlugin(interface.WindowsRegistryPlugin):
                 continue
 
             # Ignore any value that is empty or that does not contain a string.
-            if not registry_value.data or not registry_value.DataIsString():
+            if not registry_value.DataIsString():
                 continue
+
+            try:
+                if not registry_value.data:
+                    continue
+            except dfwinreg_errors.WinRegistryValueError as exception:
+                parser_mediator.ProduceWarning(
+                    f"Unable to retrieve data from value: {registry_value.name:s} in "
+                    f"key: {registry_key.path:s} with error: {exception!s}"
+                )
+                corrupted = True
 
             entries.append(registry_value.name)
 
@@ -164,7 +215,7 @@ class PuTTYSSHHostKeysPlugin(interface.WindowsRegistryPlugin):
         event_data.key_path = registry_key.path
         event_data.last_written_time = registry_key.last_written_time
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 winreg_parser.WinRegistryParser.RegisterPlugins(
