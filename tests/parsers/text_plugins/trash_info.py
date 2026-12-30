@@ -208,6 +208,7 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
             b"DeletionDate=2022 - 08 - 19 T 14 : 05 : 31\n",
             b"DeletionDate=bad Path=/home/user/other.txt\n",
             b"DeletionDate=bad\t\nName=notes.txt\n",
+            b"DeletionDate=\n",
         ):
             storage_writer = self._CreateStorageWriter()
             parser_mediator = self._CreateParserMediator(storage_writer)
@@ -236,6 +237,54 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
 
             event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
             self.CheckEventData(event_data, expected_event_values)
+            self.assertTrue(getattr(event_data, "_corrupted"))
+
+        # Check that the corrupted state is not kept for the next file.
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "notes.txt.trashinfo", b"[Trash Info]\nPath=/home/user/notes.txt\n"
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+    def testProcessWithInvalidPath(self):
+        """Tests the Process function with a path that is not valid UTF-8."""
+        plugin = trash_info.TrashInfoTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "resume.txt.trashinfo",
+            b"[Trash Info]\n"
+            b"Path=/home/user/r%E9sum%E9.txt\n"
+            b"DeletionDate=2022-08-19T14:05:31\n",
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "linux:trash_info:entry",
+            "deletion_time": "2022-08-19T14:05:31",
+            "original_path": "/home/user/r\\xe9sum\\xe9.txt",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+        self.assertTrue(getattr(event_data, "_corrupted"))
 
     def testProcessWithOtherGroup(self):
         """Tests the Process function with keys in another group."""
@@ -250,7 +299,8 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
             b"Path=/home/user/notes.txt\n"
             b"\n"
             b"[Other Group]\n"
-            b"DeletionDate=2022-08-19T14:05:31\n",
+            b"DeletionDate=2022-08-19T14:05:31\n"
+            b"DeletionDate=bad\n",
         )
         plugin.Process(parser_mediator, file_object=file_object)
 
@@ -326,7 +376,8 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
             b"Path=/home/user/notes.txt\n"
             b"DeletionDate=2022-10-12T14:05:31\n"
             b"Path=/home/user/other.txt\n"
-            b"DeletionDate=2022-10-13T14:05:31\n",
+            b"DeletionDate=2022-10-13T14:05:31\n"
+            b"DeletionDate=bad\n",
         )
         plugin.Process(parser_mediator, file_object=file_object)
 

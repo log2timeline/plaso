@@ -82,6 +82,13 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         + _DATE_TIME
     ).leave_whitespace() + _END_OF_LINE
 
+    # Deletion date line with a value that is not a supported date and time value.
+    _INVALID_DELETION_DATE_LINE = (
+        pyparsing.LineStart()
+        + pyparsing.Suppress(pyparsing.Regex(r"DeletionDate[ \t]*="))
+        + pyparsing.restOfLine().set_results_name("deletion_date")
+    ).leave_whitespace() + _END_OF_LINE
+
     _PATH_LINE = (
         pyparsing.LineStart()
         + pyparsing.Suppress(pyparsing.Regex(r"Path[ \t]*="))
@@ -106,6 +113,7 @@ class TrashInfoTextPlugin(interface.TextPlugin):
 
     _LINE_STRUCTURES = [
         ("deletion_date_line", _DELETION_DATE_LINE),
+        ("invalid_deletion_date_line", _INVALID_DELETION_DATE_LINE),
         ("header_line", _HEADER_LINE),
         ("path_line", _PATH_LINE),
         ("other_group_line", _OTHER_GROUP_LINE),
@@ -124,8 +132,31 @@ class TrashInfoTextPlugin(interface.TextPlugin):
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
+        self._corrupted = False
         self._event_data = None
         self._in_trash_info_group = False
+
+    def _DecodePath(self, parser_mediator, path):
+        """Decodes a percent-encoded path.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          path (str): percent-encoded path.
+
+        Returns:
+          tuple[str, bool]: decoded path and whether the path is corrupted.
+        """
+        # The path is escaped as in URLs (RFC 2396).
+        decoded_bytes = urllib_parse.unquote_to_bytes(path)
+
+        try:
+            return decoded_bytes.decode("utf-8"), False
+        except UnicodeDecodeError:
+            parser_mediator.ProduceWarning(
+                f"unable to decode UTF-8 in percent-encoded path: {path:s}"
+            )
+            return decoded_bytes.decode("utf-8", errors="backslashreplace"), True
 
     def _ParseFinalize(self, parser_mediator):
         """Finalizes parsing.
@@ -135,7 +166,9 @@ class TrashInfoTextPlugin(interface.TextPlugin):
               and other components, such as storage and dfVFS.
         """
         if self._event_data:
-            parser_mediator.ProduceEventData(self._event_data)
+            parser_mediator.ProduceEventData(
+                self._event_data, corrupted=self._corrupted
+            )
             self._ResetState()
 
     def _ParseRecord(self, parser_mediator, key, structure):
@@ -173,15 +206,27 @@ class TrashInfoTextPlugin(interface.TextPlugin):
             time_elements_structure = self._GetValueFromStructure(
                 structure, "date_time"
             )
-            self._event_data.deletion_time = self._ParseTimeElements(
-                time_elements_structure
+            try:
+                self._event_data.deletion_time = self._ParseTimeElements(
+                    time_elements_structure
+                )
+            except errors.ParseError:
+                self._corrupted = True
+                raise
+
+        elif key == "invalid_deletion_date_line" and not self._event_data.deletion_time:
+            self._corrupted = True
+
+            deletion_date = self._GetValueFromStructure(
+                structure, "deletion_date", default_value=""
             )
+            raise errors.ParseError(f'Unsupported deletion date: "{deletion_date:s}".')
 
         elif key == "path_line" and not self._event_data.original_path:
             path = self._GetStringValueFromStructure(structure, "path")
             if path:
-                # The path is escaped as in URLs (RFC 2396).
-                path = urllib_parse.unquote(path)
+                path, path_corrupted = self._DecodePath(parser_mediator, path)
+                self._corrupted = self._corrupted or path_corrupted
 
             self._event_data.original_path = path
 
@@ -219,6 +264,7 @@ class TrashInfoTextPlugin(interface.TextPlugin):
 
     def _ResetState(self):
         """Resets stored values."""
+        self._corrupted = False
         self._event_data = None
         self._in_trash_info_group = False
 
