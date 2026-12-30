@@ -363,10 +363,13 @@ class WinevtResourcesHelper:
         self._storage_reader = None
         self._windows_eventlog_message_files = None
         self._windows_eventlog_providers = None
+        self._winevt_database_checked = False
         self._winevt_database_reader = None
 
-        if storage_reader and storage_reader.HasAttributeContainers(
-            "windows_eventlog_provider"
+        if (
+            storage_reader
+            and storage_reader.HasAttributeContainers("windows_eventlog_provider")
+            and storage_reader.HasAttributeContainers("windows_eventlog_message_string")
         ):
             self._storage_reader = storage_reader
 
@@ -377,6 +380,7 @@ class WinevtResourcesHelper:
         message_identifier,
         event_version,
         message_string,
+        cache_prefix="message",
     ):
         """Caches a specific message string.
 
@@ -386,21 +390,33 @@ class WinevtResourcesHelper:
           message_identifier (int): message identifier.
           event_version (int): event version or None if not set.
           message_string (str): message string.
+          cache_prefix (Optional[str]): cache key prefix ("message" or "parameter").
         """
-        if len(self._message_string_cache) >= self._MAXIMUM_CACHED_MESSAGE_STRINGS:
-            self._message_string_cache.popitem(last=True)
-
         if provider_identifier:
-            lookup_key = f"{provider_identifier:s}:0x{message_identifier:08x}"
+            lookup_key = (
+                f"{cache_prefix:s}:{provider_identifier:s}:0x{message_identifier:08x}"
+            )
             if event_version is not None:
                 lookup_key = f"{lookup_key:s}:{event_version:d}"
+            while (
+                lookup_key not in self._message_string_cache
+                and len(self._message_string_cache)
+                >= self._MAXIMUM_CACHED_MESSAGE_STRINGS
+            ):
+                self._message_string_cache.popitem(last=True)
             self._message_string_cache[lookup_key] = message_string
             self._message_string_cache.move_to_end(lookup_key, last=False)
 
         if log_source:
-            lookup_key = f"{log_source:s}:0x{message_identifier:08x}"
+            lookup_key = f"{cache_prefix:s}:{log_source:s}:0x{message_identifier:08x}"
             if event_version is not None:
                 lookup_key = f"{lookup_key:s}:{event_version:d}"
+            while (
+                lookup_key not in self._message_string_cache
+                and len(self._message_string_cache)
+                >= self._MAXIMUM_CACHED_MESSAGE_STRINGS
+            ):
+                self._message_string_cache.popitem(last=True)
             self._message_string_cache[lookup_key] = message_string
             self._message_string_cache.move_to_end(lookup_key, last=False)
 
@@ -419,7 +435,12 @@ class WinevtResourcesHelper:
         self._missing_message_strings_cache.add(lookup_key)
 
     def _GetCachedMessageString(
-        self, provider_identifier, log_source, message_identifier, event_version
+        self,
+        provider_identifier,
+        log_source,
+        message_identifier,
+        event_version,
+        cache_prefix="message",
     ):
         """Retrieves a specific cached message string.
 
@@ -428,6 +449,7 @@ class WinevtResourcesHelper:
           log_source (str): EventLog source, such as "Application Error".
           message_identifier (int): message identifier.
           event_version (int): event version or None if not set.
+          cache_prefix (Optional[str]): cache key prefix ("message" or "parameter").
 
         Returns:
           str: message string or None if not available.
@@ -436,13 +458,15 @@ class WinevtResourcesHelper:
         message_string = None
 
         if provider_identifier:
-            lookup_key = f"{provider_identifier:s}:0x{message_identifier:08x}"
+            lookup_key = (
+                f"{cache_prefix:s}:{provider_identifier:s}:0x{message_identifier:08x}"
+            )
             if event_version is not None:
                 lookup_key = f"{lookup_key:s}:{event_version:d}"
             message_string = self._message_string_cache.get(lookup_key)
 
         if not message_string and log_source:
-            lookup_key = f"{log_source:s}:0x{message_identifier:08x}"
+            lookup_key = f"{cache_prefix:s}:{log_source:s}:0x{message_identifier:08x}"
             if event_version is not None:
                 lookup_key = f"{lookup_key:s}:{event_version:d}"
             message_string = self._message_string_cache.get(lookup_key)
@@ -506,7 +530,7 @@ class WinevtResourcesHelper:
         ):
             # TODO: add message_file_identifiers to filter_expression
             filter_expression = (
-                f"provider_identifier == '{provider_identifier:s}' and "
+                f"provider_identifier == {provider_identifier!r} and "
                 f"identifier == {message_identifier:d}"
             )
             if event_version is not None:
@@ -516,6 +540,30 @@ class WinevtResourcesHelper:
 
             for event_definition in storage_reader.GetAttributeContainers(
                 "windows_wevt_template_event", filter_expression=filter_expression
+            ):
+                logger.debug(
+                    f"Message: 0x{message_identifier:08x} of provider: "
+                    f"{provider_identifier:s} maps to: "
+                    f"0x{event_definition.message_identifier:08x}"
+                )
+                return event_definition.message_identifier
+
+        elif provider_identifier and storage_reader.HasAttributeContainers(
+            "winevtrc_message_string_mapping"
+        ):
+            normalized_provider_identifier = provider_identifier.lower()
+            filter_expression = (
+                f"provider_identifier == {normalized_provider_identifier!r} and "
+                f"event_identifier == {message_identifier:d}"
+            )
+            if event_version is not None:
+                filter_expression = (
+                    f"{filter_expression:s} and event_version == {event_version:d}"
+                )
+
+            for event_definition in storage_reader.GetAttributeContainers(
+                "winevtrc_message_string_mapping",
+                filter_expression=filter_expression,
             ):
                 logger.debug(
                     f"Message: 0x{message_identifier:08x} of provider: "
@@ -550,8 +598,10 @@ class WinevtResourcesHelper:
                 "windows_eventlog_message_table", filter_expression=filter_expression
             ):
                 message_table_identifier = message_table.GetIdentifier()
+                if not isinstance(message_table_identifier, str):
+                    message_table_identifier = message_table_identifier.CopyToString()
                 filter_expression = (
-                    f"_message_table_identifier == '{message_table_identifier:s}' and "
+                    f"_message_table_identifier == {message_table_identifier!r} and "
                     f"message_identifier == {message_identifier:d}"
                 )
                 for message_string in storage_reader.GetAttributeContainers(
@@ -618,12 +668,13 @@ class WinevtResourcesHelper:
               or None if not available, and provider lookup key.
         """
         provider = None
+        lookup_key = None
 
         if provider_identifier:
             lookup_key = provider_identifier.lower()
             provider = self._windows_eventlog_providers.get(lookup_key)
 
-        if not provider:
+        if not provider and log_source:
             lookup_key = log_source.lower()
             provider = self._windows_eventlog_providers.get(lookup_key)
 
@@ -636,7 +687,12 @@ class WinevtResourcesHelper:
           WinevtResourcesAttributeContainerStore: Windows EventLog resource database
               reader or None.
         """
-        if not self._winevt_database_reader and self._data_location:
+        if (
+            not self._winevt_database_reader
+            and not self._winevt_database_checked
+            and self._data_location
+        ):
+            self._winevt_database_checked = True
             logger.warning(
                 f"Falling back to {self._WINEVT_RC_DATABASE:s}. Please make sure "
                 f"the Windows EventLog message strings in the database correspond "
@@ -654,6 +710,12 @@ class WinevtResourcesHelper:
                 self._winevt_database_reader = None
 
         return self._winevt_database_reader
+
+    def Close(self):
+        """Closes the Windows EventLog resource database reader if open."""
+        if self._winevt_database_reader:
+            self._winevt_database_reader.Close()
+            self._winevt_database_reader = None
 
     def _GetWinevtRcDatabaseMessageString(
         self, provider_identifier, log_source, message_identifier, event_version
@@ -954,6 +1016,8 @@ class WinevtResourcesHelper:
         if attribute_store.HasAttributeContainers(container_type):
             for message_file in attribute_store.GetAttributeContainers(container_type):
                 message_file_path = getattr(message_file, path_attribute, None)
+                if not message_file_path:
+                    continue
                 path, filename = path_helper.PathHelper.GetWindowsSystemPath(
                     message_file_path, self._environment_variables
                 )
@@ -976,7 +1040,9 @@ class WinevtResourcesHelper:
         if attribute_store.HasAttributeContainers(container_type):
             for provider in attribute_store.GetAttributeContainers(container_type):
                 if provider.identifier:
-                    self._windows_eventlog_providers[provider.identifier] = provider
+                    self._windows_eventlog_providers[provider.identifier.lower()] = (
+                        provider
+                    )
 
                 for log_source in provider.log_sources:
                     log_source = log_source.lower()
@@ -1052,7 +1118,11 @@ class WinevtResourcesHelper:
           str: parameter string or None if not available.
         """
         message_string = self._GetCachedMessageString(
-            provider_identifier, log_source, message_identifier, None
+            provider_identifier,
+            log_source,
+            message_identifier,
+            None,
+            cache_prefix="parameter",
         )
         if message_string:
             return message_string
@@ -1082,6 +1152,7 @@ class WinevtResourcesHelper:
                 message_identifier,
                 None,
                 message_string,
+                cache_prefix="parameter",
             )
         elif message_string is None:
             self._CacheMissingMessageString(lookup_key)

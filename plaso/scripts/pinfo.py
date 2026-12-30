@@ -28,7 +28,8 @@ def Main():
     if tool.show_troubleshooting:
         print(f"Using Python version {sys.version!s}")
         print()
-        print(f"Path: {os.path.abspath(__file__)!s}")
+        script_path = os.path.abspath(__file__)
+        print(f"Path: {script_path:s}")
         print()
         print(tool.GetVersionInformation())
         print()
@@ -58,6 +59,7 @@ def Main():
         return 0
 
     result = True
+    tool_closed = False
     try:
         if tool.compare_storage_information:
             result = tool.CompareStores()
@@ -65,6 +67,11 @@ def Main():
             tool.GenerateReport()
         else:
             tool.PrintStorageInformation()
+
+        try:
+            tool.Close()
+        finally:
+            tool_closed = True
 
     # Writing to stdout and stderr will raise BrokenPipeError if it
     # receives a SIGPIPE.
@@ -78,6 +85,13 @@ def Main():
     except errors.BadConfigOption as exception:
         logging.warning(exception)
         return 1
+
+    finally:
+        if not tool_closed:
+            try:
+                tool.Close()
+            except Exception as exception:  # pylint: disable=broad-except
+                logging.error(f"Unable to close tool with error: {exception!s}")
 
     if not result:
         return 1

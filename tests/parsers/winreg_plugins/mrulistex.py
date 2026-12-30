@@ -7,6 +7,7 @@ from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import fake as dfwinreg_fake
 
+from plaso.lib import errors
 from plaso.parsers.winreg_plugins import mrulistex
 
 from tests.parsers.winreg_plugins import test_lib
@@ -92,6 +93,11 @@ class TestMRUListExStringWindowsRegistryPlugin(test_lib.RegistryPluginTestCase):
 
         self._AssertNotFiltersOnKeyPath(
             plugin, "HKEY_CURRENT_USER", "Software\\Microsoft\\Windows\\Shell\\BagMRU"
+        )
+        self._AssertNotFiltersOnKeyPath(
+            plugin,
+            "HKEY_CURRENT_USER",
+            "Software\\Microsoft\\Windows\\Shell\\BagMRU\\0",
         )
         self._AssertNotFiltersOnKeyPath(
             plugin,
@@ -455,6 +461,137 @@ class TestMRUListExStringAndShellItemListWindowsRegistryPlugin(
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
         self.CheckEventData(event_data, expected_event_values)
+
+
+class _TestMRUListExStringPluginWithParseError(
+    mrulistex.MRUListExStringWindowsRegistryPlugin
+):
+    """Test string MRUListEx plugin whose _ParseMRUListExValue raises ParseError."""
+
+    # pylint: disable=unused-argument
+    def _ParseMRUListExValue(self, registry_key):
+        """Raises ParseError to simulate a corrupt MRUListEx value."""
+        raise errors.ParseError("corrupt MRUListEx")
+
+
+class TestMRUListExEdgeCases(test_lib.RegistryPluginTestCase):
+    """Tests edge cases and error handling across MRUListEx plugins."""
+
+    def _CreateKeyWithMRU(self, name, extra_values=None, mru_data=None):
+        """Creates a FakeWinRegistryKey with optional MRUListEx and entry values."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            name,
+            key_path_prefix="HKEY_CURRENT_USER",
+            relative_key_path=f"Software\\Test\\{name:s}",
+        )
+        if mru_data is not None:
+            registry_key.AddValue(
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "MRUListEx",
+                    data=mru_data,
+                    data_type=dfwinreg_definitions.REG_BINARY,
+                )
+            )
+        for value in extra_values or []:
+            registry_key.AddValue(value)
+        return registry_key
+
+    def testBaseAndStringEdgeCases(self):
+        """Tests missing/corrupt MRUListEx and string entry errors."""
+        plugin = mrulistex.MRUListExStringWindowsRegistryPlugin()
+
+        # Key without MRUListEx value returns silently.
+        key_no_mru = self._CreateKeyWithMRU("NoMRU")
+        storage_writer = self._ParseKeyWithPlugin(key_no_mru, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        # Corrupt MRUListEx data raising ParseError produces a warning.
+        key_bad_mru = self._CreateKeyWithMRU("BadMRU", mru_data=b"\x01\x02")
+        error_plugin = _TestMRUListExStringPluginWithParseError()
+        storage_writer = self._ParseKeyWithPlugin(key_bad_mru, error_plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Missing entry value produces a warning.
+        mru_entry_0 = b"\x00\x00\x00\x00\xff\xff\xff\xff"
+        key_missing_entry = self._CreateKeyWithMRU("Missing", mru_data=mru_entry_0)
+        storage_writer = self._ParseKeyWithPlugin(key_missing_entry, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        # Corrupt UTF-16LE binary entry triggers error path in
+        # _ParseMRUListExEntryValue.
+        bad_binary_val = dfwinreg_fake.FakeWinRegistryValue(
+            "0", data=b"\x00\xd8\x00\x00", data_type=dfwinreg_definitions.REG_BINARY
+        )
+        key_bad_binary = self._CreateKeyWithMRU(
+            "BadBin", mru_data=mru_entry_0, extra_values=[bad_binary_val]
+        )
+        storage_writer = self._ParseKeyWithPlugin(key_bad_binary, plugin)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testShellItemListEdgeCases(self):
+        """Tests MRUListExShellItemListWindowsRegistryPlugin edge cases."""
+        plugin = mrulistex.MRUListExShellItemListWindowsRegistryPlugin()
+        mru_0_1 = b"\x00\x00\x00\x00\x01\x00\x00\x00\xff\xff\xff\xff"
+        non_bin = dfwinreg_fake.FakeWinRegistryValue(
+            "1",
+            data="not_binary".encode("utf-16-le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        # Key name != OpenSavePidlMRU (StreamMRU) with missing entry 0 and non-binary 1.
+        key = self._CreateKeyWithMRU(
+            "StreamMRU", mru_data=mru_0_1, extra_values=[non_bin]
+        )
+        storage_writer = self._ParseKeyWithPlugin(key, plugin)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testStringAndShellItemEdgeCases(self):
+        """Tests StringAndShellItem and StringAndShellItemList edge cases."""
+        mru_0_1_2_3 = (
+            b"\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00"
+            b"\x03\x00\x00\x00\xff\xff\xff\xff"
+        )
+        # 0: missing; 1: non-binary; 2: invalid UTF-16LE; 3: string with no shell item.
+        extra_values = [
+            dfwinreg_fake.FakeWinRegistryValue(
+                "1",
+                data="text".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            ),
+            dfwinreg_fake.FakeWinRegistryValue(
+                "2",
+                data=b"\x00\xd8\x00\x00",
+                data_type=dfwinreg_definitions.REG_BINARY,
+            ),
+            dfwinreg_fake.FakeWinRegistryValue(
+                "3",
+                data="file.txt\x00".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_BINARY,
+            ),
+        ]
+
+        for plugin in (
+            mrulistex.MRUListExStringAndShellItemWindowsRegistryPlugin(),
+            mrulistex.MRUListExStringAndShellItemListWindowsRegistryPlugin(),
+        ):
+            key = self._CreateKeyWithMRU(
+                "CustomKey", mru_data=mru_0_1_2_3, extra_values=extra_values
+            )
+            storage_writer = self._ParseKeyWithPlugin(key, plugin)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 1
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+            )
 
 
 if __name__ == "__main__":

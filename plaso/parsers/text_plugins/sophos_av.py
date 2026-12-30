@@ -146,7 +146,7 @@ class SophosAVLogTextPlugin(interface.TextPlugin):
 
         try:
             self._ParseTimeElements(time_elements_structure)
-        except ValueError:
+        except errors.ParseError:
             return False
 
         return True
