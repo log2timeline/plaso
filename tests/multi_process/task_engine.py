@@ -46,6 +46,10 @@ def _PatchAttribute(target, attribute_name, value):
             delattr(target, attribute_name)
 
 
+class _FakeRedisResponseError(Exception):
+    """Fake Redis ResponseError for testing."""
+
+
 class _FakeRedisTimeoutError(Exception):
     """Fake Redis TimeoutError for testing."""
 
@@ -60,6 +64,7 @@ class _FakeRedisClient:
         """Initializes a fake Redis client."""
         super().__init__()
         self.client_names = []
+        self.client_setname_error = None
         self.deleted_keys = []
         self.hdel_result = 0
         self.hkeys_error = None
@@ -73,6 +78,8 @@ class _FakeRedisClient:
         Args:
           name (str): client name.
         """
+        if self.client_setname_error is not None:
+            raise self.client_setname_error
         self.client_names.append(name)
 
     def delete(self, key):
@@ -308,7 +315,10 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         fake_redis_client = _FakeRedisClient()
 
         fake_redis_module = types.SimpleNamespace(
-            exceptions=types.SimpleNamespace(TimeoutError=_FakeRedisTimeoutError),
+            exceptions=types.SimpleNamespace(
+                ResponseError=_FakeRedisResponseError,
+                TimeoutError=_FakeRedisTimeoutError,
+            ),
             from_url=lambda *unused_args, **unused_kwargs: fake_redis_client,
         )
         fake_redis_store = types.SimpleNamespace(
@@ -325,6 +335,14 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_REDIS)
             self.assertIs(test_engine._redis_client, fake_redis_client)
             self.assertEqual(fake_redis_client.client_names, ["task_engine"])
+
+            # Start Redis task storage ignores ResponseError from client_setname.
+            fake_redis_client.client_setname_error = _FakeRedisResponseError(
+                "CLIENT SETNAME disabled"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_REDIS)
+            self.assertIs(test_engine._redis_client, fake_redis_client)
+            fake_redis_client.client_setname_error = None
 
             # Hash names.
             self.assertEqual(

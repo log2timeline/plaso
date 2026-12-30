@@ -147,6 +147,25 @@ class MultiProcessTaskProcessTest(shared_test_lib.BaseTestCase):
         self.assertTrue(fake_client.closed)
         self.assertTrue(fake_client.disconnected)
 
+        # ResponseError from client_setname is ignored and task is still finalized.
+        fake_client = _DisconnectableFakeRedisClient()
+
+        def _RaiseResponseError(unused_name):
+            raise task_process.redis.exceptions.ResponseError("CLIENT SETNAME disabled")
+
+        fake_client.client_setname = _RaiseResponseError
+        task_process.redis.from_url = lambda **unused_kwargs: fake_client
+        try:
+            process._FinalizeTaskStorageWriter(definitions.STORAGE_FORMAT_REDIS, task)
+        finally:
+            task_process.redis.from_url = original_from_url
+
+        self.assertEqual(
+            fake_client.hget("session-redis-processed", task.identifier), b"true"
+        )
+        self.assertTrue(fake_client.closed)
+        self.assertTrue(fake_client.disconnected)
+
 
 if __name__ == "__main__":
     unittest.main()

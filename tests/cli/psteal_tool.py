@@ -20,6 +20,48 @@ from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
+class _FailingOutputModule:
+    """Output module whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing output module."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("output close failed")
+
+
+class _FailingReader:
+    """Storage reader whose Close method optionally raises OSError."""
+
+    def __init__(self, fail_close=True):
+        """Initializes a failing storage reader.
+
+        Args:
+          fail_close (Optional[bool]): True if Close should raise OSError.
+        """
+        super().__init__()
+        self._fail_close = fail_close
+        self.close_count = 0
+
+    def Close(self):
+        """Closes the reader or raises OSError."""
+        self.close_count += 1
+        if self._fail_close:
+            raise OSError("reader close failed")
+
+
+class _InterruptingOutputEngine:
+    """Output engine whose ExportEvents method raises KeyboardInterrupt."""
+
+    def ExportEvents(self, *unused_args, **unused_kwargs):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
 class TestPstealTool(psteal_tool.PstealTool):
     """PstealTool for testing."""
 
@@ -315,6 +357,42 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
             output = output_writer.ReadOutput()
             self._CheckOutput(output, expected_output)
+
+    def testExtractEventsFromSourceWithProcessingSettings(self):
+        """Tests the ExtractEventsFromSources function shows processing settings."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.single_process = True
+        options.status_view_interval = 0.5
+        options.status_view_mode = "window"
+        options.source = test_file_path
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+            options.write = os.path.join(temp_directory, "output.txt")
+
+            test_tool.ParseOptions(options)
+
+            test_tool.ExtractEventsFromSources()
+
+            output = output_writer.ReadOutput()
+            _, _, progress_output = output.partition("Processing started.\n")
+            before_settings, _, after_settings = progress_output.partition(
+                " Processing settings "
+            )
+            self.assertNotIn("Source path", before_settings)
+            self.assertIn("Processing mode : single process\n", after_settings)
+            self.assertIn(f"Source path\t\t: {options.source:s}\n", after_settings)
 
     def testExtractEventsFromSourceBDEImage(self):
         """Tests the ExtractEventsFromSources function on an image with BDE."""
@@ -646,6 +724,60 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         test_tool._quiet_mode = True
         test_tool.ProcessStorage()
         self.assertEqual(output_writer.ReadOutput(), "")
+
+    def testCloseAndProcessStorageAbortCleanup(self):
+        """Tests Close and ProcessStorage cleanup when interrupted."""
+        test_tool = psteal_tool.PstealTool()
+        output_module = _FailingOutputModule()
+        test_tool._output_module = output_module
+
+        with self.assertRaises(OSError):
+            test_tool.Close()
+        self.assertIsNone(test_tool._output_module)
+        self.assertEqual(output_module.close_count, 1)
+
+        test_tool = psteal_tool.PstealTool()
+        test_tool._storage_file_path = "storage.plaso"
+        test_tool._output_format = "dynamic"
+        test_tool._status_view_mode = "none"
+        output_module = _FailingOutputModule()
+        test_tool._output_module = output_module
+        failing_reader = _FailingReader(fail_close=True)
+        readers = iter([_FailingReader(fail_close=False), failing_reader])
+
+        original_factory = (
+            psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile
+        )
+        original_engine = (
+            psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine
+        )
+        psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
+            staticmethod(lambda unused_path: next(readers))
+        )
+        psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine = (
+            _InterruptingOutputEngine
+        )
+        try:
+            with self.assertLogs("cli", level="ERROR") as log_context:
+                with self.assertRaises(KeyboardInterrupt):
+                    test_tool.ProcessStorage()
+        finally:
+            psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
+                original_factory
+            )
+            psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine = (
+                original_engine
+            )
+
+        self.assertEqual(failing_reader.close_count, 1)
+        self.assertEqual(output_module.close_count, 1)
+        self.assertIsNone(test_tool._output_module)
+        self.assertTrue(
+            any("Unable to close storage reader" in msg for msg in log_context.output)
+        )
+        self.assertTrue(
+            any("Unable to close output module" in msg for msg in log_context.output)
+        )
 
 
 if __name__ == "__main__":
