@@ -59,26 +59,37 @@ class _AttributeOverride:
 class _TestAnalysisEngine:
     """Fake analysis engine for testing."""
 
-    def __init__(self, expected_status, worker_memory_limit=None, worker_timeout=None):
+    def __init__(
+        self,
+        expected_status,
+        analyze_error=None,
+        worker_memory_limit=None,
+        worker_timeout=None,
+    ):
         """Initializes a test analysis engine.
 
         Args:
           expected_status (ProcessingStatus): status to return from AnalyzeEvents.
+          analyze_error (Optional[BaseException]): exception to raise from
+              AnalyzeEvents.
           worker_memory_limit (Optional[int]): worker memory limit.
           worker_timeout (Optional[float]): worker timeout.
         """
         super().__init__()
+        self._analyze_error = analyze_error
         self._expected_status = expected_status
         self.status_update_intervals = []
         self.worker_memory_limit = worker_memory_limit
         self.worker_timeout = worker_timeout
 
     def AnalyzeEvents(self, *unused_args, **unused_kwargs):
-        """Returns the configured processing status.
+        """Returns the configured processing status or raises an error.
 
         Returns:
           ProcessingStatus: configured processing status.
         """
+        if self._analyze_error:
+            raise self._analyze_error
         return self._expected_status
 
     def SetStatusUpdateInterval(self, interval):
@@ -93,9 +104,17 @@ class _TestAnalysisEngine:
 class _TestStorageWriter(fake_writer.FakeStorageWriter):
     """Fake storage writer that records lifecycle calls."""
 
-    def __init__(self):
-        """Initializes a test storage writer."""
+    def __init__(self, close_error=None, update_error=None):
+        """Initializes a test storage writer.
+
+        Args:
+          close_error (Optional[Exception]): exception to raise from Close.
+          update_error (Optional[Exception]): exception to raise from
+              UpdateAttributeContainer.
+        """
         super().__init__()
+        self._close_error = close_error
+        self._update_error = update_error
         self.added_containers = []
         self.close_count = 0
         self.open_paths = []
@@ -114,6 +133,8 @@ class _TestStorageWriter(fake_writer.FakeStorageWriter):
         """Closes the storage writer and records the call."""
         self.close_count += 1
         super().Close()
+        if self._close_error:
+            raise self._close_error
 
     # pylint: disable=arguments-differ
     def Open(self, path=None, **unused_kwargs):
@@ -132,6 +153,8 @@ class _TestStorageWriter(fake_writer.FakeStorageWriter):
           container (AttributeContainer): attribute container.
         """
         self.updated_containers.append(container)
+        if self._update_error:
+            raise self._update_error
         super().UpdateAttributeContainer(container)
 
 
@@ -202,6 +225,44 @@ class AnalysisToolTest(test_lib.CLIToolTestCase):
         self.assertIsNotNone(session.completion_time)
         self.assertEqual(session.command_line_arguments, "psort storage.plaso")
         self.assertTrue(session.debug_mode)
+
+        # KeyboardInterrupt is not masked by session update or close errors.
+        aborted_session = sessions.Session()
+        failing_writer = _TestStorageWriter(
+            close_error=OSError("close failed"),
+            update_error=OSError("update failed"),
+        )
+        with (
+            _AttributeOverride(
+                storage_factory.StorageFactory,
+                "CreateStorageWriterForFile",
+                staticmethod(lambda unused_path: failing_writer),
+            ),
+            _AttributeOverride(
+                multi_analysis_engine,
+                "AnalysisMultiProcessEngine",
+                lambda worker_memory_limit=None, worker_timeout=None: (
+                    _TestAnalysisEngine(
+                        None,
+                        analyze_error=KeyboardInterrupt(),
+                        worker_memory_limit=worker_memory_limit,
+                        worker_timeout=worker_timeout,
+                    )
+                ),
+            ),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool._AnalyzeEvents(aborted_session, configuration)
+
+        self.assertTrue(aborted_session.aborted)
+        self.assertEqual(failing_writer.close_count, 1)
+        self.assertTrue(
+            any("Unable to update session" in msg for msg in log_context.output)
+        )
+        self.assertTrue(
+            any("Unable to close storage writer" in msg for msg in log_context.output)
+        )
 
     def testPrintAnalysisReportsDetails(self):
         """Tests the _PrintAnalysisReportsDetails function."""

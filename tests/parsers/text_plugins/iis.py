@@ -596,6 +596,48 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(event_data.requested_uri_stem, "/[SecCheck]/$?@`test.svc")
         self.assertIn("<!DOCTYPE+root+", event_data.cs_referrer)
 
+    def testProcessLSEPInUri(self):
+        """Tests URI with LSEP characters."""
+        plugin = iis.WinIISTextPlugin()
+
+        storage_writer = self._ParseTextFileWithPlugin(["iis", "iis_lsep.log"], plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "iis:log:line",
+            "destination_ip_address": "10.10.245.254",
+            "destination_port": 443,
+            "http_method": "GET",
+            "http_status_code": 404,
+            "last_written_time": "2026-12-09T23:59:38+00:00",
+            "requested_uri_stem": r"/:”,1) #If+P=0 End+Sub Shared"
+            r"+Sub+New Dim+r=HttpContext.Current.Response r.Write"
+            r"(“NEMESIIS-R”) r.Write(“CE:”) r.Write(System.Environment."
+            r"MachineName) r.Flush r.End End+Sub Sub+R(__ctrl) #Const+P=1 "
+            r"#EndIf 'ab138392/.../.../.../.../.../.../.../.../Windows/WinSxS/x86"
+            r"_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15806.0_none_"
+            r"ef6ed2fb18694515/default.aspx"
+            r"/?\..\..\..\..\..\..\..\..\..\..\..\..\..\..",
+            "source_ip_address": "10.10.1.28",
+            "user_agent": "nemesiis-cve-2026-142748-poc",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()
