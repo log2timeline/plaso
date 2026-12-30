@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the JSON-L parser plugin for MongoDB log files."""
 
+import json
 import unittest
 
 from plaso.parsers.jsonl_plugins import mongodb_log
@@ -233,6 +234,66 @@ class MongoDBLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         # A record without a date and time value is not considered corrupted.
         self.assertIsNone(event_data[3].recorded_time)
         self.assertFalse(event_data[3]._corrupted)
+
+    def testProcessWithUnsupportedValueTypes(self):
+        """Tests the Process function with values of an unsupported type."""
+        plugin = mongodb_log.MongoDBLogJSONLPlugin()
+
+        json_dict = {
+            "t": {"$date": "2025-10-06T09:15:02.104+00:00"},
+            "s": "I",
+            "c": "CONTROL",
+            "id": 1,
+            "ctx": "main",
+            "msg": "message",
+        }
+        expected_event_values = {
+            "component": "CONTROL",
+            "context": "main",
+            "data_type": "mongodb:log:entry",
+            "message_body": "message",
+            "message_identifier": 1,
+            "recorded_time": "2025-10-06T09:15:02.104000+00:00",
+            "severity": "I",
+        }
+
+        for name, attribute_name, value in (
+            ("c", "component", {"a": 1}),
+            ("ctx", "context", {"a": 1}),
+            ("id", "message_identifier", {"a": 1}),
+            ("id", "message_identifier", True),
+            ("msg", "message_body", {"a": 1}),
+            ("s", "severity", {"a": 1}),
+        ):
+            with self.subTest(name=name, value=value):
+                storage_writer = self._CreateStorageWriter()
+                parser_mediator = self._CreateParserMediator(storage_writer)
+
+                lines = [
+                    json.dumps(record)
+                    for record in (json_dict, {**json_dict, name: value}, json_dict)
+                ]
+                file_object = self._CreateFileObject(
+                    "mongod.log", "\n".join(lines).encode("utf-8")
+                )
+                plugin.Process(parser_mediator, file_object=file_object)
+
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "extraction_warning"
+                )
+                self.assertEqual(number_of_warnings, 1)
+
+                event_data = list(storage_writer.GetAttributeContainers("event_data"))
+                self.assertEqual(len(event_data), 3)
+
+                self.CheckEventData(
+                    event_data[1], {**expected_event_values, attribute_name: None}
+                )
+                self.assertTrue(event_data[1]._corrupted)
+
+                # Check that the record after it is still extracted.
+                self.CheckEventData(event_data[2], expected_event_values)
+                self.assertFalse(event_data[2]._corrupted)
 
 
 if __name__ == "__main__":

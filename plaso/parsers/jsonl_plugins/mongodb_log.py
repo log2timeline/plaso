@@ -86,14 +86,37 @@ class MongoDBLogJSONLPlugin(interface.JSONLPlugin):
             )
             corrupted = True
 
+        values = {}
+        for name, value_type in (
+            ("c", str),
+            ("ctx", str),
+            ("id", int),
+            ("msg", str),
+            ("s", str),
+        ):
+            value = self._GetJSONValue(json_dict, name)
+
+            # Note that a JSON boolean value is an integer in Python.
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, value_type)
+            ):
+                parser_mediator.ProduceWarning(
+                    f"Unable to parse value: {name:s}: {value!s} with error: "
+                    f"unsupported value type"
+                )
+                corrupted = True
+                value = None
+
+            values[name] = value
+
         event_data = MongoDBLogEventData()
         event_data.attributes = ", ".join(attribute_strings) or None
-        event_data.component = self._GetJSONValue(json_dict, "c")
-        event_data.context = self._GetJSONValue(json_dict, "ctx")
-        event_data.message_body = self._GetJSONValue(json_dict, "msg")
-        event_data.message_identifier = self._GetJSONValue(json_dict, "id")
+        event_data.component = values["c"]
+        event_data.context = values["ctx"]
+        event_data.message_body = values["msg"]
+        event_data.message_identifier = values["id"]
         event_data.recorded_time = date_time
-        event_data.severity = self._GetJSONValue(json_dict, "s")
+        event_data.severity = values["s"]
 
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
