@@ -453,11 +453,11 @@ class ConditionalEventFormatter(EventFormatter):
     ):
         """Initializes a conditional event formatter.
 
-       The syntax of the format strings pieces is similar to that of the basic event
-       formatter (BasicEventFormatter). Format string pieces without an
-       attribute name are supported. Format string pieces with one or more
-       attribute names are included only when all referenced attributes are
-       present and not None.
+        The syntax of the format strings pieces is similar to that of the basic event
+        formatter (BasicEventFormatter). Format string pieces without an
+        attribute name are supported. Format string pieces with one or more
+        attribute names are included only when all referenced attributes are
+        present and not None.
 
         Args:
           data_type (Optional[str]): unique identifier for the event data supported
@@ -482,13 +482,13 @@ class ConditionalEventFormatter(EventFormatter):
     def _CreateFormatStringMap(self, format_string_pieces, format_string_pieces_map):
         """Creates a format string map.
 
-       The format string pieces map is a list containing the unique attribute
-       names per format string piece. For example,
-       ["Description: {description}"] would be mapped to:
-       [0] = ["description"], and ["Device: {device_name} ({hardware})"] would
-       be mapped to: [0] = ["device_name", "hardware"]. If the string piece
-       does not contain an attribute name it is treated as text that does not
-       need formatting.
+        The format string pieces map is a list containing the unique attribute
+        names per format string piece. For example,
+        ["Description: {description}"] would be mapped to:
+        [0] = ["description"], and ["Device: {device_name} ({hardware})"] would
+        be mapped to: [0] = ["device_name", "hardware"]. If the string piece
+        does not contain an attribute name it is treated as text that does not
+        need formatting.
 
         Args:
           format_string_pieces (list[str]): format string pieces.
@@ -535,11 +535,11 @@ class ConditionalEventFormatter(EventFormatter):
           str: conditional formatted message.
         """
         string_pieces = []
-       for map_index, attribute_names in enumerate(format_string_pieces_map):
-           if all(
-               event_values.get(attribute_name, None) is not None
-               for attribute_name in attribute_names
-           ):
+        for map_index, attribute_names in enumerate(format_string_pieces_map):
+            if all(
+                event_values.get(attribute_name, None) is not None
+                for attribute_name in attribute_names
+            ):
                 string_pieces.append(format_string_pieces[map_index])
 
         format_string = self._format_string_separator.join(string_pieces)
