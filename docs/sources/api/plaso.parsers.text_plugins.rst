@@ -244,6 +244,14 @@ plaso.parsers.text\_plugins.powershell\_transcript module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.text\_plugins.samba module
+----------------------------------------
+
+.. automodule:: plaso.parsers.text_plugins.samba
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.text\_plugins.santa module
 ----------------------------------------
 
