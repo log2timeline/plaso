@@ -5,11 +5,29 @@ import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 
 from plaso.parsers.winreg_plugins import winscp
 
 from tests.parsers.winreg_plugins import test_lib
+
+
+class _FakeErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value whose GetDataAsObject raises an error."""
+
+    def GetDataAsObject(self):
+        """Raises WinRegistryValueError to simulate corrupt value data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
+
+
+class _FakeDataErrorWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Fake Windows Registry value whose data property raises an error."""
+
+    @property
+    def data(self):
+        """bytes: raises WinRegistryValueError to simulate unreadable data."""
+        raise dfwinreg_errors.WinRegistryValueError("bad")
 
 
 class WinSCPSessionsPluginTest(test_lib.RegistryPluginTestCase):
@@ -192,6 +210,113 @@ class WinSCPSessionsPluginTest(test_lib.RegistryPluginTestCase):
             "username": None,
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnreadableValues(self):
+        """Tests the Process function with values that cannot be read."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Sessions",
+            key_path_prefix="HKEY_CURRENT_USER",
+            relative_key_path="Software\\Martin Prikryl\\WinSCP 2\\Sessions",
+        )
+
+        session_subkey = dfwinreg_fake.FakeWinRegistryKey("corrupt")
+        registry_key.AddSubkey("corrupt", session_subkey)
+
+        # UTF-16 string data with an incomplete character.
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "HostName", data=b"s\x00e", data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        registry_value = _FakeErrorWinRegistryValue(
+            "PortNumber", data=b"\x16\x00", data_type=dfwinreg_definitions.REG_DWORD
+        )
+        session_subkey.AddValue(registry_value)
+
+        value_data = "admin".encode("utf_16_le")
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "UserName", data=value_data, data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        session_subkey = dfwinreg_fake.FakeWinRegistryKey("unreadable")
+        registry_key.AddSubkey("unreadable", session_subkey)
+
+        registry_value = _FakeDataErrorWinRegistryValue(
+            "UserName", data=value_data, data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        session_subkey = dfwinreg_fake.FakeWinRegistryKey("valid")
+        registry_key.AddSubkey("valid", session_subkey)
+
+        value_data = "server.example.com".encode("utf_16_le")
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "HostName", data=value_data, data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "UserName", data=b"", data_type=dfwinreg_definitions.REG_SZ
+        )
+        session_subkey.AddValue(registry_value)
+
+        plugin = winscp.WinSCPSessionsPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        warnings = list(storage_writer.GetAttributeContainers("extraction_warning"))
+        self.assertEqual(len(warnings), 3)
+
+        expected_key_path = (
+            "HKEY_CURRENT_USER\\Software\\Martin Prikryl\\WinSCP 2\\Sessions"
+        )
+        self.assertIn(
+            f"value: HostName in key: {expected_key_path:s}\\corrupt",
+            warnings[0].message,
+        )
+        self.assertIn(
+            f"value: PortNumber in key: {expected_key_path:s}\\corrupt",
+            warnings[1].message,
+        )
+        self.assertIn(
+            f"value: UserName in key: {expected_key_path:s}\\unreadable",
+            warnings[2].message,
+        )
+
+        expected_event_values = {
+            "_corrupted": True,
+            "data_type": "windows:registry:winscp:session",
+            "hostname": None,
+            "key_path": f"{expected_key_path:s}\\corrupt",
+            "port_number": None,
+            "username": "admin",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "_corrupted": True,
+            "data_type": "windows:registry:winscp:session",
+            "key_path": f"{expected_key_path:s}\\unreadable",
+            "username": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "_corrupted": False,
+            "data_type": "windows:registry:winscp:session",
+            "hostname": "server.example.com",
+            "key_path": f"{expected_key_path:s}\\valid",
+            "username": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
 
 

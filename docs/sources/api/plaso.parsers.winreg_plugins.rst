@@ -276,6 +276,14 @@ plaso.parsers.winreg\_plugins.winrar module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.winreg\_plugins.winscp module
+-------------------------------------------
+
+.. automodule:: plaso.parsers.winreg_plugins.winscp
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 Module contents
 ---------------
 
