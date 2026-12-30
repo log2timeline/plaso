@@ -112,6 +112,15 @@ Test argument parser.
         output = self._RunArgparseFormatHelp(argument_parser)
         self.assertEqual(output, self._EXPECTED_OUTPUT)
 
+        options = argument_parser.parse_args([])
+        self.assertTrue(options.use_ssl)
+
+        options = argument_parser.parse_args(["--use_ssl"])
+        self.assertTrue(options.use_ssl)
+
+        options = argument_parser.parse_args(["--no_ssl"])
+        self.assertFalse(options.use_ssl)
+
     def testParseOptions(self):
         """Tests the ParseOptions function."""
         options = cli_test_lib.TestOptions()
