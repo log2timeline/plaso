@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the MacKeeper Cache database plugin."""
 
+import sqlite3
 import unittest
 
 from plaso.parsers.sqlite_plugins import mackeeper_cache
@@ -52,6 +53,40 @@ class MacKeeperCachePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 41)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseReceiverDataEdgeCases(self):
+        """Tests ParseReceiverData on non-UTF-8 bytes, non-str data, and bad time."""
+        # pylint: disable=protected-access
+        plugin = mackeeper_cache.MacKeeperCachePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Exercise non-UTF-8 bytes, non-str data, invalid time string, and
+        # unsupported time value type (float).
+        query = (
+            "SELECT d.entry_ID AS id, d.receiver_data AS data, r.request_key, "
+            "r.time_stamp AS time_string FROM cfurl_cache_receiver_data d "
+            "JOIN cfurl_cache_response r ON d.entry_ID = r.entry_ID"
+        )
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        try:
+            for data_value, time_value in ((b"\xff\xfe", "not-a-time"), (12345, 1.5)):
+                cursor.execute(
+                    "SELECT 1 AS id, ? AS data, "
+                    "'http://support.example/chat' AS request_key, "
+                    "? AS time_string",
+                    (data_value, time_value),
+                )
+                plugin.ParseReceiverData(parser_mediator, query, cursor.fetchone())
+        finally:
+            connection.close()
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 2)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
+        )
 
 
 if __name__ == "__main__":

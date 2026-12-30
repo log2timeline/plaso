@@ -4,6 +4,7 @@
 import unittest
 
 from plaso.parsers.sqlite_plugins import edge_load_statistics
+
 from tests.parsers.sqlite_plugins import test_lib
 
 

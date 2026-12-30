@@ -30,7 +30,7 @@ class TimeSlice:
     @property
     def end_timestamp(self):
         """int: slice end timestamp or None."""
-        if self.event_timestamp:
+        if self.event_timestamp is not None:
             return self.event_timestamp + (
                 self.duration * self._MICRO_SECONDS_PER_MINUTE
             )
@@ -40,7 +40,7 @@ class TimeSlice:
     @property
     def start_timestamp(self):
         """int: slice start timestamp or None."""
-        if self.event_timestamp:
+        if self.event_timestamp is not None:
             return self.event_timestamp - (
                 self.duration * self._MICRO_SECONDS_PER_MINUTE
             )
