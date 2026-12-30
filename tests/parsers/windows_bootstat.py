@@ -42,13 +42,21 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, expected_warnings)
 
-    def _CreateBootLog(self, segments, first_entry_offset, next_entry_offset):
+    def _CreateBootLog(
+        self,
+        segments,
+        first_entry_offset,
+        next_entry_offset,
+        start_offset=_BOOT_LOG_START_OFFSET,
+    ):
         """Creates a boot log, as stored in the EFI system partition.
 
         Args:
           segments (list[bytes]): data of the boot log after the header.
           first_entry_offset (int): offset of the first, oldest, entry.
           next_entry_offset (int): offset where the next entry will be written.
+          start_offset (Optional[int]): offset of the start of the entries, as stored
+              in the header.
 
         Returns:
           bytes: data of the boot log.
@@ -57,7 +65,7 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         header = struct.pack(
             "<5I",
             4,
-            self._BOOT_LOG_START_OFFSET,
+            start_offset,
             self._BOOT_LOG_START_OFFSET + len(data),
             next_entry_offset,
             first_entry_offset,
@@ -229,6 +237,11 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
         data = self._CreateBootLog(segments, 20, 20)
         self._CheckParseBootLog(data, [], 1)
 
+        # Test with a boot log that starts with an entry with an unsupported size.
+        segments = [self._CreateBootLogEntryHeader(39), bytes(60)]
+        data = self._CreateBootLog(segments, 20, 20)
+        self._CheckParseBootLog(data, [], 1)
+
     def testParseWithFullBootLog(self):
         """Tests the Parse function on a full boot log that has not wrapped around."""
         segments = [self._CreateBootLogEntry(1), self._CreateBootLogEntry(2)]
@@ -260,6 +273,35 @@ class WindowsBootStatusDataParserTest(test_lib.ParserTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 1)
+
+    def testParseWithInvalidBootLogOffsets(self):
+        """Tests the Parse function on boot log offsets that are out of range."""
+        parser = windows_bootstat.WindowsBootStatusDataParser()
+
+        # The boot log has a size of 156 bytes.
+        segments = [self._CreateBootLogEntry(1), self._CreateBootLogEntry(2)]
+
+        for start_offset, first_entry_offset, next_entry_offset in (
+            (19, 20, 156),
+            (156, 156, 156),
+            (20, 19, 156),
+            (20, 156, 156),
+            (20, 20, 19),
+            (20, 20, 157),
+        ):
+            data = self._CreateBootLog(
+                segments,
+                first_entry_offset,
+                next_entry_offset,
+                start_offset=start_offset,
+            )
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            file_object = self._CreateFileObject("bootstat.dat", data)
+
+            with self.assertRaises(errors.WrongParser):
+                parser.Parse(parser_mediator, file_object)
 
     def testParseWithInvalidBootTime(self):
         """Tests the Parse function on a file with an invalid boot time."""
