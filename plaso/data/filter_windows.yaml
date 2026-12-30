@@ -2,7 +2,8 @@
 #
 # This file can be used by image_export or log2timeline to selectively export
 # few key files of a Windows system. This file will collect:
-# * The MFT file, LogFile and the UsnJrnl
+# * The MFT file, LogFile and the UsnJrnl. Note that image_export only exports
+#   these with the --include_metadata_files option.
 # * Contents of the Recycle Bin/Recycler.
 # * Windows Registry files, e.g. SYSTEM and NTUSER.DAT.
 # * Shortcut (LNK) files from recent files.
