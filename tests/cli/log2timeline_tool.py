@@ -327,6 +327,122 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
             output = output_writer.ReadOutput()
             self._CheckOutput(output, expected_output)
 
+    def testExtractEventsFromSourcesWithProcessingSettings(self):
+        """Tests the ExtractEventsFromSources function shows processing settings."""
+        test_file_path = self._GetTestFilePath(["testdir"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        options = self._CreateExtractionOptions(test_file_path)
+        options.quiet = False
+        options.use_markdown = True
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            # Use a path that contains a space and does not fit on a single line.
+            temp_directory = os.path.join(temp_directory, f"{'a' * 60:s} b")
+            os.mkdir(temp_directory)
+
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+            options.storage_format = definitions.STORAGE_FORMAT_SQLITE
+            options.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            for status_view_mode in ("none", "window"):
+                options.status_view_mode = status_view_mode
+
+                output_writer = test_lib.TestOutputWriter(
+                    encoding=self._OUTPUT_ENCODING
+                )
+                test_tool = log2timeline_tool.Log2TimelineTool(
+                    output_writer=output_writer
+                )
+                test_tool.ParseOptions(options)
+
+                with self.assertLogs("cli", level="INFO") as log_context:
+                    test_tool.ExtractEventsFromSources()
+
+                output = output_writer.ReadOutput()
+                header, _, output = output.partition(" Processing settings ")
+                self.assertNotIn("Source path", header)
+                self.assertNotIn("Processing started.", header)
+
+                # Ignore whitespace since the table view wraps long values.
+                expected_output = [
+                    "*" * 30,
+                    f"Storage file : {options.storage_file:s}",
+                    "Storage format : sqlite",
+                    "Processing mode : single process",
+                    "Parser filter expression : N/A",
+                    "Hashers : sha256",
+                    "-" * 80,
+                    f"Source path : {options.source:s}",
+                    "Source type : directory",
+                    "Processing time : 00:00:00",
+                    "Processing started.",
+                ]
+                output_words = output.split()
+                expected_words = " ".join(expected_output).split()
+                self.assertEqual(output_words[: len(expected_words)], expected_words)
+
+                # The window status view shows the settings in every update,
+                # above Source path.
+                _, _, output = output.partition("Processing started.\n")
+                self.assertEqual(
+                    output.count(" Processing settings "), output.count("plaso - ")
+                )
+                if status_view_mode == "window":
+                    self.assertIn(" Processing settings ", output)
+                    before_settings, _, after_settings = output.partition(
+                        " Processing settings "
+                    )
+                    self.assertNotIn("Source path", before_settings)
+                    self.assertIn(
+                        f"Source path\t\t: {options.source:s}\n", after_settings
+                    )
+
+                self.assertIn(
+                    f"INFO:cli:Processing setting: Storage file: "
+                    f"{options.storage_file:s}",
+                    log_context.output,
+                )
+                self.assertIn(
+                    "INFO:cli:Processing setting: Hashers: sha256", log_context.output
+                )
+
+    def testGetProcessingSettings(self):
+        """Tests the _GetProcessingSettings function."""
+        output_writer = test_lib.TestOutputWriter(encoding=self._OUTPUT_ENCODING)
+        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
+
+        test_tool._archive_types_string = "zip"
+        test_tool._hasher_names_string = "sha256"
+        test_tool._number_of_extraction_workers = 2
+        test_tool._preferred_codepage = "cp1252"
+        test_tool._preferred_language = "en-US"
+        test_tool._preferred_time_zone = "UTC"
+        test_tool._preferred_year = 2025
+        test_tool._storage_file_path = "storage.plaso"
+        test_tool._storage_format = definitions.STORAGE_FORMAT_SQLITE
+        test_tool._yara_rules_string = "rule test { condition: true }"
+
+        expected_settings = [
+            ("Storage file", "storage.plaso"),
+            ("Storage format", "sqlite"),
+            ("Processing mode", "multi process (2 workers)"),
+            ("Parser filter expression", "N/A"),
+            ("Hashers", "sha256"),
+            ("Archive types", "zip"),
+            ("YARA rules", "enabled"),
+            ("Time zone", "UTC"),
+            ("Codepage", "cp1252"),
+            ("Language", "en-US"),
+            ("Year", "2025"),
+        ]
+        self.assertEqual(test_tool._GetProcessingSettings(), expected_settings)
+
+        test_tool._number_of_extraction_workers = 0
+
+        settings = test_tool._GetProcessingSettings()
+        self.assertIn(("Processing mode", "multi process"), settings)
+
     def testExtractEventsFromSourcesOnAPFSImage(self):
         """Tests the ExtractEventsFromSources function on APFS image."""
         test_file_path = self._GetTestFilePath(["apfs.dmg"])
