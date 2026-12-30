@@ -69,6 +69,28 @@ class TestKnowledgeBasePreprocessorPlugin(interface.KnowledgeBasePreprocessorPlu
         return
 
 
+class _RecordingPlugin(TestKnowledgeBasePreprocessorPlugin):
+    """Preprocessor plugin that records when it is run."""
+
+    def __init__(self, name, dependencies, collected_names):
+        """Initializes a recording preprocessor plugin.
+
+        Args:
+          name (str): name of the artifact definition.
+          dependencies (list[str]): names of the preprocessor plugins that need to
+              run before this plugin.
+          collected_names (list[str]): names of the plugins that have run.
+        """
+        super().__init__(dependencies)
+        self.ARTIFACT_DEFINITION_NAME = name  # pylint: disable=invalid-name
+        self._collected_names = collected_names
+
+    # pylint: disable=unused-argument
+    def Collect(self, mediator, *unused_arguments):
+        """Records the name of the plugin."""
+        self._collected_names.append(self.ARTIFACT_DEFINITION_NAME)
+
+
 class _FailingFileSystemPlugin(interface.FileSystemArtifactPreprocessorPlugin):
     """File system preprocessor plugin that always raises PreProcessFail."""
 
@@ -634,6 +656,58 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
             self.assertTrue(any("reg failure" in msg for msg in log_context.output))
         finally:
             manager.PreprocessPluginsManager._windows_registry_plugins = saved_reg
+
+    def testCollectInDependencyOrder(self):
+        """Tests the Collect functions run plugins after their dependencies."""
+        registry = self._CreateTestArtifactsRegistry()
+        test_mediator = preprocessors_mediator.PreprocessMediator(None)
+
+        # The dependent plugin is first, both by registration and alphabetically.
+        collected_names = []
+        plugins_per_name = {
+            "windowscodepage": _RecordingPlugin(
+                "WindowsCodePage", ["WindowsProductName"], collected_names
+            ),
+            "windowsproductname": _RecordingPlugin(
+                "WindowsProductName", [], collected_names
+            ),
+        }
+        expected_names = ["WindowsProductName", "WindowsCodePage"]
+
+        saved_fs = manager.PreprocessPluginsManager._file_system_plugins
+        try:
+            manager.PreprocessPluginsManager._file_system_plugins = plugins_per_name
+            manager.PreprocessPluginsManager.CollectFromFileSystem(
+                registry, test_mediator, None, None
+            )
+        finally:
+            manager.PreprocessPluginsManager._file_system_plugins = saved_fs
+
+        self.assertEqual(collected_names, expected_names)
+
+        collected_names.clear()
+        saved_kb = manager.PreprocessPluginsManager._knowledge_base_plugins
+        try:
+            manager.PreprocessPluginsManager._knowledge_base_plugins = plugins_per_name
+            manager.PreprocessPluginsManager.CollectFromKnowledgeBase(test_mediator)
+        finally:
+            manager.PreprocessPluginsManager._knowledge_base_plugins = saved_kb
+
+        self.assertEqual(collected_names, expected_names)
+
+        collected_names.clear()
+        saved_reg = manager.PreprocessPluginsManager._windows_registry_plugins
+        try:
+            manager.PreprocessPluginsManager._windows_registry_plugins = (
+                plugins_per_name
+            )
+            manager.PreprocessPluginsManager.CollectFromWindowsRegistry(
+                registry, test_mediator, None
+            )
+        finally:
+            manager.PreprocessPluginsManager._windows_registry_plugins = saved_reg
+
+        self.assertEqual(collected_names, expected_names)
 
 
 if __name__ == "__main__":
