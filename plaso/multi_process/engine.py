@@ -44,11 +44,13 @@ class MultiProcessEngine(engine.BaseEngine):
         self._name = "Main"
         self._last_worker_number = 0
         self._log_filename = None
+        self._no_worker_processes_left = False
         self._pid = os.getpid()
         self._process_information = process_info.ProcessInfo(self._pid)
         self._process_information_per_pid = {}
         self._processes_per_pid = {}
         self._quiet_mode = False
+        self._replace_worker_processes = True
         self._rpc_clients_per_pid = {}
         self._rpc_errors_per_pid = {}
         self._status_update_active = False
@@ -90,8 +92,8 @@ class MultiProcessEngine(engine.BaseEngine):
     def _CheckStatusWorkerProcess(self, pid):
         """Checks the status of a worker process.
 
-        If a worker process is not responding the process is terminated and
-        a replacement process is started.
+        If a worker process is not responding the process is terminated and,
+        unless disabled, a replacement process is started.
 
         Args:
           pid (int): process ID (PID) of a registered worker process.
@@ -167,6 +169,11 @@ class MultiProcessEngine(engine.BaseEngine):
 
             self._TerminateProcessByPid(pid)
 
+            if not self._replace_worker_processes:
+                logger.warning(f"Not replacing worker process: {process.name:s}")
+                self._no_worker_processes_left = not self._processes_per_pid
+                return
+
             replacement_process = None
             replacement_process_name = f"Worker_{self._last_worker_number:02d}"
             for replacement_process_attempt in range(self._MAXIMUM_REPLACEMENT_RETRIES):
@@ -191,6 +198,7 @@ class MultiProcessEngine(engine.BaseEngine):
                         f"{process.name:s}"
                     )
                 )
+                self._no_worker_processes_left = not self._processes_per_pid
 
     def _KillProcess(self, pid):
         """Issues a SIGKILL or equivalent to the process.

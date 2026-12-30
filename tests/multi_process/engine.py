@@ -85,9 +85,17 @@ class TestEngine(engine.MultiProcessEngine):
           attempted to start.
     """
 
-    def __init__(self):
-        """Initializes a multi-process engine for testing."""
+    _REPLACEMENT_WORKER_RETRY_DELAY = 0
+
+    def __init__(self, can_start_worker_process=True):
+        """Initializes a multi-process engine for testing.
+
+        Args:
+          can_start_worker_process (Optional[bool]): True if the engine can start
+              worker processes.
+        """
         super().__init__()
+        self._can_start_worker_process = can_start_worker_process
         self.killed_pids = []
         self.number_of_status_updates = 0
         self.processing_status_updates = []
@@ -108,9 +116,13 @@ class TestEngine(engine.MultiProcessEngine):
           process_name (str): process name.
 
         Returns:
-          TestProcess: worker process.
+          TestProcess: worker process or None if the engine cannot start worker
+              processes.
         """
         self.started_process_names.append(process_name)
+        if not self._can_start_worker_process:
+            return None
+
         return TestProcess(2000, process_name)
 
     def _UpdateProcessingStatus(self, pid, process_status, used_memory):
@@ -181,6 +193,19 @@ class MultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertFalse(stopped_process.is_terminated)
         self.assertEqual(test_engine.killed_pids, [])
 
+    def _CheckStatusStoppedWorkerProcess(self, test_engine, pid):
+        """Checks the status of a worker process that has stopped.
+
+        Args:
+          test_engine (TestEngine): engine to test.
+          pid (int): process identifier (PID) of the worker process.
+        """
+        test_engine._RegisterProcess(TestProcess(pid, "Worker_00", is_alive=False))
+        test_engine._process_information_per_pid[pid] = process_info.ProcessInfo(
+            os.getpid()
+        )
+        test_engine._CheckStatusWorkerProcess(pid)
+
     def testCheckStatusWorkerProcess(self):
         """Tests the _CheckStatusWorkerProcess function."""
         test_engine = TestEngine()
@@ -212,6 +237,42 @@ class MultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertNotIn(1001, test_engine._process_information_per_pid)
         self.assertNotIn(1001, test_engine._rpc_clients_per_pid)
         self.assertEqual(test_engine.started_process_names, ["Worker_00"])
+        self.assertFalse(test_engine._no_worker_processes_left)
+
+    def testCheckStatusWorkerProcessWithFailedReplacement(self):
+        """Tests the _CheckStatusWorkerProcess function with a failed replacement."""
+        test_engine = TestEngine(can_start_worker_process=False)
+
+        # Test with another worker process left.
+        test_engine._RegisterProcess(TestProcess(1002, "Worker_01"))
+
+        self._CheckStatusStoppedWorkerProcess(test_engine, 1001)
+        self.assertEqual(test_engine.started_process_names, ["Worker_00"] * 3)
+        self.assertFalse(test_engine._no_worker_processes_left)
+
+        # Test with the last worker process.
+        del test_engine._processes_per_pid[1002]
+
+        self._CheckStatusStoppedWorkerProcess(test_engine, 1001)
+        self.assertTrue(test_engine._no_worker_processes_left)
+
+    def testCheckStatusWorkerProcessWithoutReplacement(self):
+        """Tests the _CheckStatusWorkerProcess function without replacement."""
+        test_engine = TestEngine()
+        test_engine._replace_worker_processes = False
+
+        # Test with another worker process left.
+        test_engine._RegisterProcess(TestProcess(1002, "Worker_01"))
+
+        self._CheckStatusStoppedWorkerProcess(test_engine, 1001)
+        self.assertFalse(test_engine._no_worker_processes_left)
+
+        # Test with the last worker process.
+        del test_engine._processes_per_pid[1002]
+
+        self._CheckStatusStoppedWorkerProcess(test_engine, 1001)
+        self.assertEqual(test_engine.started_process_names, [])
+        self.assertTrue(test_engine._no_worker_processes_left)
 
     def testCheckStatusWorkerProcessWithRPCError(self):
         """Tests the _CheckStatusWorkerProcess function with a RPC error."""

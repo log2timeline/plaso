@@ -153,6 +153,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self,
         maximum_number_of_tasks=None,
         number_of_worker_processes=0,
+        replace_worker_processes=True,
         status_update_callback=None,
         worker_memory_limit=None,
         worker_timeout=None,
@@ -163,6 +164,9 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
           maximum_number_of_tasks (Optional[int]): maximum number of concurrent
               tasks, where 0 represents no limit.
           number_of_worker_processes (Optional[int]): number of worker processes.
+          replace_worker_processes (Optional[bool]): True if a worker process that
+              is not functioning correctly should be replaced. If False processing
+              is aborted when no worker processes are left.
           status_update_callback (Optional[function]): callback function for status
               updates.
           worker_memory_limit (Optional[int]): maximum amount of memory a worker is
@@ -226,6 +230,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._number_of_worker_processes = number_of_worker_processes
         self._path_spec_extractor = extractors.PathSpecExtractor()
         self._processed_event_source_identifiers = set()
+        self._replace_worker_processes = replace_worker_processes
         self._resolver_context = context.Context()
         self._status = definitions.STATUS_INDICATOR_IDLE
         self._status_update_callback = status_update_callback
@@ -1046,7 +1051,11 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                         task = None
                         has_activity = True
 
-                if self._MergeTaskStorage(storage_writer, session_identifier):
+                # Determine if there are workers left before checking for results to
+                # merge, so that the results of the last worker are not missed.
+                no_worker_processes_left = self._no_worker_processes_left
+                has_merged = self._MergeTaskStorage(storage_writer, session_identifier)
+                if has_merged:
                     has_activity = True
 
                 if event_source_heap.IsFull():
@@ -1061,6 +1070,22 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     has_activity = True
 
                 has_pending_tasks = self._task_manager.HasPendingTasks()
+
+                if (
+                    no_worker_processes_left
+                    and not has_merged
+                    and (event_source or has_pending_tasks)
+                ):
+                    logger.error(
+                        "Aborting task scheduler since no worker processes are left"
+                    )
+                    self._abort = True
+
+                    self._processing_status.aborted = True
+                    if self._status_update_callback:
+                        self._status_update_callback(self._processing_status)
+
+                    break
 
                 # Back off when there is no work to prevent the task scheduler loop
                 # from busy waiting for workers to finish their tasks.
@@ -1550,6 +1575,8 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             worker_process = self._StartWorkerProcess(process_name)
             if not worker_process:
                 logger.error(f"Unable to create worker process: {worker_number:d}")
+
+        self._no_worker_processes_left = not self._processes_per_pid
 
         self._StartProfiling(self._processing_configuration.profiling)
         self._task_manager.StartProfiling(
