@@ -142,6 +142,35 @@ class FileZillaSiteManagerParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_event_data, 0)
 
+    def testParseWithDirectories(self):
+        """Tests the Parse function with a local and remote directory."""
+        storage_writer = self._ParseData(
+            b"".join(
+                [
+                    b'<?xml version="1.0" encoding="UTF-8"?>\n',
+                    b'<FileZilla3 version="3.72.1" platform="windows">\n',
+                    b"<Servers><Server><Host>ftp.example.com</Host>",
+                    b"<LocalDir>C:\\Projects</LocalDir>",
+                    b"<RemoteDir>1 0 3 pub</RemoteDir></Server></Servers>\n",
+                    b"</FileZilla3>\n",
+                ]
+            )
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        expected_event_values = {
+            "data_type": "filezilla:site_manager:site",
+            "hostname": "ftp.example.com",
+            "local_directory": "C:\\Projects",
+            "remote_directory": "1 0 3 pub",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testParseWithFolderWithoutName(self):
         """Tests the Parse function with folders that have no name."""
         storage_writer = self._ParseData(
@@ -253,6 +282,17 @@ class FileZillaSiteManagerParserTest(test_lib.ParserTestCase):
         # Test with data that is not XML.
         with self.assertRaises(errors.WrongParser):
             self._ParseData(b"<FileZilla3><Servers></Servers></FileZilla3>\n")
+
+        # Test with XML that has a root element that only starts with FileZilla3.
+        with self.assertRaisesRegex(errors.WrongParser, "wrong XML root key"):
+            self._ParseData(
+                b"".join(
+                    [
+                        b'<?xml version="1.0" encoding="UTF-8"?>\n',
+                        b"<FileZilla30><Servers></Servers></FileZilla30>\n",
+                    ]
+                )
+            )
 
         # Test with malformed XML.
         with self.assertRaises(errors.WrongParser):
