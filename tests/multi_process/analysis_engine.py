@@ -7,6 +7,7 @@ import gzip
 import logging
 import multiprocessing
 import os
+import pickle
 import shutil
 import time
 import types
@@ -27,6 +28,7 @@ from plaso.lib import loggers
 from plaso.multi_process import analysis_engine
 from plaso.multi_process import analysis_process
 from plaso.multi_process import plaso_xmlrpc
+from plaso.multi_process import zeromq_queue
 from plaso.storage import factory as storage_factory
 from plaso.storage.fake import writer as fake_writer
 
@@ -994,6 +996,54 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
                 empty_writer.Close()
         finally:
             storage_writer.Close()
+
+    def testInternalAnalyzeEventsWithMultipleQueues(self):
+        """Tests _AnalyzeEvents serializes an event triple once for all queues."""
+        test_events = [
+            {
+                "data_type": "test:event",
+                "text": "match",
+                "timestamp": 1000,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            },
+        ]
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            for (
+                event,
+                event_data,
+                _,
+            ) in containers_test_lib.CreateEventsFromValues(test_events):
+                storage_writer.AddAttributeContainer(event_data)
+                event.SetEventDataIdentifier(event_data.GetIdentifier())
+                storage_writer.AddAttributeContainer(event)
+
+            first_queue = _FakeEventQueue()
+            second_queue = _FakeEventQueue()
+            test_engine = analysis_engine.AnalysisMultiProcessEngine()
+            test_engine._event_queues = {
+                "first_plugin": first_queue,
+                "second_plugin": second_queue,
+            }
+
+            test_engine._AnalyzeEvents(storage_writer, {})
+        finally:
+            storage_writer.Close()
+
+        # Each queue receives the event triple and the queue abort.
+        self.assertEqual(len(first_queue.pushed_items), 2)
+        self.assertEqual(len(second_queue.pushed_items), 2)
+
+        serialized_item, _ = first_queue.pushed_items[0]
+        self.assertIsInstance(serialized_item, zeromq_queue.ZeroMQSerializedItem)
+        self.assertIs(second_queue.pushed_items[0][0], serialized_item)
+
+        event_triple = pickle.loads(serialized_item.data)
+        self.assertIsInstance(event_triple, events.EventTriple)
+        self.assertEqual(event_triple.event.timestamp, 1000)
+        self.assertEqual(event_triple.event_data.text, "match")
+        self.assertIsNone(event_triple.event_data_stream)
 
     def testInternalCheckStatusAnalysisProcessMemoryLimit(self):
         """Tests _CheckStatusAnalysisProcess kills process exceeding memory limit."""
