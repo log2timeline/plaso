@@ -1134,7 +1134,11 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
                     session, storage_writer, "", {}, configuration
                 )
 
-            # 2. Existing and new event_label_count updated/added cleanly.
+            # 2. Existing and new event_label_count updated/added cleanly,
+            # and parser_count without a "total" entry does not raise KeyError.
+            storage_writer.AddAttributeContainer(
+                counts.ParserCount(name="filestat", number_of_events=3)
+            )
             existing_count = counts.EventLabelCount(
                 label="existing", number_of_events=2
             )
