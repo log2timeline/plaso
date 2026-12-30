@@ -9,6 +9,7 @@ from artifacts import registry as artifacts_registry
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.path import path_spec
 from dfvfs.resolver import context
@@ -265,6 +266,57 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
 
         test_engine._SetMountPointPathSpecs([file_path_spec])
         self.assertEqual(test_engine._mount_point_path_specs, [])
+
+    def testSetMountPointPathSpecsWithOpenError(self):
+        """Tests the _SetMountPointPathSpecs function with an open error."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path_specs = []
+            for name in ("source1", "source2"):
+                path = os.path.join(temp_directory, name)
+                os.mkdir(path)
+                path_specs.append(
+                    path_spec_factory.Factory.NewPathSpec(
+                        dfvfs_definitions.TYPE_INDICATOR_OS, location=path
+                    )
+                )
+
+            resolver_class = path_spec_resolver.Resolver
+            open_file_entry = resolver_class.OpenFileEntry
+            self.addCleanup(
+                setattr,
+                resolver_class,
+                "OpenFileEntry",
+                resolver_class.__dict__["OpenFileEntry"],
+            )
+
+            for error_class in (
+                dfvfs_errors.AccessError,
+                dfvfs_errors.BackEndError,
+                dfvfs_errors.PathSpecError,
+            ):
+
+                def _OpenFileEntry(
+                    path_spec_object, resolver_context=None, error_class=error_class
+                ):
+                    """Raises an error for the first source."""
+                    if path_spec_object == path_specs[0]:
+                        raise error_class("cannot open")
+                    return open_file_entry(
+                        path_spec_object, resolver_context=resolver_context
+                    )
+
+                resolver_class.OpenFileEntry = _OpenFileEntry
+
+                with self.subTest(error_class=error_class.__name__):
+                    test_engine = engine.BaseEngine()
+                    with self.assertLogs("engine", level="WARNING") as log_context:
+                        test_engine._SetMountPointPathSpecs(path_specs)
+
+                    self.assertEqual(len(log_context.output), 1)
+                    self.assertIn("cannot open", log_context.output[0])
+                    self.assertEqual(
+                        test_engine._mount_point_path_specs, [path_specs[1]]
+                    )
 
     def testStartStopProfiling(self):
         """Tests the _StartProfiling and _StopProfiling functions."""
