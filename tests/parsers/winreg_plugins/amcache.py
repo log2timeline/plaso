@@ -589,6 +589,7 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         self.CheckEventData(event_data, expected_event_values)
 
         expected_event_values = {
+            "_corrupted": True,
             "data_type": "windows:registry:amcache:device_pnp",
             "device_instance_identifier": "c:\\test\\entry",
             "driver_version_time": None,
@@ -613,12 +614,62 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         self.CheckEventData(event_data, expected_event_values)
 
         expected_event_values = {
+            "_corrupted": False,
             "data_type": "windows:registry:amcache:driver_package",
             "driver_package_strong_name": "c:/test/entry",
             "driver_version_time": "2016-05-25T00:00:00+00:00",
         }
         event_data = event_data_per_type["windows:registry:amcache:driver_package"][0]
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithOutOfBoundsLinkTime(self):
+        """Tests the Process function on link times that exceed 32-bit."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Root", relative_key_path="Root"
+        )
+        inventory_key = dfwinreg_fake.FakeWinRegistryKey("InventoryDriverBinary")
+        registry_key.AddSubkey("InventoryDriverBinary", inventory_key)
+
+        test_values = {
+            "-1": None,
+            "0": "1970-01-01T00:00:00+00:00",
+            "4294967295": "2106-02-07T06:28:15+00:00",
+            "4294967296": None,
+            "999999999999999999999999999999": None,
+        }
+        for value_string in test_values:
+            sub_key = dfwinreg_fake.FakeWinRegistryKey(value_string)
+            inventory_key.AddSubkey(value_string, sub_key)
+
+            registry_value = dfwinreg_fake.FakeWinRegistryValue(
+                "DriverTimeStamp",
+                data=value_string.encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+            sub_key.AddValue(registry_value)
+
+        plugin = amcache.AMCachePlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_per_identifier = {
+            event_data.driver_identifier: event_data
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+            if event_data.data_type == "windows:registry:amcache:driver_binary"
+        }
+        self.assertEqual(len(event_data_per_identifier), 5)
+
+        for value_string, expected_link_time in test_values.items():
+            expected_event_values = {
+                "_corrupted": expected_link_time is None,
+                "link_time": expected_link_time,
+            }
+            event_data = event_data_per_identifier[value_string]
+            self.CheckEventData(event_data, expected_event_values)
+
+        warnings = list(storage_writer.GetAttributeContainers("extraction_warning"))
+        self.assertEqual(len(warnings), 3)
+        for warning in warnings:
+            self.assertIn("invalid DriverTimeStamp date time value", warning.message)
 
     def testProcessWithUnreadableValues(self):
         """Tests the Process function on values of which the data cannot be read."""

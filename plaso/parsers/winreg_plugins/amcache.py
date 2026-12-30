@@ -1039,7 +1039,17 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             parser_mediator, driver_sub_key, "DriverTimeStamp"
         )
         if timestamp is not None:
-            event_data.link_time = dfdatetime_posix_time.PosixTime(timestamp=timestamp)
+            # The link time in a PE/COFF header is an unsigned 32-bit integer.
+            if 0 <= timestamp <= 0xFFFFFFFF:
+                event_data.link_time = dfdatetime_posix_time.PosixTime(
+                    timestamp=timestamp
+                )
+            else:
+                parser_mediator.ProduceWarning(
+                    f"invalid DriverTimeStamp date time value: {timestamp:d} in key: "
+                    f"{driver_sub_key.path:s}"
+                )
+                corrupted = True
 
         parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
