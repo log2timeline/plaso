@@ -410,10 +410,7 @@ class WindowsAvailableTimeZonesPlugin(
 
         tzi_record = self._ReadStructureFromByteStream(value_data, 0, data_type_map)
 
-        if tzi_record.standard_bias:
-            time_zone_artifact.offset = tzi_record.standard_bias
-        else:
-            time_zone_artifact.offset = tzi_record.bias
+        time_zone_artifact.offset = tzi_record.bias + tzi_record.standard_bias
 
 
 class WindowsCodePagePlugin(interface.WindowsRegistryValueArtifactPreprocessorPlugin):

@@ -41,7 +41,7 @@ class MacOSHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
         b"\t\t\t<key>HostNames</key>\n"
         b"\t\t\t<dict>\n"
         b"\t\t\t\t<key>LocalHostName</key>\n"
-        b"\t\t\t\t<string>Plaso's Mac mini</string>\n"
+        b"\t\t\t\t<string>Plaso-Mac-mini</string>\n"
         b"\t\t\t</dict>\n"
         b"\t\t</dict>\n"
         b"\t\t<key>System</key>\n"
