@@ -300,6 +300,14 @@ plaso.parsers.text\_plugins.sophos\_av module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.text\_plugins.squid\_access module
+------------------------------------------------
+
+.. automodule:: plaso.parsers.text_plugins.squid_access
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.text\_plugins.syslog module
 -----------------------------------------
 
