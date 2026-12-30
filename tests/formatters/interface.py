@@ -404,7 +404,7 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
         )
         self.assertEqual(
             edge_formatter.GetMessage({"label": "", "count": 0}),
-                "Pair: =0 Repeated: 0 (0x00)",
+            "Pair: =0 Repeated: 0 (0x00)",
         )
 
     def testGetMessageShort(self):
@@ -449,17 +449,17 @@ class ConditionalEventFormatterTest(test_lib.EventFormatterTestCase):
             multi_attr_formatter.GetMessageShort(
                 {"device_name": "iPhone", "hardware": "iPhone14,2"}
             ),
-                "iPhone (iPhone14,2) Fallback",
+            "iPhone (iPhone14,2) Fallback",
         )
         self.assertEqual(
             multi_attr_formatter.GetMessageShort({"device_name": "iPhone"}),
-                "Fallback",
+            "Fallback",
         )
         self.assertEqual(
             multi_attr_formatter.GetMessageShort(
                 {"device_name": "iPhone", "hardware": None}
             ),
-                "Fallback",
+            "Fallback",
         )
 
 
