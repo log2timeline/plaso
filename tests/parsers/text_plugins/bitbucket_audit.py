@@ -17,7 +17,7 @@ class BitbucketAuditTextPluginTest(test_lib.TextPluginTestCase):
 
     # pylint: disable=protected-access
 
-    def test_GetStrippedValue(self):
+    def testGetStrippedValue(self):
         """Tests the _GetStrippedValue function."""
         plugin = bitbucket_audit.BitbucketAuditTextPlugin()
 
@@ -29,7 +29,7 @@ class BitbucketAuditTextPluginTest(test_lib.TextPluginTestCase):
         value = plugin._GetStrippedValue(structure, "username")
         self.assertIsNone(value)
 
-    def test_ParseRecord(self):
+    def testParseRecord(self):
         """Tests _ParseRecord function."""
         plugin = bitbucket_audit.BitbucketAuditTextPlugin()
 

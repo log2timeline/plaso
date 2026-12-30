@@ -26,6 +26,9 @@ class Task(interface.AttributeContainer):
       identifier (str): unique identifier of the task.
       last_processing_time (int): the last time the task was marked as being
           processed as number of milliseconds since January 1, 1970, 00:00:00 UTC.
+      local_directory_path_specs (list[dfvfs.PathSpec]): path specifications of
+          sub directories that were processed locally by the worker as part of
+          the task.
       merge_priority (int): priority used for the task storage file merge, where
           a lower value indicates a higher priority to merge.
       number_of_retries (int): number of retry tasks that were created for the original
@@ -47,6 +50,7 @@ class Task(interface.AttributeContainer):
         "has_retry": "bool",
         "identifier": "str",
         "last_processing_time": "int",
+        "local_directory_path_specs": "List[dfvfs.PathSpec]",
         "merge_priority": "int",
         "number_of_retries": "int",
         "path_specs": "List[dfvfs.PathSpec]",
@@ -68,8 +72,9 @@ class Task(interface.AttributeContainer):
         self.completion_time = None
         self.file_entry_type = None
         self.has_retry = False
-        self.identifier = f"{uuid.uuid4().hex:s}"
+        self.identifier = uuid.uuid4().hex
         self.last_processing_time = None
+        self.local_directory_path_specs = []
         self.merge_priority = None
         self.number_of_retries = 0
         self.path_specs = []

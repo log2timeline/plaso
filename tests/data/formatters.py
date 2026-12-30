@@ -1,22 +1,63 @@
 #!/usr/bin/env python3
-"""Tests for the message formatters configuration files."""
+"""Tests for the formatters and message formatters configuration files."""
 
+import glob
+import os
+import re
 import unittest
+
+import yaml
 
 from acstore.containers import interface as containers_interface
 
 from dfdatetime import filetime as dfdatetime_filetime
 
+from plaso.formatters import interface
+from plaso.formatters import yaml_formatters_file
 from plaso.output import mediator
 from plaso.parsers.plist_plugins import launchd
 from plaso.parsers.plist_plugins import macos_background_items
 from plaso.parsers.plist_plugins import macos_login_items
 from plaso.parsers.plist_plugins import spotlight_searched_terms
+from plaso.parsers.sqlite_plugins import ios_health
 from plaso.parsers.winreg_plugins import bagmru
 from plaso.parsers.winreg_plugins import diagnosed_applications
 from plaso.storage.fake import writer as fake_writer
 
+from tests import test_lib as shared_test_lib
 from tests.parsers.plist_plugins import test_lib as plist_plugins_test_lib
+
+
+class FormattersDataTest(shared_test_lib.BaseTestCase):
+    """Tests the formatters configuration files."""
+
+    def testConditionalFormatStringPieces(self):
+        """Tests that conditional format string pieces contain 1 attribute name."""
+        formatters_directory_path = self._GetDataFilePath(["formatters"])
+        self._SkipIfPathNotExists(formatters_directory_path)
+
+        formatters_file = yaml_formatters_file.YAMLFormattersFile()
+
+        paths = sorted(glob.glob(os.path.join(formatters_directory_path, "*.yaml")))
+        self.assertNotEqual(paths, [])
+
+        issues = []
+        for path in paths:
+            filename = os.path.basename(path)
+            for formatter in formatters_file.ReadFromFile(path):
+                if not isinstance(formatter, interface.ConditionalEventFormatter):
+                    continue
+
+                try:
+                    # Creating the message builds and validates the format
+                    # string pieces maps.
+                    formatter.GetMessage({})
+                except RuntimeError as exception:
+                    issues.append(
+                        f"{filename:s}: {formatter.data_type:s}: {exception!s}"
+                    )
+
+        self.assertEqual(issues, [])
 
 
 class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
@@ -117,6 +158,103 @@ class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
         self.assertEqual(message, expected_message)
         self.assertEqual(message_short, "Process Name: TrustedInstaller.exe")
 
+    def testFormatStrings(self):
+        """Tests that labels in the format strings are followed by ": "."""
+        # A label is a word directly followed by a colon. A colon that is not
+        # preceded by a word character, such as in "{host}:{port}" or
+        # ":{port}", or that is followed by a path separator, such as in
+        # "http://", is not considered a label separator.
+        attribute_name_regex = re.compile(r"{[^}]*}")
+        label_separator_regex = re.compile(r"[A-Za-z0-9_]:(?![ /\\]|$)")
+
+        formatters_path = self._GetDataFilePath(["formatters"])
+        for path in sorted(glob.glob(os.path.join(formatters_path, "*.yaml"))):
+            with open(path, encoding="utf-8") as file_object:
+                formatter_definitions = list(yaml.safe_load_all(file_object))
+
+            for formatter_definition in formatter_definitions:
+                for key in ("message", "short_message"):
+                    format_string_pieces = formatter_definition.get(key) or []
+                    if isinstance(format_string_pieces, str):
+                        format_string_pieces = [format_string_pieces]
+
+                    for format_string_piece in format_string_pieces:
+                        format_string_piece = attribute_name_regex.sub(
+                            "{}", format_string_piece
+                        )
+                        self.assertIsNone(
+                            label_separator_regex.search(format_string_piece),
+                            msg=(
+                                f"{os.path.basename(path):s} "
+                                f"{formatter_definition['data_type']:s} {key:s}: "
+                                f"{format_string_piece:s}"
+                            ),
+                        )
+
+    def testIOSHealthHeartRateMessage(self):
+        """Tests the ios:health:heart_rate message."""
+        event_data = ios_health.IOSHealthHeartRateEventData()
+        event_data.bpm = 73
+        event_data.context = 1.0
+        event_data.device_name = "Apple Watch"
+        event_data.hardware = "Watch4,3"
+        event_data.software_version = "6.1.3"
+        event_data.source_name = "This Is’s Apple Watch"
+        event_data.time_zone = "America/New_York"
+
+        expected_message = (
+            "Heart Rate: 73 BPM Context: Background Device: Apple Watch "
+            "Hardware: Watch4,3 Source: This Is’s Apple Watch "
+            "Software version: 6.1.3 Time Zone: America/New_York"
+        )
+        message, message_short = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, "73 BPM (Background)")
+
+        # A heart rate without context, hardware, software version and time zone.
+        event_data.context = None
+        event_data.hardware = None
+        event_data.software_version = None
+        event_data.time_zone = None
+
+        expected_message = (
+            "Heart Rate: 73 BPM Device: Apple Watch Source: This Is’s Apple Watch"
+        )
+        message, message_short = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, "73 BPM")
+
+    def testIOSHealthSourceDevicesMessage(self):
+        """Tests the ios:health:source_devices message."""
+        event_data = ios_health.IOSHealthSourceDevicesEventData()
+        event_data.device_name = "iPhone"
+        event_data.hardware = "iPhone8,4"
+        event_data.manufacturer = "Apple Inc."
+        event_data.model = "iPhone"
+        event_data.software = "13.3.1"
+        event_data.synchronization_provenance = 0
+
+        expected_message = (
+            "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
+            "Hardware Version: iPhone8,4 Software: 13.3.1 "
+            "Synchronization Provenance: 0"
+        )
+        message, message_short = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, "Source Device: iPhone (iPhone)")
+
+        # A source device with firmware and without software.
+        event_data.firmware = "1.0"
+        event_data.software = None
+
+        expected_message = (
+            "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
+            "Hardware Version: iPhone8,4 Firmware: 1.0 "
+            "Synchronization Provenance: 0"
+        )
+        message, _ = self._GetMessages("ios.yaml", event_data)
+        self.assertEqual(message, expected_message)
+
     def testMacOSBackgroundItemsMessage(self):
         """Tests the macos:background_items:entry message."""
         plist_name = "backgrounditems.btm"
@@ -152,7 +290,7 @@ class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
 
         expected_message = (
             "Launchd service config com.foobar.test points to /Test --flag 1 "
-            "with user:root group:wheel"
+            "with user: root group: wheel"
         )
         message, message_short = self._GetMessages("macos.yaml", event_data)
         self.assertEqual(message, expected_message)

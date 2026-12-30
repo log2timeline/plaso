@@ -1,6 +1,7 @@
 """YAML-based filter file."""
 
 import io
+
 import yaml
 
 from plaso.engine import path_filters
@@ -53,9 +54,12 @@ class YAMLFilterFile:
         if not filter_definition_values:
             raise errors.ParseError("Missing filter definition values.")
 
+        if not isinstance(filter_definition_values, dict):
+            raise errors.ParseError("Filter definition values must be a mapping.")
+
         different_keys = set(filter_definition_values) - self._SUPPORTED_KEYS
         if different_keys:
-            different_keys = ", ".join(different_keys)
+            different_keys = ", ".join(str(key) for key in different_keys)
             raise errors.ParseError(f"Undefined keys: {different_keys:s}")
 
         filter_type = filter_definition_values.get("type")
@@ -72,11 +76,20 @@ class YAMLFilterFile:
 
         paths = filter_definition_values.get("paths")
 
-        if not paths:
+        if (
+            not isinstance(paths, list)
+            or not paths
+            or not all(isinstance(path, str) for path in paths)
+        ):
             raise errors.ParseError("Invalid path filter definition missing paths.")
 
         description = filter_definition_values.get("description")
         path_separator = filter_definition_values.get("path_separator", "/")
+        if not isinstance(path_separator, str) or len(path_separator) != 1:
+            raise errors.ParseError(
+                f"Invalid path filter definition unsupported path separator: "
+                f"{path_separator!s}."
+            )
 
         return path_filters.PathFilter(
             filter_type,
@@ -93,11 +106,21 @@ class YAMLFilterFile:
 
         Yields:
           PathFilter: path filter.
+
+        Raises:
+          ParseError: if the filter file cannot be read or a filter definition
+              is not set or incorrect.
         """
         yaml_generator = yaml.safe_load_all(file_object)
 
-        for yaml_definition in yaml_generator:
-            yield self._ReadFilterDefinition(yaml_definition)
+        try:
+            for yaml_definition in yaml_generator:
+                yield self._ReadFilterDefinition(yaml_definition)
+
+        except yaml.YAMLError as exception:
+            raise errors.ParseError(
+                f"Unable to read filter file with error: {exception!s}"
+            )
 
     def ReadFromFile(self, path):
         """Reads the path filters from the YAML-based filter file.
@@ -107,6 +130,10 @@ class YAMLFilterFile:
 
         Returns:
           list[PathFilter]: path filters.
+
+        Raises:
+          ParseError: if the filter file cannot be read or a filter definition
+              is not set or incorrect.
         """
         with io.open(path, "r", encoding="utf-8") as file_object:
             return list(self._ReadFromFileObject(file_object))

@@ -1,7 +1,9 @@
 """The CLI tool options mix-ins."""
 
 import os
+
 import pytz
+import yaml
 
 from plaso.analysis import manager as analysis_manager
 from plaso.analyzers.hashers import manager as hashers_manager
@@ -160,11 +162,10 @@ class OutputModuleOptions:
                     f"Output file already exists: {self._output_filename:s}"
                 )
 
-            output_module.Open(path=self._output_filename)
-        else:
-            output_module.Open()
-
-        helpers_manager.ArgumentHelperManager.ParseOptions(options, output_module)
+        output_helper_names = [self._output_format.lower()]
+        helpers_manager.ArgumentHelperManager.ParseOptions(
+            options, output_module, names=output_helper_names
+        )
 
         # Check if there are parameters that have not been defined and need to
         # in order for the output module to continue. Prompt user to supply
@@ -181,7 +182,9 @@ class OutputModuleOptions:
             self._PromptUserForMissingOutputModuleParameters(
                 options, missing_parameters
             )
-            helpers_manager.ArgumentHelperManager.ParseOptions(options, output_module)
+            helpers_manager.ArgumentHelperManager.ParseOptions(
+                options, output_module, names=output_helper_names
+            )
             missing_parameters = output_module.GetMissingArguments()
 
         if output_module.SUPPORTS_ADDITIONAL_FIELDS:
@@ -197,6 +200,17 @@ class OutputModuleOptions:
         elif self._output_custom_fields:
             self._PrintUserWarning(
                 f"output module: {self._output_format:s} does not support custom fields"
+            )
+
+        try:
+            if output_module.WRITES_OUTPUT_FILE:
+                output_module.Open(path=self._output_filename)
+            else:
+                output_module.Open()
+        except OSError as exception:
+            raise errors.BadConfigOption(
+                f"Unable to open output module: {self._output_format:s} with "
+                f"error: {exception!s}"
             )
 
         return output_module
@@ -230,7 +244,7 @@ class OutputModuleOptions:
         if custom_fields:
             for custom_field in custom_fields.split(","):
                 try:
-                    name, value = custom_field.split(":")
+                    name, value = custom_field.split(":", 1)
                 except ValueError:
                     raise errors.BadConfigOption(
                         f"Unsupported custom field: {custom_field:s}"
@@ -254,7 +268,13 @@ class OutputModuleOptions:
 
         if custom_formatters_path:
             message_formatters_file = yaml_formatters_file.YAMLFormattersFile()
-            message_formatters_file.ReadFromFile(custom_formatters_path)
+            try:
+                list(message_formatters_file.ReadFromFile(custom_formatters_path))
+            except (OSError, errors.ParseError, yaml.YAMLError) as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to read custom formatter definitions from file: "
+                    f"{custom_formatters_path:s} with error: {exception!s}"
+                )
 
         self._output_custom_formatters_path = custom_formatters_path
 
@@ -285,13 +305,22 @@ class OutputModuleOptions:
         Args:
           options (argparse.Namespace): command line arguments.
           missing_parameters (list[str]): names of missing output module parameters.
+
+        Raises:
+          UserAbort: if input reaches end of file before a value is provided.
         """
         for parameter in missing_parameters:
             value = None
             while not value:
-                value = self._PromptUserForInput(
+                raw_value = self._PromptUserForInput(
                     f"Please provide a value for {parameter:s}"
                 )
+                if not raw_value:
+                    raise errors.UserAbort(
+                        f"Missing required value for output module parameter: "
+                        f"{parameter:s}."
+                    )
+                value = raw_value.strip()
 
             setattr(options, parameter, value)
 
@@ -392,8 +421,8 @@ class OutputModuleOptions:
             help=(
                 "time zone of date and time values written to the output, if supported "
                 'by the output format. Use "list" to see a list of available time '
-                "zones. Output formats that support an output time zone are: dynamic "
-                "and l2t_csv."
+                "zones. Output formats that support an output time zone are: dynamic, "
+                "l2tcsv, l2ttln, tln and xlsx."
             ),
         )
 

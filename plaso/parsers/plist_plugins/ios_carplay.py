@@ -3,6 +3,8 @@
 The plist contains history of opened applications in the Car Play application.
 """
 
+import math
+
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from plaso.containers import events
@@ -50,16 +52,27 @@ class IOSCarPlayPlistPlugin(interface.PlistPlugin):
               and other components, such as storage and dfVFS.
           match (Optional[dict[str: object]]): keys extracted from PLIST_KEYS.
         """
-        plist_key = match.get("CARRecentAppHistory", {})
+        plist_key = match.get("CARRecentAppHistory")
+        if not isinstance(plist_key, dict):
+            return
+
         for application_identifier, datetime_value in plist_key.items():
             event_data = IOSCarPlayHistoryEventData()
             event_data.application_identifier = application_identifier
 
-            if datetime_value:
-                timestamp = int(datetime_value * definitions.NANOSECONDS_PER_SECOND)
-                event_data.last_run_time = dfdatetime_posix_time.PosixTimeInNanoseconds(
-                    timestamp=timestamp
-                )
+            if (
+                isinstance(datetime_value, (int, float))
+                and not isinstance(datetime_value, bool)
+                and datetime_value
+            ):
+                scaled_timestamp = datetime_value * definitions.NANOSECONDS_PER_SECOND
+                if math.isfinite(scaled_timestamp):
+                    timestamp = int(scaled_timestamp)
+                    event_data.last_run_time = (
+                        dfdatetime_posix_time.PosixTimeInNanoseconds(
+                            timestamp=timestamp
+                        )
+                    )
 
             parser_mediator.ProduceEventData(event_data)
 

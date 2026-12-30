@@ -1,5 +1,7 @@
 """SQLite parser plugin for iOS Health (healthdb_secure.sqlite) database."""
 
+import math
+
 from plaso.containers import events
 from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import interface
@@ -15,7 +17,7 @@ class IOSHealthAchievementsEventData(events.EventData):
       earned_date (str): Date the achievement was earned.
       synchronization_provenance (int): synchronization provenance.
       template_unique_name (str): Unique name of the achievement template.
-      value_canonical_unit (str): Unit of the value (e.g., "count").
+      value_canonical_unit (str): unit of the value, for example "count".
       value_in_canonical_unit (float): Value of the achievement in canonical units.
     """
 
@@ -66,6 +68,7 @@ class IOSHealthHeadphoneAudioEventData(events.EventData):
       device_name (str): source_devices.name.
       end_time (dfdatetime.DateTimeValues): Cocoa time end date.
       start_time (dfdatetime.DateTimeValues): Cocoa time start date.
+      total_time_duration (float): duration in seconds.
     """
 
     DATA_TYPE = "ios:health:headphone_audio_levels"
@@ -81,6 +84,7 @@ class IOSHealthHeadphoneAudioEventData(events.EventData):
         self.device_name = None
         self.end_time = None
         self.start_time = None
+        self.total_time_duration = None
 
 
 class IOSHealthHeartRateEventData(events.EventData):
@@ -207,7 +211,7 @@ class IOSHealthStepsEventData(events.EventData):
     """iOS Health steps (sample) event data.
 
     Attributes:
-      device (str): device used to record the data (e.g. Apple Watch).
+      device (str): device used to record the data, for example "Apple Watch".
       duration (float): duration in seconds.
       end_time (dfdatetime.DateTimeValues): date and time the sample ended.
       number_of_steps (float): total number of steps.
@@ -322,6 +326,24 @@ class IOSHealthPlugin(interface.SQLitePlugin):
     NAME = "ios_health"
     DATA_FORMAT = "iOS Health SQLite database (healthdb_secure.sqlite) file"
 
+    _METADATA_VALUES_QUERY = (
+        "SELECT metadata_values.object_id AS object_id, "
+        "metadata_values.value_type AS value_type, "
+        "metadata_values.string_value AS string_value, "
+        "metadata_values.numerical_value AS numerical_value, "
+        "metadata_values.date_value AS date_value, "
+        "metadata_values.data_value AS data_value, "
+        "metadata_keys.key AS key "
+        "FROM metadata_values JOIN metadata_keys "
+        "ON metadata_keys.ROWID = metadata_values.key_id "
+        "WHERE metadata_keys.key IN ("
+        "'_HKPrivateHeartRateContext', "
+        "'_HKPrivateMediaSourceBundleIdentifier', "
+        "'_HKPrivateMetadataKeyHeadphoneAudioDataIsTransient', "
+        "'_HKPrivateMetadataKeySkinSurfaceTemperature', "
+        "'HKAlgorithmVersion')"
+    )
+
     _OBJECT_VALUE_QUERY = (
         "SELECT metadata_values.value_type AS value_type, "
         "metadata_values.string_value AS string_value, "
@@ -346,11 +368,29 @@ class IOSHealthPlugin(interface.SQLitePlugin):
                 "value_in_canonical_unit",
             ]
         ),
+        "category_samples": frozenset(["data_id", "value"]),
         "data_provenances": frozenset(
-            ["ROWID", "device_id", "source_id", "source_version", "tz_name"]
+            [
+                "ROWID",
+                "device_id",
+                "origin_product_type",
+                "source_id",
+                "source_version",
+                "tz_name",
+            ]
         ),
         "metadata_keys": frozenset(["ROWID", "key"]),
-        "metadata_values": frozenset(["key_id", "numerical_value", "object_id"]),
+        "metadata_values": frozenset(
+            [
+                "data_value",
+                "date_value",
+                "key_id",
+                "numerical_value",
+                "object_id",
+                "string_value",
+                "value_type",
+            ]
+        ),
         "objects": frozenset(["creation_date", "data_id", "provenance", "type"]),
         "quantity_samples": frozenset(["data_id", "quantity"]),
         "samples": frozenset(["data_id", "data_type", "end_date", "start_date"]),
@@ -372,6 +412,7 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         "workouts": frozenset(
             [
                 "activity_type",
+                "data_id",
                 "duration",
                 "goal",
                 "goal_type",
@@ -425,7 +466,9 @@ class IOSHealthPlugin(interface.SQLitePlugin):
                 "ON data_provenances.ROWID = objects.provenance "
                 "LEFT JOIN source_devices "
                 "ON source_devices.ROWID = data_provenances.device_id "
-                "LEFT JOIN sources ON sources.ROWID = data_provenances.source_id"
+                "LEFT JOIN sources ON sources.ROWID = data_provenances.source_id "
+                "WHERE samples.data_type IN (2, 3, 5, 7, 63, 70, 118, 173) "
+                "ORDER BY samples.ROWID"
             ),
             "_ParseSamplesRow",
         ),
@@ -838,7 +881,7 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         }
     ]
 
-    REQUIRE_SCHEMA_MATCH = False
+    REQUIRES_SCHEMA_MATCH = False
 
     # TODO: consider adding output formatters for
     # * distance conversion: miles = km * 0.621371
@@ -848,16 +891,55 @@ class IOSHealthPlugin(interface.SQLitePlugin):
     # * weight conversion: stones = kg / 6.35029317
     # * weight conversion: pounds = ((stones - int(stones)) * 14) + 0.5
 
-    def _GetObjectValues(self, database, object_identifier):
+    def _GetObjectValues(
+        self, parser_mediator, database, object_identifier, cache=None
+    ):
         """Retrieves the object values.
 
         Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
           database (SQLiteDatabase): database.
           object_identifier (int): object identifier.
+          cache (Optional[SQLiteCache]): cache which contains cached metadata values.
 
         Returns:
           dict[str, object]: object values.
         """
+        if not isinstance(object_identifier, int) or isinstance(
+            object_identifier, bool
+        ):
+            return {}
+
+        if cache is not None:
+            metadata_by_object = cache.GetResults("metadata_values")
+            if metadata_by_object is None:
+                metadata_by_object = {}
+                for row in database.Query(self._METADATA_VALUES_QUERY):
+                    row_object_id = row["object_id"]
+                    key = row["key"]
+                    value_type = row["value_type"]
+
+                    if value_type == 0:
+                        value = row["string_value"]
+                    elif value_type == 1:
+                        value = row["numerical_value"]
+                    elif value_type == 2:
+                        value = row["date_value"]
+                    elif value_type == 3:
+                        value = row["data_value"]
+                    else:
+                        parser_mediator.ProduceWarning(
+                            f"Unsupported metadata value type: {value_type!s}"
+                        )
+                        continue
+
+                    metadata_by_object.setdefault(row_object_id, {})[key] = value
+
+                cache.SetResults("metadata_values", metadata_by_object)
+
+            return metadata_by_object.get(object_identifier, {})
+
         object_values = {}
         for row in database.Query(self._OBJECT_VALUE_QUERY.format(object_identifier)):
             key = row["key"]
@@ -867,8 +949,15 @@ class IOSHealthPlugin(interface.SQLitePlugin):
                 value = row["string_value"]
             elif value_type == 1:
                 value = row["numerical_value"]
+            elif value_type == 2:
+                value = row["date_value"]
+            elif value_type == 3:
+                value = row["data_value"]
             else:
-                raise RuntimeError(f"Unsupported value type: {value_type:d}")
+                parser_mediator.ProduceWarning(
+                    f"Unsupported metadata value type: {value_type!s}"
+                )
+                continue
 
             object_values[key] = value
 
@@ -966,6 +1055,15 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         event_data.start_time = self._GetCocoaTimeRowValue(
             query_hash, row, "start_date"
         )
+        if (
+            event_data.end_time
+            and event_data.start_time
+            and event_data.end_time.timestamp is not None
+            and event_data.start_time.timestamp is not None
+        ):
+            event_data.total_time_duration = (
+                event_data.end_time.timestamp - event_data.start_time.timestamp
+            )
 
         parser_mediator.ProduceEventData(event_data)
 
@@ -990,7 +1088,14 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         event_data.added_time = self._GetCocoaTimeRowValue(
             query_hash, row, "creation_date"
         )
-        event_data.bpm = int((quantity or 0.0) * 60.0)
+        if (
+            isinstance(quantity, (int, float))
+            and not isinstance(quantity, bool)
+            and math.isfinite(quantity)
+        ):
+            event_data.bpm = int(quantity * 60.0)
+        elif quantity is None:
+            event_data.bpm = 0
         event_data.context = object_values.get("_HKPrivateHeartRateContext")
         event_data.device_name = device_name or None
         event_data.end_time = self._GetCocoaTimeRowValue(query_hash, row, "end_date")
@@ -1052,7 +1157,12 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         )
         event_data.end_time = self._GetCocoaTimeRowValue(query_hash, row, "end_date")
         event_data.hardware = self._GetRowValue(query_hash, row, "source_product_type")
-        event_data.resting_heart_rate = int(quantity)
+        if (
+            isinstance(quantity, (int, float))
+            and not isinstance(quantity, bool)
+            and math.isfinite(quantity)
+        ):
+            event_data.resting_heart_rate = int(quantity)
         event_data.source_name = self._GetRowValue(query_hash, row, "source_name")
         event_data.start_time = self._GetCocoaTimeRowValue(
             query_hash, row, "start_date"
@@ -1061,7 +1171,7 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         parser_mediator.ProduceEventData(event_data)
 
     def _ParseSamplesRow(
-        self, parser_mediator, query, row, database=None, **unused_kwargs
+        self, parser_mediator, query, row, cache=None, database=None, **unused_kwargs
     ):
         """Parses a samples rate row.
 
@@ -1070,6 +1180,7 @@ class IOSHealthPlugin(interface.SQLitePlugin):
               other components, such as storage and dfVFS.
           query (str): query that created the row.
           row (sqlite3.Row): row.
+          cache (Optional[SQLiteCache]): cache which contains cached metadata values.
           database (Optional[SQLiteDatabase]): database.
         """
         query_hash = hash(query)
@@ -1088,7 +1199,9 @@ class IOSHealthPlugin(interface.SQLitePlugin):
                 sample_data_identifier = self._GetRowValue(
                     query_hash, row, "sample_data_identifier"
                 )
-                object_values = self._GetObjectValues(database, sample_data_identifier)
+                object_values = self._GetObjectValues(
+                    parser_mediator, database, sample_data_identifier, cache=cache
+                )
                 self._ParseHeartRateSample(
                     parser_mediator, query_hash, row, object_values
                 )
@@ -1103,7 +1216,9 @@ class IOSHealthPlugin(interface.SQLitePlugin):
             sample_data_identifier = self._GetRowValue(
                 query_hash, row, "sample_data_identifier"
             )
-            object_values = self._GetObjectValues(database, sample_data_identifier)
+            object_values = self._GetObjectValues(
+                parser_mediator, database, sample_data_identifier, cache=cache
+            )
             self._ParseWristTemperatureSample(
                 parser_mediator, query_hash, row, object_values
             )
@@ -1115,7 +1230,9 @@ class IOSHealthPlugin(interface.SQLitePlugin):
             sample_data_identifier = self._GetRowValue(
                 query_hash, row, "sample_data_identifier"
             )
-            object_values = self._GetObjectValues(database, sample_data_identifier)
+            object_values = self._GetObjectValues(
+                parser_mediator, database, sample_data_identifier, cache=cache
+            )
 
             if (
                 "_HKPrivateMetadataKeyHeadphoneAudioDataIsTransient"
@@ -1254,17 +1371,18 @@ class IOSHealthPlugin(interface.SQLitePlugin):
         )
         parser_mediator.ProduceEventData(event_data)
 
-    def _ParseWristTemperatureSample(self, parser_mediator, query, row, object_values):
+    def _ParseWristTemperatureSample(
+        self, parser_mediator, query_hash, row, object_values
+    ):
         """Parses a wrist temperature sample.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions.
-          query (str): query that created the row.
+          query_hash (int): hash of the query, that uniquely identifies the query
+              that produced the row.
           row (sqlite3.Row): row.
           object_values (dict[string, object]): object values.
         """
-        query_hash = hash(query)
-
         event_data = IOSHealthWristTemperatureEventData()
         event_data.algorithm_version = object_values.get("HKAlgorithmVersion")
         event_data.added_time = self._GetCocoaTimeRowValue(
