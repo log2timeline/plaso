@@ -98,6 +98,20 @@ class TestPstealTool(psteal_tool.PstealTool):
         self.wait_user_warning_calls += 1
 
 
+class _WithoutAnalysisPstealTool(psteal_tool.PstealTool):
+    """Psteal tool that does not analyze events."""
+
+    def _AnalyzeEvents(self, session, configuration, status_update_callback=None):
+        """Analyzes events in a Plaso storage.
+
+        Args:
+          session (Session): session in which the events are analyzed.
+          configuration (ProcessingConfiguration): processing configuration.
+          status_update_callback (Optional[function]): callback function for status
+              updates.
+        """
+
+
 class PstealToolTest(test_lib.CLIToolTestCase):
     """Tests for the psteal CLI tool."""
 
@@ -820,14 +834,12 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
     def testProcessStorageWithMissingStorageFileAfterAnalysis(self):
         """Tests ProcessStorage if the storage file cannot be read after analysis."""
-        # pylint: disable=invalid-name
         output_writer = test_lib.TestOutputWriter(encoding="utf-8")
-        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        test_tool = _WithoutAnalysisPstealTool(output_writer=output_writer)
         test_tool._analysis_plugins = {"tagging": None}
         test_tool._output_format = "null"
         test_tool._status_view_mode = "none"
         test_tool._storage_file_path = "storage.plaso"
-        test_tool._AnalyzeEvents = lambda *unused_args, **unused_kwargs: None
 
         readers = iter([_FailingReader(fail_close=False), None])
 
