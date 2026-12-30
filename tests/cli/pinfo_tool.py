@@ -29,6 +29,55 @@ from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
+class _FailingFile:
+    """File-like object whose close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing file."""
+        super().__init__()
+        self.close_count = 0
+
+    def close(self):  # pylint: disable=invalid-name
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("file close failed")
+
+
+class _FailingReader:
+    """Storage reader whose Close method raises OSError."""
+
+    def __init__(self):
+        """Initializes a failing storage reader."""
+        super().__init__()
+        self.close_count = 0
+
+    def Close(self):
+        """Raises OSError on close."""
+        self.close_count += 1
+        raise OSError("reader close failed")
+
+
+class _InterruptingPinfoTool(pinfo_tool.PinfoTool):
+    """PinfoTool that raises KeyboardInterrupt during _CompareStores."""
+
+    def __init__(self, test_readers):
+        """Initializes an interrupting pinfo tool.
+
+        Args:
+          test_readers (list[object]): storage readers to return sequentially.
+        """
+        super().__init__()
+        self._test_readers = iter(test_readers)
+
+    def _GetStorageReader(self, unused_path):
+        """Returns the next configured storage reader."""
+        return next(self._test_readers)
+
+    def _CompareStores(self, unused_reader1, unused_reader2):
+        """Raises KeyboardInterrupt."""
+        raise KeyboardInterrupt()
+
+
 class TestPinfoTool(pinfo_tool.PinfoTool):
     """PinfoTool for testing."""
 
@@ -182,6 +231,8 @@ Storage files are different.
                 "extraction_warnings_by_parser_chain",
                 "extraction_warnings_by_path_spec",
                 "parsers",
+                "preprocessing_warnings_by_parser_chain",
+                "preprocessing_warnings_by_path_spec",
                 "recovery_warnings_by_parser_chain",
                 "recovery_warnings_by_path_spec",
                 "timelining_warnings_by_parser_chain",
@@ -200,6 +251,48 @@ Storage files are different.
         )
 
         self.assertEqual(storage_counters["recovery_warnings_by_path_spec"], {})
+
+        # Test preprocessing warnings are counted by parser chain and path spec.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "preprocessing.plaso")
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_writer.Open(path=temp_file)
+            try:
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location="/Windows/System32"
+                )
+                storage_writer.AddAttributeContainer(
+                    warnings.PreprocessingWarning(
+                        message="Unable to parse value",
+                        path_spec=path_spec,
+                        plugin_name="windows_timezone",
+                    )
+                )
+            finally:
+                storage_writer.Close()
+
+            storage_reader = test_tool._GetStorageReader(temp_file)
+            try:
+                storage_counters = test_tool._CalculateStorageCounters(storage_reader)
+            finally:
+                storage_reader.Close()
+
+        preprocessing_by_plugin = storage_counters[
+            "preprocessing_warnings_by_parser_chain"
+        ]
+        self.assertEqual(
+            {
+                key: value.number_of_events
+                for key, value in preprocessing_by_plugin.items()
+            },
+            {"windows_timezone": 1},
+        )
+        preprocessing_by_path_spec = storage_counters[
+            "preprocessing_warnings_by_path_spec"
+        ]
+        self.assertEqual(len(preprocessing_by_path_spec), 1)
 
     def testCompareStoresWithStorageReaders(self):
         """Tests the _CompareStores function."""
@@ -1052,6 +1145,32 @@ Storage files are different.
         for event_source in json_event_sources.values():
             self.assertEqual(event_source["__container_type__"], "event_source")
 
+    def testPrintSourcesOverviewNonVerboseDoesNotIterateContainers(self):
+        """Tests non-verbose _PrintSourcesOverview uses O(1) container count."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+        test_tool._verbose = False
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+
+            def _FailGetAttributeContainers(unused_container_type):
+                raise AssertionError("Should not iterate event_source containers")
+
+            setattr(
+                storage_reader, "GetAttributeContainers", _FailGetAttributeContainers
+            )
+            test_tool._PrintSourcesOverview(storage_reader)
+        finally:
+            storage_reader.Close()
+
+        output = output_writer.ReadOutput()
+        self.assertIn("Total : 2", output)
+
     # TODO: add test for _PrintTasksInformation.
 
     def testPrintSessionsDetailsAsJSONWithSystemConfiguration(self):
@@ -1702,6 +1821,32 @@ Storage files are different.
 
         self.assertTrue(test_tool.ParseArguments(["--sections", "list"]))
         self.assertTrue(test_tool.list_sections)
+
+    def testCloseAndCompareStoresAbortCleanup(self):
+        """Tests Close and CompareStores cleanup when interrupted."""
+        test_tool = pinfo_tool.PinfoTool()
+        failing_file = _FailingFile()
+        test_tool._output_file_object = failing_file
+
+        with self.assertRaises(OSError):
+            test_tool.Close()
+        self.assertIsNone(test_tool._output_file_object)
+        self.assertEqual(failing_file.close_count, 1)
+
+        reader1 = _FailingReader()
+        reader2 = _FailingReader()
+
+        test_tool = _InterruptingPinfoTool([reader1, reader2])
+        test_tool._storage_file_path = "a.plaso"
+        test_tool._compare_storage_file_path = "b.plaso"
+
+        with self.assertLogs("cli", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.CompareStores()
+
+        self.assertEqual(reader1.close_count, 1)
+        self.assertEqual(reader2.close_count, 1)
+        self.assertEqual(len(log_context.output), 2)
 
 
 if __name__ == "__main__":
