@@ -138,6 +138,24 @@ class AppleWalletPassPluginTest(test_lib.CompoundZIPPluginTestCase):
         self.assertIsNone(event_data.description)
         self.assertIsNone(event_data.expiration_time)
         self.assertIsNone(event_data.relevant_time)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+        # Test with only one of the date and time values being invalid.
+        for name in ("expirationDate", "relevantDate"):
+            pass_json = {
+                "expirationDate": "2025-06-15T02:00:00Z",
+                "formatVersion": 1,
+                "passTypeIdentifier": "pass.org.example.event-ticket",
+                "relevantDate": "2025-06-14T19:30:00Z",
+                "serialNumber": "TICKET-0001",
+            }
+            pass_json[name] = "bogus"
+            storage_writer = self._ProcessPassJSON(
+                json.dumps(pass_json).encode("utf-8")
+            )
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertTrue(getattr(event_data, "_corrupted"))
 
     def testProcessWithoutDates(self):
         """Tests the Process function with a pass.json without dates."""
@@ -157,6 +175,35 @@ class AppleWalletPassPluginTest(test_lib.CompoundZIPPluginTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+    def testProcessWithMaximumSize(self):
+        """Tests the Process function with a pass.json at and past the maximum size."""
+        pass_json = {
+            "formatVersion": 1,
+            "passTypeIdentifier": "pass.org.example.event-ticket",
+            "serialNumber": "TICKET-0001",
+        }
+        pass_json_data = json.dumps(pass_json).encode("utf-8")
+        maximum_size = 16 * 1024 * 1024
+
+        for data_size, expected_event_data, expected_warnings in (
+            (maximum_size, 1, 0),
+            (maximum_size + 1, 0, 1),
+        ):
+            storage_writer = self._ProcessPassJSON(pass_json_data.ljust(data_size))
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, expected_event_data)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, expected_warnings)
 
     def testProcessWithInvalidJSON(self):
         """Tests the Process function with a pass.json that is not JSON."""

@@ -58,6 +58,8 @@ class AppleWalletPassPlugin(interface.CompoundZIPPlugin):
 
     REQUIRED_PATHS = frozenset(["manifest.json", "pass.json"])
 
+    _MAXIMUM_PASS_JSON_SIZE = 16 * 1024 * 1024
+
     # Keys that are required in pass.json.
     _REQUIRED_KEYS = frozenset(["formatVersion", "passTypeIdentifier", "serialNumber"])
 
@@ -77,15 +79,18 @@ class AppleWalletPassPlugin(interface.CompoundZIPPlugin):
           name (str): name of the value.
 
         Returns:
-          dfdatetime.TimeElements: date and time value or None if not available.
+          tuple: containing:
+
+              dfdatetime.TimeElements: date and time value or None if not available.
+              bool: value to indicate the date and time value was corrupted.
         """
         date_time_string = pass_json.get(name)
         if date_time_string is None:
-            return None
+            return None, False
 
         if not isinstance(date_time_string, str):
             parser_mediator.ProduceWarning(f"Unsupported date and time value: {name:s}")
-            return None
+            return None, True
 
         # Date and time strings are in W3C format, where seconds are optional.
         date_time_string = self._DATE_TIME_WITHOUT_SECONDS_RE.sub(
@@ -101,9 +106,9 @@ class AppleWalletPassPlugin(interface.CompoundZIPPlugin):
                 f"Unable to parse date and time value: {name:s} with error: "
                 f"{exception!s}"
             )
-            return None
+            return None, True
 
-        return date_time
+        return date_time, False
 
     def _GetStringValue(self, pass_json, name):
         """Retrieves a string value from pass.json.
@@ -131,7 +136,14 @@ class AppleWalletPassPlugin(interface.CompoundZIPPlugin):
               this method, but will be closed by the parser logic in czip.py.
         """
         try:
-            pass_json_data = zip_file.read("pass.json")
+            with zip_file.open("pass.json") as member_file:
+                pass_json_data = member_file.read(self._MAXIMUM_PASS_JSON_SIZE + 1)
+
+            if len(pass_json_data) > self._MAXIMUM_PASS_JSON_SIZE:
+                raise ValueError(
+                    f"size exceeds maximum of {self._MAXIMUM_PASS_JSON_SIZE:d} bytes"
+                )
+
             pass_json = json.loads(pass_json_data.decode("utf-8"))
         except (
             KeyError,
@@ -152,13 +164,16 @@ class AppleWalletPassPlugin(interface.CompoundZIPPlugin):
             parser_mediator.ProduceWarning("Unsupported pass.json, not a pass")
             return
 
+        corrupted = False
         voided = pass_json.get("voided")
 
         event_data = AppleWalletPassEventData()
         event_data.description = self._GetStringValue(pass_json, "description")
-        event_data.expiration_time = self._GetDateTimeValue(
+        event_data.expiration_time, value_corrupted = self._GetDateTimeValue(
             parser_mediator, pass_json, "expirationDate"
         )
+        corrupted = corrupted or value_corrupted
+
         event_data.logo_text = self._GetStringValue(pass_json, "logoText")
         event_data.organization_name = self._GetStringValue(
             pass_json, "organizationName"
@@ -166,14 +181,16 @@ class AppleWalletPassPlugin(interface.CompoundZIPPlugin):
         event_data.pass_type_identifier = self._GetStringValue(
             pass_json, "passTypeIdentifier"
         )
-        event_data.relevant_time = self._GetDateTimeValue(
+        event_data.relevant_time, value_corrupted = self._GetDateTimeValue(
             parser_mediator, pass_json, "relevantDate"
         )
+        corrupted = corrupted or value_corrupted
+
         event_data.serial_number = self._GetStringValue(pass_json, "serialNumber")
         event_data.team_identifier = self._GetStringValue(pass_json, "teamIdentifier")
         event_data.voided = voided if isinstance(voided, bool) else None
 
-        parser_mediator.ProduceEventData(event_data)
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
 
 czip.CompoundZIPParser.RegisterPlugin(AppleWalletPassPlugin)
