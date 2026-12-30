@@ -103,6 +103,29 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertFalse(result)
 
+        # Check that a log line that is split over lines does not match.
+        for data in (
+            b"2025\n/10/07 11:02:13 [error] 2310#2310: failure\n",
+            b"2025/\n10/07 11:02:13 [error] 2310#2310: failure\n",
+            b"2025/10/07\n11:02:13 [error] 2310#2310: failure\n",
+            b"2025/10/07 11\n:02:13 [error] 2310#2310: failure\n",
+            b"2025/10/07 11:02:13\n[error] 2310#2310: failure\n",
+            b"2025/10/07 11:02:13 [\nerror] 2310#2310: failure\n",
+            b"2025/10/07 11:02:13 [error\n] 2310#2310: failure\n",
+            b"2025/10/07 11:02:13 [error]\n2310#2310: failure\n",
+            b"2025/10/07 11:02:13 [error] 2310\n#2310: failure\n",
+            b"2025/10/07 11:02:13 [error] 2310#\n2310: failure\n",
+            b"2025/10/07 11:02:13 [error] 2310#2310\n: failure\n",
+        ):
+            with self.subTest(data=data):
+                self.assertFalse(self._CheckRequiredFormat(data))
+
+        # Check that an empty line before the first log line is ignored.
+        result = self._CheckRequiredFormat(
+            b"\n2025/10/07 11:02:13 [error] 2310#2310: failure\n"
+        )
+        self.assertTrue(result)
+
         # Check non-matching format.
         result = self._CheckRequiredFormat(
             b"Jan 22 07:52:33 myhostname.myhost.com client[30840]: INFO No new "
@@ -205,6 +228,34 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 9)
         self.CheckEventData(event_data, {"recorded_time": "2025-10-06T09:31:13"})
 
+    def testProcessWithInvalidDate(self):
+        """Tests the Process function with an invalid date."""
+        plugin = nginx_error.NginxErrorLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = io.BytesIO(
+            b"2025/10/07 11:02:13 [error] 2310#2310: *4 first\n"
+            b"2025/02/30 11:02:13 [error] 2310#2310: *5 second\n"
+            b"#0 trace\n"
+            b"2025/10/07 11:02:15 [error] 2310#2310: *6 third\n"
+        )
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=file_object)
+
+        messages = [
+            event_data.message_body
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(messages, ["first", "third"])
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertIn("Unable to parse time elements", warning.message)
+
     def testProcessWithLineContinuation(self):
         """Tests the Process function on messages that contain newlines."""
         # A continuation line that contains a log line does not start a new record.
@@ -216,6 +267,17 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(
             messages,
             ["first #0 2025/10/07 11:02:12 [error] 2310#2310: *3 nested", "second"],
+        )
+
+        # A log line that is split over lines does not start a new record.
+        messages = self._ParseMessages(
+            b"2025/10/07 11:02:13 [error] 2310#2310: *4 first\n"
+            b"2025/10/07 11:02:13\n[error]\n2310#2310: failure\n"
+            b"2025/10/07 11:02:14 [error] 2310#2310: *\n5 second\n"
+        )
+        self.assertEqual(
+            messages,
+            ["first 2025/10/07 11:02:13 [error] 2310#2310: failure", "* 5 second"],
         )
 
         # Empty lines, an empty message and a last line without end of line.

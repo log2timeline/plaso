@@ -49,47 +49,59 @@ class NginxErrorLogTextPlugin(interface.TextPluginWithLineContinuation):
 
     ENCODING = "utf-8"
 
-    _INTEGER = pyparsing.Word(pyparsing.nums).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
+    # Note that the elements that follow the year only skip spaces, otherwise
+    # a log line can match across line ends.
+    _INTEGER = (
+        pyparsing.Word(pyparsing.nums)
+        .set_whitespace_chars(" ")
+        .set_parse_action(lambda tokens: int(tokens[0], 10))
     )
 
-    _TWO_DIGITS = pyparsing.Word(pyparsing.nums, exact=2).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
+    _TWO_DIGITS = (
+        pyparsing.Word(pyparsing.nums, exact=2)
+        .set_whitespace_chars(" ")
+        .set_parse_action(lambda tokens: int(tokens[0], 10))
     )
 
     _FOUR_DIGITS = pyparsing.Word(pyparsing.nums, exact=4).set_parse_action(
         lambda tokens: int(tokens[0], 10)
     )
 
+    _COLON = pyparsing.Suppress(":").set_whitespace_chars(" ")
+
+    _SLASH = pyparsing.Suppress("/").set_whitespace_chars(" ")
+
     # Date and time values are formatted as: 2025/10/06 09:15:02
     _DATE_TIME = pyparsing.Group(
         _FOUR_DIGITS
-        + pyparsing.Suppress("/")
+        + _SLASH
         + _TWO_DIGITS
-        + pyparsing.Suppress("/")
+        + _SLASH
         + _TWO_DIGITS
         + _TWO_DIGITS
-        + pyparsing.Suppress(":")
+        + _COLON
         + _TWO_DIGITS
-        + pyparsing.Suppress(":")
+        + _COLON
         + _TWO_DIGITS
     ).set_results_name("date_time")
 
     # The severity level is formatted as: [error]
     _LEVEL = (
-        pyparsing.Suppress("[")
+        pyparsing.Suppress("[").set_whitespace_chars(" ")
         + pyparsing.one_of(
             ["alert", "crit", "debug", "emerg", "error", "info", "notice", "warn"]
-        ).set_results_name("level")
-        + pyparsing.Suppress("]")
+        )
+        .set_whitespace_chars(" ")
+        .set_results_name("level")
+        + pyparsing.Suppress("]").set_whitespace_chars(" ")
     )
 
     # The process and thread identifiers are formatted as: 1022#1022:
     _PROCESS_AND_THREAD_IDENTIFIER = (
         _INTEGER.set_results_name("process_identifier")
-        + pyparsing.Suppress("#")
+        + pyparsing.Suppress("#").set_whitespace_chars(" ")
         + _INTEGER.set_results_name("thread_identifier")
-        + pyparsing.Suppress(":")
+        + _COLON
     )
 
     # The connection serial number is formatted as: *7
