@@ -446,6 +446,44 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertIsNotNone(mapped_message)
 
+    def testGetParameterStringWithCachesProfiler(self):
+        """Tests the GetParameterString function with a caches profiler."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        profiling_configuration = configurations.ProfilingConfiguration()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            profiling_configuration.directory = temp_directory
+
+            caches_profiler = profilers.CachesProfiler("test", profiling_configuration)
+            caches_profiler.Start()
+
+            test_helper = winevt_rc.WinevtResourcesHelper(
+                None,
+                shared_test_lib.TEST_DATA_PATH,
+                0x00000409,
+                caches_profiler=caches_profiler,
+            )
+            for message_identifier in (0x00001712, 0xFFFFFFFF) * 3:
+                test_helper.GetParameterString(
+                    "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+                    "Microsoft-Windows-Dhcp-Client",
+                    message_identifier,
+                )
+
+            caches_profiler.Stop()
+
+            sample_file_path = os.path.join(temp_directory, "caches-test.csv.gz")
+            with gzip.open(sample_file_path, "rt", encoding="utf-8") as file_object:
+                lines = file_object.read().splitlines()
+
+        samples = [line.split("\t")[1:] for line in lines[1:]]
+        self.assertEqual(
+            samples,
+            [["winevt_message_strings", "4", "2"]],
+        )
+
     def testCacheEvictionAndVersionLookup(self):
         """Tests cache eviction, event_version keys, and log_source lookup."""
         test_helper = TestWinevtResourcesHelper(None, None, 0x0409)
