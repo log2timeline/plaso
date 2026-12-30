@@ -61,8 +61,9 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         Args:
           encoded_key (int|str): hexadecimal representation of the encoded key or
               an integer to test an unsupported key.
-          encoded_value (int|str): identifier of an external file or
-              the hexadecimal representation of the encoded value.
+          encoded_value (float|int|str): identifier of an external file,
+              the hexadecimal representation of the encoded value or
+              a floating-point number to test an unsupported value.
 
         Returns:
           FakeStorageWriter: storage writer.
@@ -201,6 +202,53 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
         for pairs in ([(0xFFFF0007, 20), end_of_keys], nested_arrays):
             encoded_value = bytes.fromhex(self._CreateEncodedValue(*pairs))
             with self.assertRaises(errors.ParseError):
+                plugin._DecodeJavaScriptValue(TestDecoder, encoded_value, [])
+
+    def testDecodeWithUncompressedSize(self):
+        """Tests the uncompressed size of a value that is supported."""
+
+        class TestDecoder(firefox_indexeddb.FirefoxStructuredCloneDecoder):
+            """Structured clone decoder with a smaller maximum for testing."""
+
+            _MAXIMUM_UNCOMPRESSED_SIZE = 32
+
+        plugin = firefox_indexeddb.FirefoxIndexedDBPlugin()
+
+        frame_header = b"\xff\x06\x00\x00sNaPpY"
+
+        for number_of_values, expected_value in ((1, "[null]"), (2, None)):
+            # A Set of null values, which is 32 bytes with 1 value and 40 with 2.
+            pairs = [(0xFFFF0012, 0), *([(0xFFFF0000, 0)] * number_of_values)]
+            pairs.append((0xFFFF0013, 0))
+            compressed_data = bytes.fromhex(self._CreateEncodedValue(*pairs))
+
+            # The same value in the framed format, as a compressed block of the header
+            # and an uncompressed block of the Set.
+            framed_data = [frame_header]
+            for block_type, block_data in (
+                (0, bytes.fromhex(self._CreateEncodedValue())),
+                (1, compressed_data[14:]),
+            ):
+                block_header = struct.pack(
+                    "<I", (len(block_data) + 4) << 8 | block_type
+                )
+                framed_data.extend([block_header, bytes(4), block_data])
+
+            for encoded_value in (compressed_data, b"".join(framed_data)):
+                if expected_value:
+                    value = plugin._DecodeJavaScriptValue(
+                        TestDecoder, encoded_value, []
+                    )
+                    self.assertEqual(value, expected_value)
+                else:
+                    with self.assertRaisesRegex(errors.ParseError, "Uncompressed size"):
+                        plugin._DecodeJavaScriptValue(TestDecoder, encoded_value, [])
+
+        # Data without a complete uncompressed size.
+        for encoded_value in (b"", b"\x80", b"\xff" * 6, frame_header + bytes(4)):
+            with self.assertRaisesRegex(
+                errors.ParseError, "Unsupported uncompressed size"
+            ):
                 plugin._DecodeJavaScriptValue(TestDecoder, encoded_value, [])
 
     def testFormatJavaScriptValueWithDates(self):
@@ -403,6 +451,8 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
                 '[[["\xe9", 1], 2], 3]',
             ),
             ("f08062000010bff0", '[[[["a"], 1]]]'),
+            # Nested arrays up to the maximum recursion depth.
+            ("8000" + "f0" * 21, '["", ' + "[" * 32 + "..." + "]" * 33),
         ):
             encoded_value = self._CreateEncodedValue((0xFFFF0000, 0))
             storage_writer = self._ParseRecordRow(encoded_key, encoded_value)
@@ -629,6 +679,8 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
             ("05", 1, "0x05"),
             ("7005", 1, "0x7005"),
             ("8062000501", 1, "0x8062000501"),
+            # Nested arrays that exceed the maximum recursion depth.
+            ("d000" + "f0" * 21, 1, "0xd000" + "f0" * 21),
         ):
             storage_writer = self._ParseRecordRow(encoded_key, encoded_value)
 
@@ -647,6 +699,29 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
                     "event_data", 0
                 )
                 self.CheckEventData(event_data, {"key": expected_key, "value": "1"})
+
+    def testParseRecordRowWithUnsupportedValueType(self):
+        """Tests the ParseRecordRow function with a value that is not binary data."""
+        storage_writer = self._ParseRecordRow("306c33", 1.5)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "is_external_value": False,
+            "key": '"k2"',
+            "value": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testParseRecordRowWithUnsupportedValues(self):
         """Tests the ParseRecordRow function with values that are not supported."""
@@ -724,6 +799,8 @@ class FirefoxIndexedDBPluginTest(test_lib.SQLitePluginTestCase):
                 (0x40080000, 0x0),
                 (0x40100000, 0x0),
             ],
+            # A FileList with a Blob instead of a File.
+            [(0xFFFF8003, 1), (0xFFFF8001, 0), (0, 3), (0, 0)],
             # A number followed by other data.
             [(0xFFFF0003, 0x1), (0xFFFF0003, 0x2)],
         ):

@@ -234,6 +234,10 @@ if dfindexeddb_gecko:
         # Maximum number of array elements without a value in a serialized value.
         _MAXIMUM_NUMBER_OF_EMPTY_ELEMENTS = 100000
 
+        # Maximum size of a serialized value after decompression. By default Firefox
+        # stores a value of more than 1 MiB in an external file.
+        _MAXIMUM_UNCOMPRESSED_SIZE = 16 * 1024 * 1024
+
         # Minimum size of an array element, which consists of an index and a value.
         _MINIMUM_ELEMENT_SIZE = 16
 
@@ -461,6 +465,27 @@ if dfindexeddb_gecko:
             self._ReadPadding()
             return encoded_string.decode("utf-16-le")
 
+        @classmethod
+        def _GetUncompressedSize(cls, compressed_data):
+            """Retrieves the uncompressed size from the start of Snappy data.
+
+            Args:
+              compressed_data (bytes): Snappy compressed data.
+
+            Returns:
+              int: uncompressed size.
+
+            Raises:
+              ParserError: if the uncompressed size is missing or incomplete.
+            """
+            uncompressed_size = 0
+            for index, value in enumerate(compressed_data[:5]):
+                uncompressed_size |= (value & 0x7F) << (7 * index)
+                if not value & 0x80:
+                    return uncompressed_size
+
+            raise dfindexeddb_errors.ParserError("Unsupported uncompressed size")
+
         def _ReadBlobString(self):
             """Reads a string of a Blob or File.
 
@@ -540,6 +565,47 @@ if dfindexeddb_gecko:
 
             return value
 
+        @classmethod
+        def FromBytes(cls, raw_data, base_offset=0):
+            """Decodes a Snappy compressed serialized JavaScript value.
+
+            Args:
+              raw_data (bytes): compressed data.
+              base_offset (Optional[int]): base offset.
+
+            Returns:
+              object: decoded JavaScript value.
+
+            Raises:
+              ParserError: if the value cannot be decoded.
+            """
+            frame_header = dfindexeddb_definitions.FRAME_HEADER
+            if not raw_data.startswith(frame_header):
+                uncompressed_size = cls._GetUncompressedSize(raw_data)
+            else:
+                uncompressed_size = 0
+                data_offset = len(frame_header)
+                while data_offset < len(raw_data):
+                    # The block size includes the checksum of 4 bytes.
+                    block_size = int.from_bytes(
+                        raw_data[data_offset + 1 : data_offset + 4], "little"
+                    )
+                    end_offset = data_offset + 4 + block_size
+                    block_data = raw_data[data_offset + 8 : end_offset]
+                    if raw_data[data_offset]:
+                        uncompressed_size += len(block_data)
+                    else:
+                        uncompressed_size += cls._GetUncompressedSize(block_data)
+
+                    data_offset = end_offset
+
+            if uncompressed_size > cls._MAXIMUM_UNCOMPRESSED_SIZE:
+                raise dfindexeddb_errors.ParserError(
+                    "Uncompressed size exceeds the supported maximum"
+                )
+
+            return super().FromBytes(raw_data, base_offset=base_offset)
+
 else:
     FirefoxKeyDecoder = None
     FirefoxStructuredCloneDecoder = None
@@ -553,7 +619,7 @@ class FirefoxIndexedDBRecordEventData(events.EventData):
       is_external_value (bool): True if the value of the record is stored in
           an external file instead of in the database.
       javascript_dates (list[dfdatetime.DateTimeValues]): dates and times of
-          the JavaScript Date objects stored in the value of the record.
+          the JavaScript Date objects stored in the key or value of the record.
       key (str): key of the record or the hexadecimal representation of
           the encoded key, such as "0x20c33eb208c2dc", if it cannot be decoded.
       object_store_name (str): name of the object store that contains the
