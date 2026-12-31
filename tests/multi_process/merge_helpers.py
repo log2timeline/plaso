@@ -30,16 +30,22 @@ class _FakeTaskStorageReader:
         """Marks the storage reader as closed."""
         self.closed = True
 
-    def GetAttributeContainers(self, container_type):
-        """Yields containers of the requested type.
+    def GetAttributeContainersWithStoredData(self, container_type):
+        """Yields containers of the requested type and their stored data.
 
         Args:
           container_type (str): attribute container type.
 
         Yields:
-          AttributeContainer: attribute container.
+          tuple[AttributeContainer, object]: attribute container and None, since
+              no stored data is available.
         """
-        yield from self._containers_by_type.get(container_type, [])
+        for container in self._containers_by_type.get(container_type, []):
+            yield container, None
+
+    def GetCompressionFormat(self):
+        """Returns None, since no stored data is available."""
+        return
 
 
 class TaskMergeHelpersTest(shared_test_lib.BaseTestCase):

@@ -10,6 +10,7 @@ import time
 import traceback
 import types
 import unittest
+import zlib
 
 from acstore.containers import interface as containers_interface
 from dfvfs.helpers import file_system_searcher
@@ -24,6 +25,7 @@ from plaso.containers import sessions
 from plaso.containers import tasks
 from plaso.containers import warnings
 from plaso.engine import configurations
+from plaso.engine import timeliner
 from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.lib import loggers
@@ -247,6 +249,38 @@ class TestExtractionMultiProcessEngineWithDataSizeLimit(
     """Multi-process extraction engine with a small task data size limit."""
 
     _MAXIMUM_TASK_DATA_SIZE = 1
+
+
+class TestSQLiteStorageWriter(sqlite_writer.SQLiteStorageWriter):
+    """SQLite-based storage writer that records the stored data it is passed.
+
+    Attributes:
+      stored_data_calls (list[tuple[str, object, str]]): container type, stored
+          data and compression format per added attribute container.
+    """
+
+    def __init__(self):
+        """Initializes a test storage writer."""
+        super().__init__()
+        self.stored_data_calls = []
+
+    def AddAttributeContainerWithStoredData(
+        self, container, stored_data, compression_format
+    ):
+        """Adds an attribute container with the data as stored in another store.
+
+        Args:
+          container (AttributeContainer): attribute container.
+          stored_data (object): data of the attribute container as stored in
+              another store or None if not available.
+          compression_format (str): compression format of the stored data.
+        """
+        self.stored_data_calls.append(
+            (container.CONTAINER_TYPE, stored_data, compression_format)
+        )
+        super().AddAttributeContainerWithStoredData(
+            container, stored_data, compression_format
+        )
 
 
 class EventSourceHeapTest(shared_test_lib.BaseTestCase):
@@ -918,6 +952,117 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
             finally:
                 storage_writer.Close()
+
+    def testInternalMergeAttributeContainersWithStoredData(self):
+        """Tests the _MergeAttributeContainers function with stored event data."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+        task = tasks.Task(session_identifier=session.identifier)
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            task_storage_path = os.path.join(temp_directory, "task.plaso")
+            task_storage_writer = (
+                storage_factory.StorageFactory.CreateTaskStorageWriter(
+                    definitions.STORAGE_FORMAT_SQLITE
+                )
+            )
+            task_storage_writer.Open(path=task_storage_path)
+
+            try:
+                event_data_stream = events.EventDataStream()
+                event_data_stream.md5_hash = "task"
+                task_storage_writer.AddAttributeContainer(event_data_stream)
+
+                event_data = events.EventData(data_type="test:event")
+                event_data.SetEventDataStreamIdentifier(
+                    event_data_stream.GetIdentifier()
+                )
+                task_storage_writer.AddAttributeContainer(event_data)
+
+            finally:
+                task_storage_writer.Close()
+
+            # Use another compression level so that serializing the event data
+            # again results in different stored data.
+            connection = sqlite3.connect(task_storage_path)
+            try:
+                row = connection.execute("SELECT _data FROM event_data").fetchone()
+                connection.execute(
+                    "UPDATE event_data SET _data = ?",
+                    (zlib.compress(zlib.decompress(row[0]), 0),),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            storage_path = os.path.join(temp_directory, "storage.plaso")
+            storage_writer = TestSQLiteStorageWriter()
+            storage_writer.Open(path=storage_path)
+
+            try:
+                # Add an event data stream to the session store so that the
+                # identifier of the merged event data stream differs from that in
+                # the task store.
+                storage_writer.AddAttributeContainer(events.EventDataStream())
+
+                task_storage_reader = (
+                    storage_factory.StorageFactory.CreateTaskStorageReader(
+                        definitions.STORAGE_FORMAT_SQLITE, task, task_storage_path
+                    )
+                )
+                merge_helper = merge_helpers.ExtractionTaskMergeHelper(
+                    task_storage_reader, task.identifier
+                )
+
+                try:
+                    _, task_stored_data = next(
+                        task_storage_reader.GetAttributeContainersWithStoredData(
+                            "event_data"
+                        )
+                    )
+                    self.assertIsNotNone(task_stored_data)
+
+                    test_engine._MergeAttributeContainers(storage_writer, merge_helper)
+                finally:
+                    merge_helper.Close()
+
+            finally:
+                storage_writer.Close()
+
+            self.assertEqual(
+                storage_writer.stored_data_calls,
+                [("event_data", task_stored_data, definitions.COMPRESSION_FORMAT_ZLIB)],
+            )
+
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                storage_path
+            )
+
+            try:
+                containers = list(
+                    storage_reader.GetAttributeContainersWithStoredData("event_data")
+                )
+                self.assertEqual(len(containers), 1)
+
+                event_data, stored_data = containers[0]
+                self.assertEqual(event_data.data_type, "test:event")
+                self.assertEqual(stored_data, task_stored_data)
+
+                identifier = event_data.GetEventDataStreamIdentifier()
+                self.assertEqual(identifier.CopyToString(), "event_data_stream.2")
+
+                event_data_stream = storage_reader.GetAttributeContainerByIdentifier(
+                    "event_data_stream", identifier
+                )
+                self.assertEqual(event_data_stream.md5_hash, "task")
+
+            finally:
+                storage_reader.Close()
 
     def _MergeTaskStorageWithInvalidTaskStorage(self, task_storage_data):
         """Merges an invalid task storage with the _MergeTaskStorage function.
@@ -2501,9 +2646,13 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         class _FailingTaskStorageReader:
             """Task storage reader stub that raises OSError during iteration."""
 
-            def GetAttributeContainers(self, unused_container_type):
+            def GetAttributeContainersWithStoredData(self, unused_container_type):
                 """Raises OSError to simulate a corrupt task row."""
                 raise OSError("corrupt task row")
+
+            def GetCompressionFormat(self):
+                """Returns None, since no stored data is available."""
+                return
 
             def Close(self):
                 """No-op close."""
