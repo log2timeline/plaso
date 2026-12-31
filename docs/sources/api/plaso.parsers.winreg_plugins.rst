@@ -156,6 +156,14 @@ plaso.parsers.winreg\_plugins.programscache module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.winreg\_plugins.putty module
+------------------------------------------
+
+.. automodule:: plaso.parsers.winreg_plugins.putty
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.winreg\_plugins.run module
 ----------------------------------------
 
