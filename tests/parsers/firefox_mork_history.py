@@ -18,7 +18,7 @@ class SearchCountingString(str):
         super().__init__()
         self.number_of_searches = collections.Counter()
 
-    def find(self, sub, start=None, end=None, /):
+    def find(self, sub, start=None, end=None):
         """Finds a substring.
 
         Args:
