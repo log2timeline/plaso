@@ -23,6 +23,7 @@ class TestPstealTool:
       extract_events_calls (int): number of calls to ExtractEventsFromSources.
       extract_events_exception (Optional[BaseException]): exception raised by
           ExtractEventsFromSources.
+      list_analysis_plugins (bool): True if analysis plugins should be listed.
       list_archive_types (bool): True if archive types should be listed.
       list_hashers (bool): True if hashers should be listed.
       list_language_tags (bool): True if language tags should be listed.
@@ -50,6 +51,7 @@ class TestPstealTool:
         self.dependencies_check = False
         self.extract_events_calls = 0
         self.extract_events_exception = None
+        self.list_analysis_plugins = False
         self.list_archive_types = False
         self.list_hashers = False
         self.list_language_tags = False
@@ -86,6 +88,10 @@ class TestPstealTool:
           str: version information string.
         """
         return self.version_information
+
+    def ListAnalysisPlugins(self):
+        """Records a call to ListAnalysisPlugins."""
+        self.called_list_methods.append("ListAnalysisPlugins")
 
     def ListArchiveTypes(self):
         """Records a call to ListArchiveTypes."""
@@ -218,6 +224,7 @@ class PstealScriptTest(shared_test_lib.BaseTestCase):
     def testMainListOptions(self):
         """Tests Main with each list option enabled."""
         list_options = [
+            ("list_analysis_plugins", "ListAnalysisPlugins"),
             ("list_archive_types", "ListArchiveTypes"),
             ("list_hashers", "ListHashers"),
             ("list_language_tags", "ListLanguageTags"),

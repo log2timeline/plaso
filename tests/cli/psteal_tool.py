@@ -53,6 +53,14 @@ class _FailingReader:
         if self._fail_close:
             raise OSError("reader close failed")
 
+    def GetNumberOfAttributeContainers(self, unused_container_type):
+        """Retrieves the number of a specific type of attribute containers.
+
+        Returns:
+          int: number of attribute containers, which is always 0.
+        """
+        return 0
+
 
 class _InterruptingOutputEngine:
     """Output engine whose ExportEvents method raises KeyboardInterrupt."""
@@ -90,6 +98,20 @@ class TestPstealTool(psteal_tool.PstealTool):
         self.wait_user_warning_calls += 1
 
 
+class _WithoutAnalysisPstealTool(psteal_tool.PstealTool):
+    """Psteal tool that does not analyze events."""
+
+    def _AnalyzeEvents(self, session, configuration, status_update_callback=None):
+        """Analyzes events in a Plaso storage.
+
+        Args:
+          session (Session): session in which the events are analyzed.
+          configuration (ProcessingConfiguration): processing configuration.
+          status_update_callback (Optional[function]): callback function for status
+              updates.
+        """
+
+
 class PstealToolTest(test_lib.CLIToolTestCase):
     """Tests for the psteal CLI tool."""
 
@@ -111,6 +133,54 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         self.assertEqual(output[:3], expected_output[:3])
         self.assertTrue(output[3].startswith("Processing time\t\t: "))
         self.assertEqual(output[4:], expected_output[4:])
+
+    def _ProcessStorageWithTagging(self, output_format):
+        """Processes a storage file with the tagging analysis plugin.
+
+        Args:
+          output_format (str): output format.
+
+        Returns:
+          tuple[str, list[str]]: tool output and lines of the output file, which
+              is empty if no output file was created.
+        """
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.analysis_plugins = "tagging"
+        options.artifact_definitions_path = test_artifacts_path
+        options.output_format = output_format
+        options.source = "unused_source"
+        options.status_view_interval = 0.5
+        options.status_view_mode = "none"
+
+        output_lines = []
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+            options.tagging_file = os.path.join(temp_directory, "tagging.txt")
+            options.write = os.path.join(temp_directory, "output.txt")
+
+            shutil.copyfile(test_file_path, options.storage_file)
+
+            with open(options.tagging_file, "wt", encoding="utf-8") as file_object:
+                file_object.write("cron_task\n  data_type is 'syslog:cron:task_run'\n")
+
+            test_tool.ParseOptions(options)
+            test_tool.ProcessStorage()
+
+            if os.path.exists(options.write):
+                with open(options.write, "rt", encoding="utf-8") as file_object:
+                    output_lines = file_object.read().splitlines()
+
+        return output_writer.ReadOutput(), output_lines
 
     def testFailWhenOutputAlreadyExists(self):
         """Test to make sure the tool raises when the output file already exists."""
@@ -185,6 +255,44 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
             with self.assertRaises(errors.BadConfigOption):
                 test_tool.ParseOptions(options)
+
+        # Test when the analysis plugins should be listed.
+        options = test_lib.TestOptions()
+        options.analysis_plugins = "list"
+
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        test_tool.ParseOptions(options)
+        self.assertTrue(test_tool.list_analysis_plugins)
+
+        # Test when a non-existent analysis plugin is specified.
+        options = test_lib.TestOptions()
+        options.analysis_plugins = "bogus"
+        options.source = test_file_path
+
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        expected_error = "Non-existent analysis plugins specified: bogus"
+        with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
+            test_tool.ParseOptions(options)
+
+        # Test when the analysis plugin options are invalid.
+        options = test_lib.TestOptions()
+        options.analysis_plugins = "tagging"
+        options.artifact_definitions_path = test_artifacts_path
+        options.source = test_file_path
+        options.status_view_interval = 0.5
+        options.status_view_mode = "none"
+
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.log_file = os.path.join(temp_directory, "output.log")
+            options.write = os.path.join(temp_directory, "dynamic.out")
+
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ParseOptions(options)
+
+            self.assertFalse(os.path.exists(options.write))
 
     def testParseOptionsWithOpenSearchOutput(self):
         """Tests the ParseOptions function with the OpenSearch output format.
@@ -308,6 +416,12 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         )
         self.assertEqual(len(test_tool.print_user_warning_calls), 1)
         self.assertEqual(test_tool.wait_user_warning_calls, 1)
+
+        # Test ParseArguments with the analysis plugins list option.
+        test_tool = psteal_tool.PstealTool(output_writer=output_writer)
+        result = test_tool.ParseArguments(["--analysis", "list"])
+        self.assertTrue(result)
+        self.assertTrue(test_tool.list_analysis_plugins)
 
         # Test list_output_modules early return.
         test_tool = psteal_tool.PstealTool(output_writer=output_writer)
@@ -701,6 +815,47 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
         output = output_writer.ReadOutput()
         self.assertIn("Processing completed.", output)
+
+    def testProcessStorageWithAnalysisPlugins(self):
+        """Test the ProcessStorage function with analysis plugins."""
+        output, _ = self._ProcessStorageWithTagging("null")
+        self.assertIn("Processing completed.", output)
+        self.assertIn("Analysis report: tagging", output)
+
+        # Test that the tags are part of the output.
+        output, output_lines = self._ProcessStorageWithTagging("dynamic")
+        self.assertIn("Processing completed.", output)
+        self.assertIn("Analysis report: tagging", output)
+
+        tagged_lines = [line for line in output_lines if line.endswith(",cron_task")]
+        self.assertEqual(len(tagged_lines), 3)
+        for line in tagged_lines:
+            self.assertIn("Cron ran: ", line)
+
+    def testProcessStorageWithMissingStorageFileAfterAnalysis(self):
+        """Tests ProcessStorage if the storage file cannot be read after analysis."""
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = _WithoutAnalysisPstealTool(output_writer=output_writer)
+        test_tool._analysis_plugins = {"tagging": None}
+        test_tool._output_format = "null"
+        test_tool._status_view_mode = "none"
+        test_tool._storage_file_path = "storage.plaso"
+
+        readers = iter([_FailingReader(fail_close=False), None])
+
+        original_factory = (
+            psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile
+        )
+        psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
+            staticmethod(lambda unused_path: next(readers))
+        )
+        try:
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool.ProcessStorage()
+        finally:
+            psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
+                original_factory
+            )
 
     def testProcessStorageUnsupportedAndQuiet(self):
         """Tests ProcessStorage with unsupported format and quiet mode."""
