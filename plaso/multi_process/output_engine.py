@@ -719,6 +719,9 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
 
             self._StartProfiling(self._processing_configuration.profiling)
 
+            if self._caches_profiler:
+                self._output_mediator.SetCachesProfiler(self._caches_profiler)
+
             self._ExportEvents(
                 storage_reader,
                 output_module,
@@ -735,6 +738,10 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()
+
+            if self._caches_profiler:
+                self._output_mediator.SetCachesProfiler(None)
+
             self._StopProfiling()
             if completed:
                 self._output_mediator.Close()

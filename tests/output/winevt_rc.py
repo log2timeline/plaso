@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows Event Log resources database reader."""
 
+import gzip
 import os
 import sqlite3
 import unittest
@@ -8,10 +9,18 @@ import unittest
 from acstore.containers import interface as containers_interface
 
 from plaso.containers import artifacts
+from plaso.engine import configurations
+from plaso.engine import profilers
 from plaso.output import winevt_rc
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
+
+
+class TestWinevtResourcesHelper(winevt_rc.WinevtResourcesHelper):
+    """Windows EventLog resources helper with a small cache for testing."""
+
+    _MAXIMUM_CACHED_MESSAGE_STRINGS = 2
 
 
 class _FakeStorageReader:
@@ -143,6 +152,116 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
+    _PROVIDER_IDENTIFIER = "{15a7a4f8-0072-4eab-abad-f98a4d666aed}"
+
+    _LOG_SOURCE = "Microsoft-Windows-Dhcp-Client"
+
+    def testCacheMessageString(self):
+        """Tests the _CacheMessageString function."""
+        test_helper = TestWinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+
+        test_helper._CacheMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None, "test"
+        )
+        self.assertEqual(
+            list(test_helper._message_string_cache.keys()),
+            [
+                ("message", self._LOG_SOURCE, 1, None),
+                ("message", self._PROVIDER_IDENTIFIER, 1, None),
+            ],
+        )
+
+        # Test that an empty message string is not cached.
+        test_helper._CacheMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 2, None, ""
+        )
+        self.assertEqual(len(test_helper._message_string_cache), 2)
+
+        # Test that the least recently used lookup is removed.
+        test_helper._CacheMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 3, None, None
+        )
+        self.assertEqual(
+            list(test_helper._message_string_cache.keys()),
+            [
+                ("message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 3, None),
+                ("message", self._LOG_SOURCE, 1, None),
+            ],
+        )
+
+    def testGetCachedMessageString(self):
+        """Tests the _GetCachedMessageString function."""
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (False, None))
+
+        test_helper._CacheMessageString(
+            "message", self._PROVIDER_IDENTIFIER, None, 1, None, "test"
+        )
+        test_helper._CacheMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 2, None, None
+        )
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (True, "test"))
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 2, None
+        )
+        self.assertEqual(lookup_result, (True, None))
+
+        # Test that a message string is specific to the lookup type.
+        lookup_result = test_helper._GetCachedMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (False, None))
+
+        test_helper._CacheMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, None, 1, None, "parameter"
+        )
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (True, "parameter"))
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 1, None
+        )
+        self.assertEqual(lookup_result, (True, "test"))
+
+        # Test that a lookup without a message string is specific to the lookup
+        # type and the combination of provider identifier and log source.
+        lookup_result = test_helper._GetCachedMessageString(
+            "parameter", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 2, None
+        )
+        self.assertEqual(lookup_result, (False, None))
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, None, 2, None
+        )
+        self.assertEqual(lookup_result, (False, None))
+
+        # Test that a lookup without a message string does not shadow a message
+        # string cached for the provider identifier or log source.
+        test_helper._CacheMessageString(
+            "message", self._PROVIDER_IDENTIFIER, None, 2, None, "test"
+        )
+
+        lookup_result = test_helper._GetCachedMessageString(
+            "message", self._PROVIDER_IDENTIFIER, self._LOG_SOURCE, 2, None
+        )
+        self.assertEqual(lookup_result, (True, "test"))
+
     def testGetWinevtRcDatabaseMessageString(self):
         """Tests the _GetWinevtRcDatabaseMessageString function."""
         database_path = self._GetTestFilePath(["winevt-rc.db"])
@@ -195,7 +314,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             None,
         )
         self.assertIsNotNone(message_string)
-        self.assertEqual(len(test_helper._missing_message_strings_cache), 0)
+        self.assertEqual(len(test_helper._message_string_cache), 2)
 
         # Test that a lookup without a message string is cached.
         for _ in range(2):
@@ -207,7 +326,56 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             )
             self.assertIsNone(message_string)
 
-        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+        self.assertEqual(len(test_helper._message_string_cache), 3)
+        self.assertIn(
+            (
+                "message",
+                "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+                "Microsoft-Windows-Dhcp-Client",
+                0xFFFFFFFF,
+                None,
+            ),
+            test_helper._message_string_cache,
+        )
+
+    def testGetMessageStringWithCachesProfiler(self):
+        """Tests the GetMessageString function with a caches profiler."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        profiling_configuration = configurations.ProfilingConfiguration()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            profiling_configuration.directory = temp_directory
+
+            caches_profiler = profilers.CachesProfiler("test", profiling_configuration)
+            caches_profiler.Start()
+
+            test_helper = winevt_rc.WinevtResourcesHelper(
+                None,
+                shared_test_lib.TEST_DATA_PATH,
+                0x00000409,
+                caches_profiler=caches_profiler,
+            )
+            for message_identifier in (0xB00003ED, 0xB00003ED, 0xFFFFFFFF, 0xFFFFFFFF):
+                test_helper.GetMessageString(
+                    "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+                    "Microsoft-Windows-Dhcp-Client",
+                    message_identifier,
+                    None,
+                )
+
+            caches_profiler.Stop()
+
+            sample_file_path = os.path.join(temp_directory, "caches-test.csv.gz")
+            with gzip.open(sample_file_path, "rt", encoding="utf-8") as file_object:
+                lines = file_object.read().splitlines()
+
+        samples = [line.split("\t")[1:] for line in lines[1:]]
+        self.assertEqual(
+            samples,
+            [["winevt_message_strings", "2", "2"]],
+        )
 
     def testGetParameterString(self):
         """Tests the GetParameterString function."""
@@ -223,7 +391,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             0x00001712,
         )
         self.assertEqual(message_string, "No network adapters are available.")
-        self.assertEqual(len(test_helper._missing_message_strings_cache), 0)
+        self.assertEqual(len(test_helper._message_string_cache), 2)
 
         # Test that a lookup without a parameter string is cached.
         for _ in range(2):
@@ -234,7 +402,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             )
             self.assertIsNone(message_string)
 
-        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+        self.assertEqual(len(test_helper._message_string_cache), 3)
 
         # Test that a missing parameter string does not affect a message string
         # lookup with the same identifier.
@@ -244,7 +412,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             0xFFFFFFFF,
             None,
         )
-        self.assertEqual(len(test_helper._missing_message_strings_cache), 2)
+        self.assertEqual(len(test_helper._message_string_cache), 4)
 
         # Test cached message and parameter string retrieval.
         cached_message = test_helper.GetMessageString(
@@ -278,35 +446,79 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertIsNotNone(mapped_message)
 
+    def testGetParameterStringWithCachesProfiler(self):
+        """Tests the GetParameterString function with a caches profiler."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        profiling_configuration = configurations.ProfilingConfiguration()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            profiling_configuration.directory = temp_directory
+
+            caches_profiler = profilers.CachesProfiler("test", profiling_configuration)
+            caches_profiler.Start()
+
+            test_helper = winevt_rc.WinevtResourcesHelper(
+                None,
+                shared_test_lib.TEST_DATA_PATH,
+                0x00000409,
+                caches_profiler=caches_profiler,
+            )
+            for message_identifier in (0x00001712, 0xFFFFFFFF) * 3:
+                test_helper.GetParameterString(
+                    "{15a7a4f8-0072-4eab-abad-f98a4d666aed}",
+                    "Microsoft-Windows-Dhcp-Client",
+                    message_identifier,
+                )
+
+            caches_profiler.Stop()
+
+            sample_file_path = os.path.join(temp_directory, "caches-test.csv.gz")
+            with gzip.open(sample_file_path, "rt", encoding="utf-8") as file_object:
+                lines = file_object.read().splitlines()
+
+        samples = [line.split("\t")[1:] for line in lines[1:]]
+        self.assertEqual(
+            samples,
+            [["winevt_message_strings", "4", "2"]],
+        )
+
     def testCacheEvictionAndVersionLookup(self):
         """Tests cache eviction, event_version keys, and log_source lookup."""
-
-        class _SmallCacheWinevtResourcesHelper(winevt_rc.WinevtResourcesHelper):
-            """Windows EventLog resources helper with small cache limits."""
-
-            _MAXIMUM_CACHED_MESSAGE_STRINGS = 2
-            _MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS = 1
-
-        test_helper = _SmallCacheWinevtResourcesHelper(None, None, 0x0409)
-        test_helper._CacheMessageString("{guid1}", "Source1", 1, 2, "msg1")
-        test_helper._CacheMessageString("{guid2}", "Source2", 3, 4, "msg2")
+        test_helper = TestWinevtResourcesHelper(None, None, 0x0409)
+        test_helper._CacheMessageString("message", "{guid1}", "Source1", 1, 2, "msg1")
+        test_helper._CacheMessageString("message", "{guid2}", "Source2", 3, 4, "msg2")
 
         self.assertEqual(len(test_helper._message_string_cache), 2)
-        self.assertIsNone(test_helper._GetCachedMessageString("{guid1}", None, 1, 2))
+        self.assertEqual(
+            test_helper._GetCachedMessageString("message", "{guid1}", None, 1, 2),
+            (False, None),
+        )
 
         # Lookup via provider_identifier with event_version.
         self.assertEqual(
-            test_helper._GetCachedMessageString("{guid2}", None, 3, 4), "msg2"
+            test_helper._GetCachedMessageString("message", "{guid2}", None, 3, 4),
+            (True, "msg2"),
         )
         # Lookup via log_source with event_version.
         self.assertEqual(
-            test_helper._GetCachedMessageString(None, "Source2", 3, 4), "msg2"
+            test_helper._GetCachedMessageString("message", None, "Source2", 3, 4),
+            (True, "msg2"),
+        )
+        # Lookup with another event_version.
+        self.assertEqual(
+            test_helper._GetCachedMessageString("message", "{guid2}", "Source2", 3, 5),
+            (False, None),
         )
 
-        # Missing strings cache clears at limit.
-        test_helper._CacheMissingMessageString(("message", "{g1}", "s1", 1, None))
-        test_helper._CacheMissingMessageString(("message", "{g2}", "s2", 2, None))
-        self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
+        # Lookups without a message string count towards the same limit.
+        test_helper._CacheMessageString("message", "{g1}", "s1", 1, None, None)
+        test_helper._CacheMessageString("message", "{g2}", "s2", 2, None, None)
+        self.assertEqual(
+            list(test_helper._message_string_cache.keys()),
+            [("message", "{g2}", "s2", 2, None), ("message", "{g1}", "s1", 1, None)],
+        )
 
     def testWinevtRcDatabaseErrorPaths(self):
         """Tests database reader error paths and missing provider/files."""

@@ -205,6 +205,43 @@ class TestOutputModule(output_interface.OutputModule):
         return
 
 
+class ErrorOutputModule(TestOutputModule):
+    """Output module for testing that fails to write a MACB group.
+
+    Attributes:
+      caches_profiler (CachesProfiler): caches profiler of the output mediator when
+          the MACB group is written.
+      output_mediator (OutputMediator): output mediator.
+    """
+
+    # pylint: disable=protected-access
+
+    NAME = "psort_error_test"
+
+    def __init__(self):
+        """Initializes an output module."""
+        super().__init__()
+        self.caches_profiler = None
+        self.output_mediator = None
+
+    def WriteFieldValuesOfMACBGroup(self, output_mediator_object, macb_group):
+        """Writes field values of a MACB group to the output.
+
+        Args:
+          output_mediator_object (OutputMediator): mediates interactions between
+              output modules and other components, such as storage and dfVFS.
+          macb_group (list[dict[str, str]]): group of output field values per name
+              with identical timestamps, attributes and values.
+
+        Raises:
+          OSError: always.
+        """
+        self.caches_profiler = output_mediator_object._caches_profiler
+        self.output_mediator = output_mediator_object
+
+        raise OSError("Unable to write MACB group.")
+
+
 class TestOutputEngine(output_engine.OutputAndFormattingMultiProcessEngine):
     """Output engine for testing with a small event data prefetch size."""
 
@@ -800,6 +837,32 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             ]
         )
         self.assertEqual(lines[14], expected_line)
+
+    def testExportEventsWithCachesProfilerOnError(self):
+        """Tests the ExportEvents function with a caches profiler on error."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            test_file_path
+        )
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.data_location = shared_test_lib.DATA_PATH
+            configuration.preferred_language = "en-US"
+            configuration.profiling.directory = temp_directory
+            configuration.profiling.profilers = set(["caches"])
+
+            output_module = ErrorOutputModule()
+            test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+            with self.assertRaises(OSError):
+                test_engine.ExportEvents(storage_reader, output_module, configuration)
+
+            self.assertIsNotNone(output_module.caches_profiler)
+            self.assertIsNone(output_module.output_mediator._caches_profiler)
+            self.assertIsNone(test_engine._caches_profiler)
 
     def testInternalCreateOutputMediatorInvalidLanguage(self):
         """Tests _CreateOutputMediator with an invalid preferred language."""
