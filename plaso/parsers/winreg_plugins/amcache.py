@@ -2,6 +2,7 @@
 
 import re
 
+from dfdatetime import definitions as dfdatetime_definitions
 from dfdatetime import filetime as dfdatetime_filetime
 from dfdatetime import posix_time as dfdatetime_posix_time
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -11,6 +12,318 @@ from dfwinreg import errors as dfwinreg_errors
 from plaso.containers import events
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
+
+
+class AMCacheApplicationEventData(events.EventData):
+    """AMCache application inventory event data.
+
+    Attributes:
+      bundle_manifest_path (str): path of the bundle manifest of the application.
+      entry_source (str): source of the entry, for example AddRemoveProgram,
+          AppxPackage or Msi.
+      entry_type (str): type of entry, for example Application.
+      installation_os_version (str): version of the operating system at the time
+          the application was installed.
+      installation_time (dfdatetime.DateTimeValues): installation date and time.
+      is_hidden (bool): True if the application is hidden in Add/Remove Programs.
+      is_inbox_modern_application (bool): True if the application is a modern
+          application that is part of the operating system.
+      language_code (int): language code of the application.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and
+          time.
+      manifest_path (str): path of the manifest of the application.
+      msi_installation_time (dfdatetime.DateTimeValues): MSI installation date and
+          time.
+      msi_package_code (str): MSI package code of the application.
+      msi_product_code (str): MSI product code of the application.
+      name (str): name of the application.
+      package_full_name (str): full name of the application package.
+      program_identifier (str): identifier of the application.
+      program_instance_identifier (str): identifier of the application instance.
+      publisher (str): publisher of the application.
+      registry_key_path (str): path of the uninstall Windows Registry key of
+          the application.
+      root_directory_path (str): path of the root directory of the application.
+      store_application_type (str): type of store application.
+      uninstall_string (str): command to uninstall the application.
+      version (str): version of the application.
+    """
+
+    DATA_TYPE = "windows:registry:amcache:application"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.bundle_manifest_path = None
+        self.entry_source = None
+        self.entry_type = None
+        self.installation_os_version = None
+        self.installation_time = None
+        self.is_hidden = None
+        self.is_inbox_modern_application = None
+        self.language_code = None
+        self.last_written_time = None
+        self.manifest_path = None
+        self.msi_installation_time = None
+        self.msi_package_code = None
+        self.msi_product_code = None
+        self.name = None
+        self.package_full_name = None
+        self.program_identifier = None
+        self.program_instance_identifier = None
+        self.publisher = None
+        self.registry_key_path = None
+        self.root_directory_path = None
+        self.store_application_type = None
+        self.uninstall_string = None
+        self.version = None
+
+
+class AMCacheApplicationShortcutEventData(events.EventData):
+    """AMCache application shortcut inventory event data.
+
+    Attributes:
+      application_user_model_identifier (str): application user model identifier
+          (AUMID) of the shortcut.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and
+          time.
+      program_identifier (str): identifier of the application the shortcut
+          belongs to.
+      shortcut_path (str): path of the shortcut (LNK) file.
+      target_path (str): path of the target of the shortcut.
+    """
+
+    DATA_TYPE = "windows:registry:amcache:application_shortcut"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.application_user_model_identifier = None
+        self.last_written_time = None
+        self.program_identifier = None
+        self.shortcut_path = None
+        self.target_path = None
+
+
+class AMCacheDeviceContainerEventData(events.EventData):
+    """AMCache device container inventory event data.
+
+    Attributes:
+      categories (str): categories of the device container.
+      container_identifier (str): identifier (GUID) of the device container.
+      discovery_method (str): method used to discover the device container.
+      friendly_name (str): friendly name of the device container.
+      icon (str): icon of the device container.
+      is_active (bool): True if the device container is active.
+      is_connected (bool): True if the device container is connected.
+      is_machine_container (bool): True if the device container represents
+          the machine itself.
+      is_networked (bool): True if the device container is networked.
+      is_paired (bool): True if the device container is paired.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and
+          time.
+      manufacturer (str): manufacturer of the device container.
+      model_identifier (str): identifier (GUID) of the model.
+      model_name (str): name of the model.
+      model_number (str): number of the model.
+      primary_category (str): primary category of the device container.
+      state (int): state of the device container.
+    """
+
+    DATA_TYPE = "windows:registry:amcache:device_container"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.categories = None
+        self.container_identifier = None
+        self.discovery_method = None
+        self.friendly_name = None
+        self.icon = None
+        self.is_active = None
+        self.is_connected = None
+        self.is_machine_container = None
+        self.is_networked = None
+        self.is_paired = None
+        self.last_written_time = None
+        self.manufacturer = None
+        self.model_identifier = None
+        self.model_name = None
+        self.model_number = None
+        self.primary_category = None
+        self.state = None
+
+
+class AMCacheDevicePnpEventData(events.EventData):
+    """AMCache Plug and Play device inventory event data.
+
+    Attributes:
+      bus_reported_description (str): description of the device as reported by
+          the bus.
+      class_identifier (str): identifier (GUID) of the device setup class.
+      compatible_identifiers (str): compatible identifiers of the device.
+      container_identifier (str): identifier (GUID) of the device container.
+      description (str): description of the device.
+      device_class (str): device setup class.
+      device_instance_identifier (str): device instance identifier.
+      device_state (int): state of the device.
+      driver_identifier (str): identifier of the driver binary.
+      driver_name (str): name of the driver binary.
+      driver_package_strong_name (str): strong name of the driver package.
+      driver_version (str): version of the driver.
+      driver_version_time (dfdatetime.DateTimeValues): date of the driver version.
+      enumerator (str): enumerator of the device.
+      first_installation_time (dfdatetime.DateTimeValues): date the device was
+          first installed.
+      hardware_identifiers (str): hardware identifiers of the device.
+      inf_name (str): name of the driver information (INF) file.
+      install_state (int): installation state of the device.
+      installation_time (dfdatetime.DateTimeValues): date the device was last
+          installed.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and
+          time.
+      location_paths (str): location paths of the device.
+      manufacturer (str): manufacturer of the device.
+      matching_identifier (str): identifier used to match the device with
+          the driver.
+      model (str): model of the device.
+      parent_identifier (str): device instance identifier of the parent device.
+      problem_code (int): problem code of the device.
+      provider (str): provider of the driver.
+      service (str): name of the service of the driver.
+      stack_identifiers (str): identifiers of the drivers in the device stack.
+    """
+
+    DATA_TYPE = "windows:registry:amcache:device_pnp"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.bus_reported_description = None
+        self.class_identifier = None
+        self.compatible_identifiers = None
+        self.container_identifier = None
+        self.description = None
+        self.device_class = None
+        self.device_instance_identifier = None
+        self.device_state = None
+        self.driver_identifier = None
+        self.driver_name = None
+        self.driver_package_strong_name = None
+        self.driver_version = None
+        self.driver_version_time = None
+        self.enumerator = None
+        self.first_installation_time = None
+        self.hardware_identifiers = None
+        self.inf_name = None
+        self.install_state = None
+        self.installation_time = None
+        self.last_written_time = None
+        self.location_paths = None
+        self.manufacturer = None
+        self.matching_identifier = None
+        self.model = None
+        self.parent_identifier = None
+        self.problem_code = None
+        self.provider = None
+        self.service = None
+        self.stack_identifiers = None
+
+
+class AMCacheDriverBinaryEventData(events.EventData):
+    """AMCache driver binary inventory event data.
+
+    Attributes:
+      checksum (int): checksum of the driver binary.
+      company_name (str): name of the company that created the driver binary.
+      driver_identifier (str): identifier of the driver binary (SHA-1 of
+          the driver binary, preceded by "0000").
+      driver_package_strong_name (str): strong name of the driver package.
+      driver_type (int): type of the driver.
+      driver_version (str): version of the driver binary.
+      file_modification_time (dfdatetime.DateTimeValues): driver binary file
+          entry last modification date and time.
+      filename (str): name of the driver binary.
+      image_size (int): size of the image of the driver binary in bytes.
+      inf_name (str): name of the driver information (INF) file.
+      is_in_box (bool): True if the driver binary is part of the operating system.
+      is_kernel_mode (bool): True if the driver binary runs in kernel mode.
+      is_signed (bool): True if the driver binary is signed.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and
+          time.
+      link_time (dfdatetime.DateTimeValues): link date and time.
+      path (str): path of the driver binary.
+      product_name (str): product name the driver binary belongs to.
+      product_version (str): version of the product.
+      service (str): name of the service of the driver.
+      wdf_version (str): version of the Windows Driver Frameworks (WDF).
+    """
+
+    DATA_TYPE = "windows:registry:amcache:driver_binary"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.checksum = None
+        self.company_name = None
+        self.driver_identifier = None
+        self.driver_package_strong_name = None
+        self.driver_type = None
+        self.driver_version = None
+        self.file_modification_time = None
+        self.filename = None
+        self.image_size = None
+        self.inf_name = None
+        self.is_in_box = None
+        self.is_kernel_mode = None
+        self.is_signed = None
+        self.last_written_time = None
+        self.link_time = None
+        self.path = None
+        self.product_name = None
+        self.product_version = None
+        self.service = None
+        self.wdf_version = None
+
+
+class AMCacheDriverPackageEventData(events.EventData):
+    """AMCache driver package inventory event data.
+
+    Attributes:
+      class_identifier (str): identifier (GUID) of the device setup class.
+      device_class (str): device setup class.
+      directory (str): path of the directory of the driver package.
+      driver_package_strong_name (str): strong name of the driver package.
+      driver_version (str): version of the driver.
+      driver_version_time (dfdatetime.DateTimeValues): date of the driver version.
+      hardware_identifiers (str): hardware identifiers supported by the driver
+          package.
+      inf_name (str): name of the driver information (INF) file.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and
+          time.
+      provider (str): provider of the driver package.
+      submission_identifier (str): identifier of the hardware submission of
+          the driver package.
+      system_file (str): name of the driver binary of the driver package.
+    """
+
+    DATA_TYPE = "windows:registry:amcache:driver_package"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.class_identifier = None
+        self.device_class = None
+        self.directory = None
+        self.driver_package_strong_name = None
+        self.driver_version = None
+        self.driver_version_time = None
+        self.hardware_identifiers = None
+        self.inf_name = None
+        self.last_written_time = None
+        self.provider = None
+        self.submission_identifier = None
+        self.system_file = None
 
 
 class AMCacheFileEventData(events.EventData):
@@ -139,6 +452,179 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         "101": "sha1",
     }
 
+    _INVENTORY_APPLICATION_SHORTCUT_VALUES = {
+        "ShortcutAumid": "application_user_model_identifier",
+        "ShortcutPath": "shortcut_path",
+        "ShortcutProgramId": "program_identifier",
+        "ShortcutTargetPath": "target_path",
+    }
+
+    # The MSI installation date and time value is named InstallDateMsi or
+    # MsiInstallDate depending on the Windows version.
+    _INVENTORY_APPLICATION_VALUES = {
+        "BundleManifestPath": "bundle_manifest_path",
+        "HiddenArp": "is_hidden",
+        "InboxModernApp": "is_inbox_modern_application",
+        "InstallDate": "installation_time",
+        "InstallDateMsi": "msi_installation_time",
+        "Language": "language_code",
+        "ManifestPath": "manifest_path",
+        "MsiInstallDate": "msi_installation_time",
+        "MsiPackageCode": "msi_package_code",
+        "MsiProductCode": "msi_product_code",
+        "Name": "name",
+        "OSVersionAtInstallTime": "installation_os_version",
+        "PackageFullName": "package_full_name",
+        "ProgramId": "program_identifier",
+        "ProgramInstanceId": "program_instance_identifier",
+        "Publisher": "publisher",
+        "RegistryKeyPath": "registry_key_path",
+        "RootDirPath": "root_directory_path",
+        "Source": "entry_source",
+        "StoreAppType": "store_application_type",
+        "Type": "entry_type",
+        "UninstallString": "uninstall_string",
+        "Version": "version",
+    }
+
+    _INVENTORY_BOOLEAN_VALUE_NAMES = frozenset(
+        [
+            "DriverInBox",
+            "DriverIsKernelMode",
+            "DriverSigned",
+            "HiddenArp",
+            "InboxModernApp",
+            "IsActive",
+            "IsConnected",
+            "IsMachineContainer",
+            "IsNetworked",
+            "IsPaired",
+        ]
+    )
+
+    _INVENTORY_BOOLEAN_VALUES = {"0": False, "1": True, "false": False, "true": True}
+
+    # Date and time strings formatted as: "MM/DD/YYYY hh:mm:ss", "MM-DD-YYYY" or
+    # "YYYY-M-D", for example "01/14/2026 18:34:33", "06-21-2006" or "2016-5-25"
+    _INVENTORY_DATE_TIME_RES = (
+        re.compile(
+            r"(?P<month>[0-9]{2})/(?P<day_of_month>[0-9]{2})/(?P<year>[0-9]{4}) "
+            r"(?P<hours>[0-9]{2}):(?P<minutes>[0-9]{2}):(?P<seconds>[0-9]{2})"
+        ),
+        re.compile(
+            r"(?P<month>[0-9]{2})-(?P<day_of_month>[0-9]{2})-(?P<year>[0-9]{4})"
+        ),
+        re.compile(
+            r"(?P<year>[0-9]{4})-(?P<month>[0-9]{1,2})-(?P<day_of_month>[0-9]{1,2})"
+        ),
+    )
+
+    _INVENTORY_DATE_TIME_VALUE_NAMES = frozenset(
+        [
+            "Date",
+            "DriverLastWriteTime",
+            "DriverVerDate",
+            "FirstInstallDate",
+            "InstallDate",
+            "InstallDateMsi",
+            "MsiInstallDate",
+        ]
+    )
+
+    _INVENTORY_DEVICE_CONTAINER_VALUES = {
+        "Categories": "categories",
+        "DiscoveryMethod": "discovery_method",
+        "FriendlyName": "friendly_name",
+        "Icon": "icon",
+        "IsActive": "is_active",
+        "IsConnected": "is_connected",
+        "IsMachineContainer": "is_machine_container",
+        "IsNetworked": "is_networked",
+        "IsPaired": "is_paired",
+        "Manufacturer": "manufacturer",
+        "ModelId": "model_identifier",
+        "ModelName": "model_name",
+        "ModelNumber": "model_number",
+        "PrimaryCategory": "primary_category",
+        "State": "state",
+    }
+
+    _INVENTORY_DEVICE_PNP_VALUES = {
+        "BusReportedDescription": "bus_reported_description",
+        "Class": "device_class",
+        "ClassGuid": "class_identifier",
+        "COMPID": "compatible_identifiers",
+        "ContainerId": "container_identifier",
+        "Description": "description",
+        "DeviceState": "device_state",
+        "DriverId": "driver_identifier",
+        "DriverName": "driver_name",
+        "DriverPackageStrongName": "driver_package_strong_name",
+        "DriverVerDate": "driver_version_time",
+        "DriverVerVersion": "driver_version",
+        "Enumerator": "enumerator",
+        "FirstInstallDate": "first_installation_time",
+        "HWID": "hardware_identifiers",
+        "Inf": "inf_name",
+        "InstallDate": "installation_time",
+        "InstallState": "install_state",
+        "LocationPaths": "location_paths",
+        "Manufacturer": "manufacturer",
+        "MatchingID": "matching_identifier",
+        "Model": "model",
+        "ParentId": "parent_identifier",
+        "ProblemCode": "problem_code",
+        "Provider": "provider",
+        "Service": "service",
+        "STACKID": "stack_identifiers",
+    }
+
+    _INVENTORY_DRIVER_BINARY_VALUES = {
+        "DriverCheckSum": "checksum",
+        "DriverCompany": "company_name",
+        "DriverId": "driver_identifier",
+        "DriverInBox": "is_in_box",
+        "DriverIsKernelMode": "is_kernel_mode",
+        "DriverLastWriteTime": "file_modification_time",
+        "DriverName": "filename",
+        "DriverPackageStrongName": "driver_package_strong_name",
+        "DriverSigned": "is_signed",
+        "DriverType": "driver_type",
+        "DriverVersion": "driver_version",
+        "ImageSize": "image_size",
+        "Inf": "inf_name",
+        "Product": "product_name",
+        "ProductVersion": "product_version",
+        "Service": "service",
+        "WdfVersion": "wdf_version",
+    }
+
+    _INVENTORY_DRIVER_PACKAGE_VALUES = {
+        "Class": "device_class",
+        "ClassGuid": "class_identifier",
+        "Date": "driver_version_time",
+        "Directory": "directory",
+        "Hwids": "hardware_identifiers",
+        "Inf": "inf_name",
+        "Provider": "provider",
+        "SubmissionId": "submission_identifier",
+        "SYSFILE": "system_file",
+        "Version": "driver_version",
+    }
+
+    _INVENTORY_INTEGER_VALUE_NAMES = frozenset(
+        [
+            "DeviceState",
+            "DriverCheckSum",
+            "DriverType",
+            "ImageSize",
+            "InstallState",
+            "Language",
+            "ProblemCode",
+            "State",
+        ]
+    )
+
     _AMCACHE_LINK_TIME = "f"
     _AMCACHE_FILE_MODIFICATION_TIME = "11"
     _AMCACHE_FILE_CREATION_TIME = "12"
@@ -167,6 +653,136 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         "11": "msi_product_code",
         "12": "msi_package_code",
     }
+
+    def _GetInventoryBooleanValue(self, parser_mediator, registry_key, value_name):
+        """Retrieves a boolean value of an inventory sub key.
+
+        Depending on the Windows version the value data is a string, such as "0",
+        "1" or "true", or an integer.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_name (str): name of the value.
+
+        Returns:
+          bool: value or None when the value data is empty or not supported.
+        """
+        value_data = self._GetInventoryValueData(
+            parser_mediator, registry_key, value_name
+        )
+        if value_data is None:
+            return None
+
+        if isinstance(value_data, int):
+            return bool(value_data)
+
+        boolean_value = self._INVENTORY_BOOLEAN_VALUES.get(value_data.lower(), None)
+        if boolean_value is None:
+            parser_mediator.ProduceWarning(
+                f"unsupported {value_name:s} value data in key: {registry_key.path:s}"
+            )
+        return boolean_value
+
+    def _GetInventoryIntegerValue(self, parser_mediator, registry_key, value_name):
+        """Retrieves an integer value of an inventory sub key.
+
+        Depending on the Windows version the value data is a string or an integer.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_name (str): name of the value.
+
+        Returns:
+          int: value or None when the value data is empty or not supported.
+        """
+        value_data = self._GetInventoryValueData(
+            parser_mediator, registry_key, value_name
+        )
+        if isinstance(value_data, str):
+            try:
+                value_data = int(value_data, 10)
+            except ValueError:
+                parser_mediator.ProduceWarning(
+                    f"unsupported {value_name:s} value data in key: "
+                    f"{registry_key.path:s}"
+                )
+                value_data = None
+
+        return value_data
+
+    def _GetInventoryStringValue(self, parser_mediator, registry_key, value_name):
+        """Retrieves a string value of an inventory sub key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_name (str): name of the value.
+
+        Returns:
+          str: value or None when the value data is empty or not supported.
+        """
+        value_data = self._GetInventoryValueData(
+            parser_mediator, registry_key, value_name
+        )
+        if isinstance(value_data, int):
+            parser_mediator.ProduceWarning(
+                f"unsupported {value_name:s} with an integer value data type in "
+                f"key: {registry_key.path:s}"
+            )
+            value_data = None
+
+        return value_data
+
+    def _GetInventoryValueData(self, parser_mediator, registry_key, value_name):
+        """Retrieves the data of a value of an inventory sub key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_name (str): name of the value.
+
+        Returns:
+          object: integer or string value data or None when the value is missing,
+              the value data is empty or not supported.
+        """
+        registry_value = registry_key.GetValueByName(value_name)
+        if not registry_value:
+            return None
+
+        data = self._GetValueData(parser_mediator, registry_key, registry_value)
+        if not data:
+            return None
+
+        value_data = None
+        if registry_value.DataIsInteger() or registry_value.DataIsString():
+            value_data = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if value_data is None:
+                return None
+
+        if isinstance(value_data, int):
+            if value_data < 0:
+                # dfwinreg represents integer value data as a signed integer.
+                value_data += 1 << (8 * len(data))
+
+        elif not isinstance(value_data, str):
+            parser_mediator.ProduceWarning(
+                f"unsupported {value_name:s} with value data type: "
+                f"{registry_value.data_type_string:s} in key: {registry_key.path:s}"
+            )
+            value_data = None
+
+        elif not value_data:
+            value_data = None
+
+        return value_data
 
     def _GetValueDataAsObject(
         self, parser_mediator, key_path, value_name, registry_value
@@ -208,6 +824,26 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             value_object = None
 
         return value_object
+
+    def _ParseApplicationShortcutSubKey(self, parser_mediator, shortcut_sub_key):
+        """Parses a Root\\InventoryApplicationShortcut\\%NAME%|%IDENTIFIER% key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          shortcut_sub_key (dfwinreg.WinRegistryKey): shortcut sub key of the
+              InventoryApplicationShortcut Windows Registry key.
+        """
+        event_data = AMCacheApplicationShortcutEventData()
+        event_data.last_written_time = shortcut_sub_key.last_written_time
+
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            shortcut_sub_key,
+            self._INVENTORY_APPLICATION_SHORTCUT_VALUES,
+            event_data,
+        )
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _ParseApplicationSubKey(self, parser_mediator, application_sub_key):
         """Parses a Root\\InventoryApplicationFile\\%NAME%|%IDENTIFIER% key.
@@ -327,6 +963,116 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             return None, True
 
         return date_time, False
+
+    def _ParseDeviceContainerSubKey(self, parser_mediator, container_sub_key):
+        """Parses a Root\\InventoryDeviceContainer\\%GUID% key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          container_sub_key (dfwinreg.WinRegistryKey): device container sub key of
+              the InventoryDeviceContainer Windows Registry key.
+        """
+        event_data = AMCacheDeviceContainerEventData()
+        event_data.container_identifier = container_sub_key.name
+        event_data.last_written_time = container_sub_key.last_written_time
+
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            container_sub_key,
+            self._INVENTORY_DEVICE_CONTAINER_VALUES,
+            event_data,
+        )
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+    def _ParseDevicePnpSubKey(self, parser_mediator, device_sub_key):
+        """Parses a Root\\InventoryDevicePnp\\%DEVICE% key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          device_sub_key (dfwinreg.WinRegistryKey): device sub key of the
+              InventoryDevicePnp Windows Registry key.
+        """
+        event_data = AMCacheDevicePnpEventData()
+        # The name of the key is the device instance identifier with the path
+        # segment separators replaced by a forward slash.
+        event_data.device_instance_identifier = device_sub_key.name.replace("/", "\\")
+        event_data.last_written_time = device_sub_key.last_written_time
+
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            device_sub_key,
+            self._INVENTORY_DEVICE_PNP_VALUES,
+            event_data,
+        )
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+    def _ParseDriverBinarySubKey(self, parser_mediator, driver_sub_key):
+        """Parses a Root\\InventoryDriverBinary\\%DRIVER% key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          driver_sub_key (dfwinreg.WinRegistryKey): driver sub key of the
+              InventoryDriverBinary Windows Registry key.
+        """
+        event_data = AMCacheDriverBinaryEventData()
+        event_data.last_written_time = driver_sub_key.last_written_time
+
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            driver_sub_key,
+            self._INVENTORY_DRIVER_BINARY_VALUES,
+            event_data,
+        )
+
+        # The name of the key is either the path of the driver binary, with
+        # the path segment separators replaced by a forward slash, or the driver
+        # identifier depending on the Windows version.
+        if "/" in driver_sub_key.name:
+            event_data.path = driver_sub_key.name.replace("/", "\\")
+        elif not event_data.driver_identifier:
+            event_data.driver_identifier = driver_sub_key.name
+
+        timestamp = self._GetInventoryIntegerValue(
+            parser_mediator, driver_sub_key, "DriverTimeStamp"
+        )
+        if timestamp is not None:
+            # The link time in a PE/COFF header is an unsigned 32-bit integer.
+            if 0 <= timestamp <= 0xFFFFFFFF:
+                event_data.link_time = dfdatetime_posix_time.PosixTime(
+                    timestamp=timestamp
+                )
+            else:
+                parser_mediator.ProduceWarning(
+                    f"invalid DriverTimeStamp date time value: {timestamp:d} in key: "
+                    f"{driver_sub_key.path:s}"
+                )
+                corrupted = True
+
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+    def _ParseDriverPackageSubKey(self, parser_mediator, package_sub_key):
+        """Parses a Root\\InventoryDriverPackage\\%STRONG_NAME% key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          package_sub_key (dfwinreg.WinRegistryKey): driver package sub key of the
+              InventoryDriverPackage Windows Registry key.
+        """
+        event_data = AMCacheDriverPackageEventData()
+        event_data.driver_package_strong_name = package_sub_key.name
+        event_data.last_written_time = package_sub_key.last_written_time
+
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            package_sub_key,
+            self._INVENTORY_DRIVER_PACKAGE_VALUES,
+            event_data,
+        )
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _ParseFileKey(self, parser_mediator, file_key):
         """Parses a Root\\File key.
@@ -462,6 +1208,160 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         for application_sub_key in inventory_application_file_key.GetSubkeys():
             self._ParseApplicationSubKey(parser_mediator, application_sub_key)
 
+    def _ParseInventoryApplicationSubKey(self, parser_mediator, application_sub_key):
+        """Parses a Root\\InventoryApplication\\%IDENTIFIER% key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          application_sub_key (dfwinreg.WinRegistryKey): application sub key of the
+              InventoryApplication Windows Registry key.
+        """
+        event_data = AMCacheApplicationEventData()
+        event_data.last_written_time = application_sub_key.last_written_time
+
+        corrupted = self._ParseInventoryValues(
+            parser_mediator,
+            application_sub_key,
+            self._INVENTORY_APPLICATION_VALUES,
+            event_data,
+        )
+        parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+    def _ParseInventoryDateTimeValue(self, parser_mediator, registry_key, value_name):
+        """Parses a date and time string value of an inventory sub key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_name (str): name of the value.
+
+        Returns:
+          tuple: containing:
+
+              dfdatetime_time_elements.TimeElements: date and time value or None
+                  if not available.
+              bool: value to indicate the date and time string value was corrupted.
+        """
+        registry_value = registry_key.GetValueByName(value_name)
+        if not registry_value:
+            return None, False
+
+        date_time_string = None
+        if registry_value.DataIsMultiString() or registry_value.DataIsString():
+            date_time_string = self._GetValueAsObject(
+                parser_mediator, registry_key, registry_value
+            )
+            if registry_value.DataIsMultiString():
+                # Older Windows versions store the date and time string in
+                # a multi-string value, of which the first string is used.
+                date_time_string = next(iter(date_time_string or []), None)
+
+        else:
+            parser_mediator.ProduceWarning(
+                f"unsupported {value_name:s} with value data type: "
+                f"{registry_value.data_type_string:s} in key: {registry_key.path:s}"
+            )
+
+        if not date_time_string:
+            return None, False
+
+        re_match = None
+        for date_time_re in self._INVENTORY_DATE_TIME_RES:
+            re_match = re_match or date_time_re.fullmatch(date_time_string)
+
+        if not re_match:
+            parser_mediator.ProduceWarning(
+                f"unsupported {value_name:s} value data: {date_time_string!s} in "
+                f"key: {registry_key.path:s}"
+            )
+            return None, False
+
+        values = {name: int(value, 10) for name, value in re_match.groupdict().items()}
+
+        precision = dfdatetime_definitions.PRECISION_1_DAY
+        if "hours" in values:
+            precision = dfdatetime_definitions.PRECISION_1_SECOND
+
+        time_elements_tuple = (
+            values["year"],
+            values["month"],
+            values["day_of_month"],
+            values.get("hours", 0),
+            values.get("minutes", 0),
+            values.get("seconds", 0),
+        )
+        try:
+            date_time = dfdatetime_time_elements.TimeElements(
+                precision=precision, time_elements_tuple=time_elements_tuple
+            )
+        except ValueError:
+            parser_mediator.ProduceWarning(
+                f"invalid {value_name:s} date time value: "
+                f"{time_elements_tuple!s} in key: {registry_key.path:s}"
+            )
+            return None, True
+
+        return date_time, False
+
+    def _ParseInventoryKey(self, parser_mediator, inventory_key, callback):
+        """Parses the sub keys of a Root\\Inventory* key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          inventory_key (dfwinreg.WinRegistryKey): the inventory Windows Registry
+              key.
+          callback (function): method to parse a sub key of the inventory key.
+        """
+        for inventory_sub_key in inventory_key.GetSubkeys():
+            callback(parser_mediator, inventory_sub_key)
+
+    def _ParseInventoryValues(
+        self, parser_mediator, registry_key, value_mappings, event_data
+    ):
+        """Parses the values of an inventory sub key.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          value_mappings (dict[str, str]): event data attribute name per value name.
+          event_data (EventData): event data to set the values of.
+
+        Returns:
+          bool: value to indicate a date and time string value was corrupted.
+        """
+        corrupted = False
+
+        for value_name, attribute_name in value_mappings.items():
+            if value_name in self._INVENTORY_DATE_TIME_VALUE_NAMES:
+                value, value_corrupted = self._ParseInventoryDateTimeValue(
+                    parser_mediator, registry_key, value_name
+                )
+                corrupted = corrupted or value_corrupted
+
+            elif value_name in self._INVENTORY_BOOLEAN_VALUE_NAMES:
+                value = self._GetInventoryBooleanValue(
+                    parser_mediator, registry_key, value_name
+                )
+
+            elif value_name in self._INVENTORY_INTEGER_VALUE_NAMES:
+                value = self._GetInventoryIntegerValue(
+                    parser_mediator, registry_key, value_name
+                )
+
+            else:
+                value = self._GetInventoryStringValue(
+                    parser_mediator, registry_key, value_name
+                )
+
+            if value is not None:
+                setattr(event_data, attribute_name, value)
+
+        return corrupted
+
     def _ParseProgramKey(self, parser_mediator, program_key):
         """Parses a program key (a sub key of Root\\Programs) for events.
 
@@ -524,8 +1424,38 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             if sub_key.name == "File":
                 self._ParseFileKey(parser_mediator, sub_key)
 
+            elif sub_key.name == "InventoryApplication":
+                self._ParseInventoryKey(
+                    parser_mediator, sub_key, self._ParseInventoryApplicationSubKey
+                )
+
             elif sub_key.name == "InventoryApplicationFile":
                 self._ParseInventoryApplicationFileKey(parser_mediator, sub_key)
+
+            elif sub_key.name == "InventoryApplicationShortcut":
+                self._ParseInventoryKey(
+                    parser_mediator, sub_key, self._ParseApplicationShortcutSubKey
+                )
+
+            elif sub_key.name == "InventoryDeviceContainer":
+                self._ParseInventoryKey(
+                    parser_mediator, sub_key, self._ParseDeviceContainerSubKey
+                )
+
+            elif sub_key.name == "InventoryDevicePnp":
+                self._ParseInventoryKey(
+                    parser_mediator, sub_key, self._ParseDevicePnpSubKey
+                )
+
+            elif sub_key.name == "InventoryDriverBinary":
+                self._ParseInventoryKey(
+                    parser_mediator, sub_key, self._ParseDriverBinarySubKey
+                )
+
+            elif sub_key.name == "InventoryDriverPackage":
+                self._ParseInventoryKey(
+                    parser_mediator, sub_key, self._ParseDriverPackageSubKey
+                )
 
             elif sub_key.name == "Programs":
                 self._ParseProgramsKey(parser_mediator, sub_key)

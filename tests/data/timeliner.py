@@ -80,6 +80,24 @@ class TimelinerDataTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(issues, [])
 
+    def testAMCacheDriverVersionTime(self):
+        """Tests that the driver version time of the AMCache event data is mapped."""
+        timeliner_file_path = self._GetDataFilePath(["timeliner.yaml"])
+        timeliner_file = yaml_timeliner_file.YAMLTimelinerConfigurationFile()
+
+        attribute_mappings_per_data_type = {
+            timeliner_definition.data_type: timeliner_definition.attribute_mappings
+            for timeliner_definition in timeliner_file.ReadFromFile(timeliner_file_path)
+        }
+        for data_type in (
+            "windows:registry:amcache:device_pnp",
+            "windows:registry:amcache:driver_package",
+        ):
+            attribute_mappings = attribute_mappings_per_data_type.get(data_type)
+            self.assertEqual(
+                attribute_mappings.get("driver_version_time"), "Driver Version Time"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
