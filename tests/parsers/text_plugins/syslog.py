@@ -812,6 +812,65 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.assertEqual(event_data.data_type, "syslog:run_parts:script_start")
 
+    def testProcessRFC5424Timestamps(self):
+        """Tests SyslogTextPlugin with RFC 5424 date and time values."""
+        plugin = syslog.SyslogTextPlugin()
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        data = (
+            b"<34>1 2003-10-11T22:14:15.003Z mymachine.example.com su - ID47 - "
+            b"'su root' failed for lonvick on /dev/pts/8\n"
+            b"<34>1 2003-10-11T22:14:15.003+02:00 mymachine.example.com su - "
+            b"ID47 - second message\n"
+            b"<34>1 2003-10-11T22:14:16Z mymachine.example.com su - ID47 - "
+            b"third message\n"
+        )
+        file_system_builder.AddFile("/file.txt", data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        file_object = file_entry.GetFileObject()
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("recovery_warning"), 0
+        )
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "facility": "security/authorization messages",
+            "hostname": "mymachine.example.com",
+            "last_written_time": "2003-10-11T22:14:15.003000+00:00",
+            "message_body": "'su root' failed for lonvick on /dev/pts/8",
+            "message_identifier": "ID47",
+            "reporter": "su",
+            "severity": "CRIT",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "last_written_time": "2003-10-11T22:14:15.003000+02:00",
+            "message_body": "second message",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "last_written_time": "2003-10-11T22:14:16.000000+00:00",
+            "message_body": "third message",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the traditional syslog text parser plugin."""
