@@ -1001,9 +1001,10 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
     # TODO: change pattern to allow only spaces as a field separator.
     _BODY_PATTERN = (
         r".*?(?=($|\n\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})|"
-        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}(?::\d{2})?\s)|"
-        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}"
-        r"(?::\d{2})?\s))"
+        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
+        r"(?:Z|[+-]\d{2}(?::\d{2})?)\s)|"
+        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
+        r"(?:Z|[+-]\d{2}(?::\d{2})?)\s))"
     )
 
     _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(
@@ -1018,8 +1019,16 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         lambda tokens: int(tokens[0], 10)
     )
 
-    _SIX_DIGITS = pyparsing.Word(pyparsing.nums, exact=6).set_parse_action(
-        lambda tokens: int(tokens[0], 10)
+    _FRACTION_OF_SECOND = pyparsing.Word(pyparsing.nums, max=6).set_parse_action(
+        lambda tokens: int(tokens[0].ljust(6, "0"), 10)
+    )
+
+    _TIME_ZONE_OFFSET = pyparsing.Literal("Z").set_parse_action(
+        lambda unused_tokens: ["+", 0, 0]
+    ) | (
+        pyparsing.Word("+-", exact=1)
+        + _TWO_DIGITS
+        + pyparsing.Optional(pyparsing.Suppress(":") + _TWO_DIGITS)
     )
 
     _DATE_TIME_RFC3339 = (
@@ -1034,11 +1043,8 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
         + _TWO_DIGITS
         + pyparsing.Suppress(":")
         + _TWO_DIGITS
-        + pyparsing.Suppress(".")
-        + _SIX_DIGITS
-        + pyparsing.Word("+-", exact=1)
-        + _TWO_DIGITS
-        + pyparsing.Optional(pyparsing.Suppress(":") + _TWO_DIGITS)
+        + pyparsing.Optional(pyparsing.Suppress(".") + _FRACTION_OF_SECOND, default=0)
+        + _TIME_ZONE_OFFSET
     )
 
     _PROCESS_IDENTIFIER = pyparsing.Word(pyparsing.nums, max=5).set_parse_action(
@@ -1358,9 +1364,10 @@ class TraditionalSyslogTextPlugin(
     # TODO: change pattern to allow only spaces as a field separator.
     _BODY_PATTERN = (
         r".*?(?=($|\n\w{3}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})|"
-        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}(?::\d{2})?\s)|"
-        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}[+-]\d{2}"
-        r"(?::\d{2})?\s))"
+        r"($|\n\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
+        r"(?:Z|[+-]\d{2}(?::\d{2})?)\s)|"
+        r"($|\n<\d{1,3}>1\s\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
+        r"(?:Z|[+-]\d{2}(?::\d{2})?)\s))"
     )
 
     _ONE_OR_TWO_DIGITS = pyparsing.Word(pyparsing.nums, max=2).set_parse_action(
