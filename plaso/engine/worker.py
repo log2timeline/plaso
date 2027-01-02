@@ -76,57 +76,6 @@ class EventExtractionWorker:
           'Extracting', 'Hashing'.
     """
 
-    # NTFS metadata files that need special handling.
-    _METADATA_FILE_LOCATIONS_NTFS = frozenset(
-        [
-            "\\$AttrDef",
-            "\\$BadClus",
-            "\\$Bitmap",
-            "\\$Boot",
-            "\\$Extend\\$ObjId",
-            "\\$Extend\\$Quota",
-            "\\$Extend\\$Reparse",
-            "\\$Extend\\$RmMetadata\\$Repair",
-            "\\$Extend\\$RmMetadata\\$TxfLog\\$Tops",
-            "\\$Extend\\$UsnJrnl",
-            "\\$LogFile",
-            "\\$MFT",
-            "\\$MFTMirr",
-            "\\$Secure",
-            "\\$UpCase",
-            "\\$Volume",
-        ]
-    )
-
-    # TSK metadata files that need special handling.
-    _METADATA_FILE_LOCATIONS_TSK = frozenset(
-        [
-            # NTFS
-            "/$AttrDef",
-            "/$BadClus",
-            "/$Bitmap",
-            "/$Boot",
-            "/$Extend/$ObjId",
-            "/$Extend/$Quota",
-            "/$Extend/$Reparse",
-            "/$Extend/$RmMetadata/$Repair",
-            "/$Extend/$RmMetadata/$TxfLog/$Tops",
-            "/$Extend/$UsnJrnl",
-            "/$LogFile",
-            "/$MFT",
-            "/$MFTMirr",
-            "/$Secure",
-            "/$UpCase",
-            "/$Volume",
-            # HFS+/HFSX
-            "/$ExtentsFile",
-            "/$CatalogFile",
-            "/$BadBlockFile",
-            "/$AllocationFile",
-            "/$AttributesFile",
-        ]
-    )
-
     # TODO: make this filtering solution more generic. Also see:
     # https://github.com/log2timeline/plaso/issues/467
     _CHROME_CACHE_DATA_FILE_RE = re.compile(r"^[fF]_[0-9a-fA-F]{6}$")
@@ -579,19 +528,7 @@ class EventExtractionWorker:
         Returns:
           bool: True if the file entry is a metadata file.
         """
-        if (
-            file_entry.type_indicator == dfvfs_definitions.TYPE_INDICATOR_NTFS
-            and file_entry.path_spec.location in self._METADATA_FILE_LOCATIONS_NTFS
-        ):
-            return True
-
-        if (
-            file_entry.type_indicator == dfvfs_definitions.TYPE_INDICATOR_TSK
-            and file_entry.path_spec.location in self._METADATA_FILE_LOCATIONS_TSK
-        ):
-            return True
-
-        return False
+        return path_helper.PathHelper.IsMetadataFile(file_entry.path_spec)
 
     def _ProcessArchiveType(self, parser_mediator, path_spec, type_indicator):
         """Processes a data stream containing an archive type such as: TAR or ZIP.

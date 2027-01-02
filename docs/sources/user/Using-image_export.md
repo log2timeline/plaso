@@ -10,7 +10,7 @@ To get a full list of parameters that can be passed to the tool use the ``-h`` o
 image_export.py IMAGE
 ```
 
-Command above will extract all unique allocated files and generate a ``hashes.json`` file in the ``export/`` directory, which is relative to the folder where you run ``image_export.py`` from. File ``hashes.json`` will contain a list of the SHA-256 hashes of the extracted files. In case there are any duplicates, the file will contain paths to all duplicate files.
+Command above will extract all unique allocated files, except for [file system metadata files](#file-system-metadata-files), and generate a ``hashes.json`` file in the ``export/`` directory, which is relative to the folder where you run ``image_export.py`` from. File ``hashes.json`` will contain a list of the SHA-256 hashes of the extracted files. In case there are any duplicates, the file will contain paths to all duplicate files.
 
 For example, running ``image_export.py`` on ``test_data/image.qcow2`` from the Plaso source creates the following files in the export directory:
 
@@ -155,6 +155,18 @@ The output folder must not be a symbolic link.
 By default image_export.py will not extract duplicate files, however paths to all duplicate files will be stored in hashes.json file. If you'd like to extract duplicate files add ``--include_duplicates`` flag.
 
 If you do not want the ``hashes.json`` file to be generated add ``--no_hashes`` flag.
+
+### File system metadata files
+By default image_export.py will not extract file system metadata files, such
+as the NTFS ``$MFT``, ``$Bitmap`` and ``$UsnJrnl`` files, also not when they
+match a filter, for example ``--names '$MFT'``, a Forensic Artifacts definition
+or a filter file such as ``filter_windows.yaml``. If you'd like to extract file
+system metadata files add the ``--include_metadata_files`` flag:
+
+```
+image_export.py --include_metadata_files [IMAGE]
+```
+
 
 ## Partitions, volumes, VSS and encrypted volumes
 
