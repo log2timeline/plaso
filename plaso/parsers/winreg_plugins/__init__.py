@@ -35,3 +35,4 @@ from plaso.parsers.winreg_plugins import userassist
 from plaso.parsers.winreg_plugins import windows_version
 from plaso.parsers.winreg_plugins import winlogon
 from plaso.parsers.winreg_plugins import winrar
+from plaso.parsers.winreg_plugins import winscp
