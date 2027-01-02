@@ -22,6 +22,7 @@ from plaso.parsers.plist_plugins import spotlight_searched_terms
 from plaso.parsers.sqlite_plugins import ios_health
 from plaso.parsers.winreg_plugins import bagmru
 from plaso.parsers.winreg_plugins import diagnosed_applications
+from plaso.parsers.winreg_plugins import featureusage
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
@@ -157,6 +158,33 @@ class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
         message, message_short = self._GetMessages("windows.yaml", event_data)
         self.assertEqual(message, expected_message)
         self.assertEqual(message_short, "Process Name: TrustedInstaller.exe")
+
+    def testFeatureUsageMessage(self):
+        """Tests the windows:registry:explorer:feature_usage message."""
+        event_data = featureusage.FeatureUsageEventData()
+        event_data.entries = ["Microsoft.Windows.Explorer: 21"]
+        event_data.key_path = (
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Explorer\\FeatureUsage\\AppSwitched"
+        )
+        event_data.last_written_time = dfdatetime_filetime.Filetime(
+            timestamp=0x01CB3A623D0A17CE
+        )
+
+        expected_message = (
+            f"[{event_data.key_path:s}] ['Microsoft.Windows.Explorer: 21']"
+        )
+        message, message_short = self._GetMessages("windows.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, f"{expected_message[:77]:s}...")
+
+        # A FeatureUsage subkey without entries.
+        event_data.entries = None
+
+        expected_message = f"[{event_data.key_path:s}]"
+        message, message_short = self._GetMessages("windows.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, f"{expected_message[:77]:s}...")
 
     def testFormatStrings(self):
         """Tests that labels in the format strings are followed by ": "."""
