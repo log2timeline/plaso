@@ -716,8 +716,9 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         output_module.SetMappings({"properties": {}})
         self.assertEqual(output_module._mappings, {"properties": {}})
 
-        output_module.SetUseSSL(True)
         self.assertTrue(output_module._use_ssl)
+        output_module.SetUseSSL(False)
+        self.assertFalse(output_module._use_ssl)
 
         output_module.SetURLPrefix("/prefix")
         self.assertEqual(output_module._url_prefix, "/prefix")
