@@ -34,7 +34,6 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         registry_key = dfwinreg_fake.FakeWinRegistryKey(
             name, last_written_time=filetime.timestamp, offset=offset
         )
-
         for value_name, data_type, data in values:
             if data_type == dfwinreg_definitions.REG_SZ:
                 value_data = data.encode("utf_16_le")
@@ -63,7 +62,6 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
             offset=1024,
             relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
         )
-
         subkey = self._CreateSessionSubkey(
             "Default%20Settings",
             "2026-10-18 14:02:10.000000",
@@ -211,13 +209,15 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
             offset=1024,
             relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
         )
-
+        # typos:disable
         subkey = self._CreateSessionSubkey(
             "caf%E9",
             "2026-10-20 08:12:44.123456",
             2048,
             [("HostName", dfwinreg_definitions.REG_SZ, "git.example.com")],
         )
+        # typos:enable
+
         registry_key.AddSubkey(subkey.name, subkey)
 
         plugin = putty.PuTTYSessionsPlugin()
@@ -228,6 +228,7 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
         )
         self.assertEqual(number_of_event_data, 2)
 
+        # typos:disable
         expected_event_values = {
             "data_type": "windows:registry:putty:session",
             "key_path": (
@@ -236,6 +237,8 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
             "remote_hostname": "git.example.com",
             "session_name": "caf\u00e9",
         }
+        # typos:enable
+
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
@@ -250,7 +253,6 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
             offset=1024,
             relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
         )
-
         plugin = putty.PuTTYSessionsPlugin()
         storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
 
@@ -279,7 +281,6 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
             offset=1024,
             relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
         )
-
         subkey = self._CreateSessionSubkey(
             "server",
             "2026-10-20 08:12:44.123456",
@@ -349,7 +350,6 @@ class PuTTYSessionsPluginTest(test_lib.RegistryPluginTestCase):
             offset=1024,
             relative_key_path="Software\\SimonTatham\\PuTTY\\Sessions",
         )
-
         corrupt_subkey = dfwinreg_fake.FakeWinRegistryKey(
             "corrupt", last_written_time=filetime.timestamp, offset=2048
         )
