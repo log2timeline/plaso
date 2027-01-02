@@ -205,7 +205,9 @@ class PstealTool(
             default=True,
             help="Disable the dependencies check.",
         )
-        self.AddLogFileOptions(info_group)
+        helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
+            info_group, names=["log_file"]
+        )
 
         helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
             info_group, names=["status_view"]
@@ -325,11 +327,15 @@ class PstealTool(
 
         self._ParseInformationalOptions(options)
 
-        argument_helper_names = ["artifact_definitions", "extraction", "status_view"]
+        argument_helper_names = [
+            "artifact_definitions",
+            "extraction",
+            "log_file",
+            "status_view",
+        ]
         helpers_manager.ArgumentHelperManager.ParseOptions(
             options, self, names=argument_helper_names
         )
-        self._ParseLogFileOptions(options)
 
         self._ParseStorageMediaOptions(options)
 

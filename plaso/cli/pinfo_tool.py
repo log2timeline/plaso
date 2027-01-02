@@ -1969,7 +1969,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         )
         self.AddBasicOptions(argument_parser)
         self.AddStorageOptions(argument_parser)
-        self.AddLogFileOptions(argument_parser)
+        helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
+            argument_parser, names=["log_file"]
+        )
 
         if self._CanEnforceProcessMemoryLimit():
             helpers_manager.ArgumentHelperManager.AddCommandLineArguments(
@@ -2101,7 +2103,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
         if self.list_reports or self.list_sections or self.show_troubleshooting:
             return
 
-        self._ParseLogFileOptions(options)
+        helpers_manager.ArgumentHelperManager.ParseOptions(
+            options, self, names=["log_file"]
+        )
 
         if self._report_type != "none":
             if self._report_type not in self._REPORTS:

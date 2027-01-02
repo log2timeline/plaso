@@ -587,9 +587,9 @@ Test argument parser.
         orig_parse = helpers_manager.ArgumentHelperManager.ParseOptions
 
         def _ParseOptionsWithoutDataLocation(opts, config_obj, names=None):
-            if names == ["data_location"]:
+            if "data_location" in names:
                 config_obj._data_location = None
-                return
+                names = [name for name in names if name != "data_location"]
             orig_parse(opts, config_obj, names=names)
 
         with (
