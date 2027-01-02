@@ -3,6 +3,7 @@
 import argparse
 import codecs
 import collections
+import copy
 import io
 import json
 import os
@@ -362,9 +363,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
 
         # Generate a map between artifacts and extracted paths.
         if self._enable_artifacts_map:
-            for artifact_name in self._filter_collection.GetMatchingArtifacts(
-                path, os.sep
-            ):
+            for artifact_name in self._GetMatchingArtifacts(path):
                 path_list = self._artifacts_paths_map.setdefault(artifact_name, [])
                 path_list.append(path)
 
@@ -373,6 +372,122 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
 
         if not self._no_hashes and digest is not None:
             self._paths_by_hash[digest].append(path)
+
+    def _ExtractFileEntries(
+        self,
+        path_spec,
+        excluded_find_specs=None,
+        included_find_specs=None,
+        mount_point=None,
+        processed_path_specs=None,
+    ):
+        """Extracts file entries.
+
+        A directory that matches the included find specifications is expanded into its
+        files and subdirectories. The contents of an excluded directory are skipped.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification of the source file system or
+              directory.
+          excluded_find_specs (Optional[list[dfvfs.FindSpec]]): find specifications
+              of file entries to exclude.
+          included_find_specs (Optional[list[dfvfs.FindSpec]]): find specifications
+              of file entries to include, where None represents all file entries.
+          mount_point (Optional[dfvfs.PathSpec]): path specification of the mount
+              point that the exclusion filters are relative to, where None represents
+              path_spec, which is also the mount point of the inclusion filters.
+          processed_path_specs (Optional[set[str]]): comparables of the path
+              specifications that were already processed, where None indicates
+              the path specifications should not be tracked.
+
+        Yields:
+          dfvfs.FileEntry: file entry.
+        """
+        if mount_point is None:
+            mount_point = path_spec
+
+        def _CheckExcluded(file_entry):
+            return any(
+                find_spec.CompareLocation(file_entry, mount_point=mount_point)
+                for find_spec in excluded_find_specs or []
+            )
+
+        excluded_directories = {}
+
+        def _CheckParentExcluded(path_spec, file_system):
+            location = file_system.DirnamePath(path_spec.location)
+            if not location or location == mount_point.location:
+                return False
+
+            # Cache the result, given that a directory can contain many matches.
+            is_excluded = excluded_directories.get(location)
+            if is_excluded is None:
+                parent_path_spec = copy.copy(path_spec)
+                parent_path_spec.location = location
+
+                is_excluded = any(
+                    find_spec.ComparePathSpecLocation(
+                        parent_path_spec, file_system, mount_point=mount_point
+                    )
+                    for find_spec in excluded_find_specs
+                ) or _CheckParentExcluded(parent_path_spec, file_system)
+                excluded_directories[location] = is_excluded
+
+            return is_excluded
+
+        if included_find_specs and processed_path_specs is None:
+            processed_path_specs = set()
+
+        path_spec_generator = self._path_spec_extractor.ExtractPathSpecs(
+            path_spec,
+            find_specs=included_find_specs,
+            resolver_context=self._resolver_context,
+            skip_directory_callback=_CheckExcluded,
+        )
+        for sub_path_spec in path_spec_generator:
+            # A file entry is extracted with all its data streams, hence a path
+            # specification of an individual data stream can be ignored.
+            if getattr(sub_path_spec, "data_stream", None):
+                continue
+
+            if processed_path_specs is not None:
+                if sub_path_spec.comparable in processed_path_specs:
+                    continue
+
+                processed_path_specs.add(sub_path_spec.comparable)
+
+            file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+                sub_path_spec, resolver_context=self._resolver_context
+            )
+            if not file_entry:
+                path_spec_string = self._GetPathSpecificationString(sub_path_spec)
+                logger.warning(
+                    f"Unable to open file entry for path specification: "
+                    f"{path_spec_string:s}"
+                )
+                continue
+
+            # The inclusion filters can match a path inside an excluded directory.
+            if _CheckExcluded(file_entry) or (
+                included_find_specs
+                and excluded_find_specs
+                and _CheckParentExcluded(sub_path_spec, file_entry.GetFileSystem())
+            ):
+                logger.info(
+                    f"Skipped: {file_entry.path_spec.location:s} because of "
+                    f"exclusion filter."
+                )
+                continue
+
+            yield file_entry
+
+            if included_find_specs and file_entry.IsDirectory():
+                yield from self._ExtractFileEntries(
+                    sub_path_spec,
+                    excluded_find_specs=excluded_find_specs,
+                    mount_point=mount_point,
+                    processed_path_specs=processed_path_specs,
+                )
 
     def _ExtractFileEntry(self, file_entry, destination_path, skip_duplicates=True):
         """Extracts a file entry.
@@ -403,6 +518,30 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
             self._ExtractDataStream(
                 file_entry, "", destination_path, skip_duplicates=skip_duplicates
             )
+
+    def _GetMatchingArtifacts(self, path):
+        """Retrieves the artifacts that match an extracted path.
+
+        The contents of a directory that matches an artifact are extracted as well,
+        hence the parent directories of the path are also matched.
+
+        Args:
+          path (str): path relative to the destination path.
+
+        Returns:
+          list[str]: sorted names of the artifacts that match the path or one of its
+              parent directories.
+        """
+        artifact_names = set()
+
+        parent_path = None
+        while path and path != parent_path:
+            artifact_names.update(
+                self._filter_collection.GetMatchingArtifacts(path, os.sep)
+            )
+            parent_path, path = path, os.path.dirname(path)
+
+        return sorted(artifact_names)
 
     # TODO: merge with collector and/or engine.
     def _Extract(
@@ -500,36 +639,11 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         output_writer.Write("Extracting file entries.\n")
 
         for file_system_path_spec in file_system_path_specs:
-            path_spec_generator = self._path_spec_extractor.ExtractPathSpecs(
+            for file_entry in self._ExtractFileEntries(
                 file_system_path_spec,
-                find_specs=included_find_specs,
-                resolver_context=self._resolver_context,
-            )
-            for path_spec in path_spec_generator:
-                file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-                    path_spec, resolver_context=self._resolver_context
-                )
-                if not file_entry:
-                    path_spec_string = self._GetPathSpecificationString(path_spec)
-                    logger.warning(
-                        f"Unable to open file entry for path specification: "
-                        f"{path_spec_string:s}"
-                    )
-                    continue
-
-                skip_file_entry = False
-                for find_spec in excluded_find_specs or []:
-                    skip_file_entry = find_spec.CompareLocation(file_entry)
-                    if skip_file_entry:
-                        break
-
-                if skip_file_entry:
-                    logger.info(
-                        f"Skipped: {file_entry.path_spec.location:s} because of "
-                        f"exclusion filter."
-                    )
-                    continue
-
+                excluded_find_specs=excluded_find_specs,
+                included_find_specs=included_find_specs,
+            ):
                 self._ExtractFileEntry(
                     file_entry, destination_path, skip_duplicates=skip_duplicates
                 )

@@ -381,13 +381,18 @@ class PathSpecExtractor:
 
     _MAXIMUM_DEPTH = 255
 
-    def _ExtractPathSpecsFromDirectory(self, file_entry, depth=0):
+    def _ExtractPathSpecsFromDirectory(
+        self, file_entry, depth=0, skip_directory_callback=None
+    ):
         """Extracts path specification from a directory.
 
         Args:
           file_entry (dfvfs.FileEntry): file entry that refers to the directory.
           depth (Optional[int]): current depth where 0 represents the file system
               root.
+          skip_directory_callback (Optional[callable]): function that is called with
+              the file entry of a directory and returns True if the contents of
+              the directory should be skipped.
 
         Yields:
           dfvfs.PathSpec: path specification of a file entry found in the directory.
@@ -424,7 +429,9 @@ class PathSpecExtractor:
                 if file_entry.IsRoot() and sub_file_entry.name == "$OrphanFiles":
                     continue
 
-            if sub_file_entry.IsDirectory():
+            if sub_file_entry.IsDirectory() and not (
+                skip_directory_callback and skip_directory_callback(sub_file_entry)
+            ):
                 sub_directories.append(sub_file_entry)
 
             yield from self._ExtractPathSpecsFromFile(sub_file_entry)
@@ -432,7 +439,9 @@ class PathSpecExtractor:
         for sub_file_entry in sub_directories:
             try:
                 yield from self._ExtractPathSpecsFromDirectory(
-                    sub_file_entry, depth=depth + 1
+                    sub_file_entry,
+                    depth=depth + 1,
+                    skip_directory_callback=skip_directory_callback,
                 )
 
             except (
@@ -474,6 +483,7 @@ class PathSpecExtractor:
         find_specs=None,
         recurse_file_system=True,
         resolver_context=None,
+        skip_directory_callback=None,
     ):
         """Extracts path specification from a file system within a specific source.
 
@@ -485,6 +495,9 @@ class PathSpecExtractor:
           recurse_file_system (Optional[bool]): True if extraction should
               recurse into a file system.
           resolver_context (Optional[dfvfs.Context]): resolver context.
+          skip_directory_callback (Optional[callable]): function that is called with
+              the file entry of a directory and returns True if the contents of
+              the directory should be skipped.
 
         Yields:
           dfvfs.PathSpec: path specification of a file entry found in
@@ -513,7 +526,9 @@ class PathSpecExtractor:
                 elif recurse_file_system:
                     file_entry = file_system.GetFileEntryByPathSpec(path_spec)
                     if file_entry:
-                        yield from self._ExtractPathSpecsFromDirectory(file_entry)
+                        yield from self._ExtractPathSpecsFromDirectory(
+                            file_entry, skip_directory_callback=skip_directory_callback
+                        )
 
                 else:
                     yield path_spec
@@ -547,6 +562,7 @@ class PathSpecExtractor:
         find_specs=None,
         recurse_file_system=True,
         resolver_context=None,
+        skip_directory_callback=None,
     ):
         """Extracts path specification from a specific source.
 
@@ -557,6 +573,9 @@ class PathSpecExtractor:
           recurse_file_system (Optional[bool]): True if extraction should
               recurse into a file system.
           resolver_context (Optional[dfvfs.Context]): resolver context.
+          skip_directory_callback (Optional[callable]): function that is called with
+              the file entry of a directory and returns True if the contents of
+              the directory should be skipped.
 
         Yields:
           dfvfs.PathSpec: path specification of a file entry found in the source.
@@ -599,4 +618,5 @@ class PathSpecExtractor:
                 find_specs=find_specs,
                 recurse_file_system=recurse_file_system,
                 resolver_context=resolver_context,
+                skip_directory_callback=skip_directory_callback,
             )

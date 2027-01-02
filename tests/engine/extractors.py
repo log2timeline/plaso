@@ -950,6 +950,58 @@ class PathSpecExtractorTest(test_lib.EngineTestCase):
             )
             self.assertEqual(len(path_specs), 4)
 
+    def testExtractPathSpecsFileSystemWithSkipDirectoryCallback(self):
+        """Tests the ExtractPathSpecs function with a skip directory callback."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            for path_segments in (
+                ("a_directory",),
+                ("a_directory", "sub"),
+                ("another_directory",),
+                ("another_directory", "sub"),
+                ("another_directory", "sub", "sub"),
+            ):
+                os.mkdir(os.path.join(temp_directory, *path_segments))
+
+            source_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=temp_directory
+            )
+            test_extractor = extractors.PathSpecExtractor()
+
+            for skipped_name, expected_paths in (
+                (
+                    "a_directory",
+                    [
+                        "a_directory",
+                        "another_directory",
+                        "another_directory/sub",
+                        "another_directory/sub/sub",
+                    ],
+                ),
+                (
+                    "sub",
+                    [
+                        "a_directory",
+                        "a_directory/sub",
+                        "another_directory",
+                        "another_directory/sub",
+                    ],
+                ),
+            ):
+                path_specs = test_extractor.ExtractPathSpecs(
+                    source_path_spec,
+                    resolver_context=context.Context(),
+                    skip_directory_callback=(
+                        lambda file_entry, name=skipped_name: file_entry.name == name
+                    ),
+                )
+                paths = sorted(
+                    os.path.relpath(path_spec.location, temp_directory).replace(
+                        os.path.sep, "/"
+                    )
+                    for path_spec in path_specs
+                )
+                self.assertEqual(paths, expected_paths)
+
     def testExtractPathSpecsFileSystemWithFindSpecs(self):
         """Tests the ExtractPathSpecs function with find specifications."""
         test_file_path = self._GetTestFilePath(["evtx", "System.evtx"])
