@@ -53,6 +53,7 @@ parsers:
 - jsonl/docker_layer_config
 - jsonl/kunai
 - filestat
+- linux_group
 - olecf
 - pls_recall
 - sqlite/google_drive
