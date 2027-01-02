@@ -92,6 +92,14 @@ plaso.parsers.text\_plugins.bitbucket\_audit module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.text\_plugins.cisco\_asa module
+---------------------------------------------
+
+.. automodule:: plaso.parsers.text_plugins.cisco_asa
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.text\_plugins.confluence\_access module
 -----------------------------------------------------
 
