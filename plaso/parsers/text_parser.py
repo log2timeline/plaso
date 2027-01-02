@@ -121,6 +121,9 @@ class TextLogParser(interface.FileObjectParser):
     NAME = "text"
     DATA_FORMAT = "text-based log file"
 
+    # Note that "\x1d" (group separator) is not considered a non-text
+    # character since the ENRICHED auditd log format uses it to separate
+    # the interpreted values from the raw record.
     _NON_TEXT_CHARACTERS = frozenset(
         [
             "\x00",
