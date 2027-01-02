@@ -1318,6 +1318,12 @@ attribute_mappings:
   description: 'Content Modification Time'
 place_holder_event: true
 ---
+data_type: 'nginx:error_log:entry'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
 data_type: 'olecf:dest_list:entry'
 attribute_mappings:
 - name: 'modification_time'

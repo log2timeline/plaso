@@ -220,6 +220,14 @@ plaso.parsers.text\_plugins.macos\_wifi module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.text\_plugins.nginx\_error module
+-----------------------------------------------
+
+.. automodule:: plaso.parsers.text_plugins.nginx_error
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.text\_plugins.popcontest module
 ---------------------------------------------
 
