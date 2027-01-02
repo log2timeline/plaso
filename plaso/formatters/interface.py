@@ -199,6 +199,62 @@ class FlagsEventFormatterHelper(EventFormatterHelper):
         event_values[self.output_attribute] = ", ".join(output_values)
 
 
+class RangeEventFormatterHelper(EventFormatterHelper):
+    """Helper for formatting integer event data using inclusive ranges.
+
+    Attributes:
+      default (str): default value.
+      input_attribute (str): name of the attribute that contains the input value.
+      output_attribute (str): name of the attribute where the output value
+          should be stored.
+      ranges (list[tuple]): inclusive minimum, maximum and output value tuples.
+          A None minimum or maximum denotes an unbounded endpoint.
+    """
+
+    def __init__(
+        self, default=None, input_attribute=None, output_attribute=None, ranges=None
+    ):
+        """Initializes a helper for formatting integer event data.
+
+        Args:
+          default (Optional[str]): default value.
+          input_attribute (Optional[str]): name of the input attribute.
+          output_attribute (Optional[str]): name of the output attribute.
+          ranges (Optional[list[tuple]]): inclusive minimum, maximum and output
+              value tuples, which must not overlap.
+        """
+        super().__init__()
+        self.default = default
+        self.input_attribute = input_attribute
+        self.output_attribute = output_attribute
+        self.ranges = ranges or []
+
+    def FormatEventValues(self, output_mediator, event_values):
+        """Formats event values using the helper.
+
+        If there is no matching range and the default is None, the original
+        value is used. Missing values are not formatted.
+
+        Args:
+          output_mediator (OutputMediator): output mediator.
+          event_values (dict[str, object]): event values.
+        """
+        input_value = event_values.get(self.input_attribute)
+        if input_value is None:
+            return
+
+        if isinstance(input_value, int) and not isinstance(input_value, bool):
+            for minimum, maximum, output_value in self.ranges:
+                if (minimum is None or input_value >= minimum) and (
+                    maximum is None or input_value <= maximum
+                ):
+                    event_values[self.output_attribute] = output_value
+                    return
+
+        default_value = self.default if self.default is not None else input_value
+        event_values[self.output_attribute] = default_value
+
+
 class EventFormatter:
     """Base class to format event values.
 

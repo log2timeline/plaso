@@ -161,6 +161,91 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.ParseError):
             test_formatters_file._ReadFormatterDefinition(definition_values)
 
+    def testReadRangeHelpers(self):
+        """Tests reading and using range helpers from YAML."""
+        test_formatters_file = yaml_formatters_file.YAMLFormattersFile()
+        file_object = io.StringIO(
+            "type: conditional\n"
+            "data_type: test:signal\n"
+            "message:\n"
+            "- 'Signal strength: {rssi}'\n"
+            "- 'Signal category: {rssi_label}'\n"
+            "short_message:\n"
+            "- '{rssi}'\n"
+            "short_source: TEST\n"
+            "source: Test signal\n"
+            "range_helpers:\n"
+            "- input_attribute: rssi\n"
+            "  output_attribute: rssi_label\n"
+            "  default_value: UNKNOWN\n"
+            "  ranges:\n"
+            "  - minimum: -79\n"
+            "    value: high\n"
+            "  - maximum: -100\n"
+            "    value: low\n"
+            "  - minimum: -99\n"
+            "    maximum: -80\n"
+            "    value: medium\n"
+        )
+        formatters = list(test_formatters_file._ReadFromFileObject(file_object))
+        self.assertEqual(len(formatters), 1)
+        self.assertEqual(len(formatters[0].helpers), 1)
+
+        event_values = {"rssi": -97}
+        formatters[0].FormatEventValues(None, event_values)
+        self.assertEqual(event_values, {"rssi": -97, "rssi_label": "medium"})
+        self.assertEqual(
+            formatters[0].GetMessage(event_values),
+            "Signal strength: -97 Signal category: medium",
+        )
+        self.assertEqual(formatters[0].GetMessageShort(event_values), "-97")
+
+    def testReadRangeHelpersErrors(self):
+        """Tests validation of invalid range helpers."""
+        test_formatters_file = yaml_formatters_file.YAMLFormattersFile()
+        formatter = test_formatters_file._ReadFormatterDefinition(self._FORMATTERS_YAML)
+
+        valid_range = {"minimum": -99, "maximum": -80, "value": "medium"}
+        valid_helper = {
+            "input_attribute": "rssi",
+            "output_attribute": "rssi_label",
+            "ranges": [valid_range],
+        }
+
+        for invalid_helpers in (
+            {},
+            [None],
+            [{**valid_helper, "input_attribute": ""}],
+            [{**valid_helper, "output_attribute": ""}],
+            [{**valid_helper, "default_value": 5}],
+            [{**valid_helper, "ranges": []}],
+            [{**valid_helper, "ranges": {"minimum": 0}}],
+            [{**valid_helper, "ranges": [None]}],
+            [{**valid_helper, "ranges": [{"value": "all"}]}],
+            [{**valid_helper, "ranges": [{**valid_range, "minimum": True}]}],
+            [{**valid_helper, "ranges": [{**valid_range, "maximum": "-80"}]}],
+            [{**valid_helper, "ranges": [{**valid_range, "maximum": -100}]}],
+            [{**valid_helper, "ranges": [{**valid_range, "value": None}]}],
+            [
+                {
+                    **valid_helper,
+                    "ranges": [valid_range, {"minimum": -80, "value": "high"}],
+                }
+            ],
+            [
+                {
+                    **valid_helper,
+                    "ranges": [
+                        {"minimum": 0, "value": "one"},
+                        {"minimum": 1, "value": "two"},
+                    ],
+                }
+            ],
+        ):
+            with self.subTest(invalid_helpers=invalid_helpers):
+                with self.assertRaises(errors.ParseError):
+                    test_formatters_file._ReadRangeHelpers(formatter, invalid_helpers)
+
     def testReadHelpersErrors(self):
         """Tests error handling in helper reader methods."""
         test_formatters_file = yaml_formatters_file.YAMLFormattersFile()

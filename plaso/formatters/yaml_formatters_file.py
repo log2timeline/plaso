@@ -30,6 +30,9 @@ class YAMLFormattersFile:
     * data_type, defines the corresponding event data type;
     * message, defines the message string of a "basic" formatter or a list of
       message string pieces of a "conditional" formatter;
+    * range_helpers, defines optional mappings from inclusive integer ranges to
+      output values. Each range has a value and at least one of minimum or
+      maximum. Omitted endpoints are unbounded; ranges must not overlap;
     * separator, defines the message and short message string pieces separator;
     * short_message, defines the short message string of a "basic" formatter or
       a list of short message string pieces of a "conditional" formatter;
@@ -45,6 +48,7 @@ class YAMLFormattersFile:
             "enumeration_helpers",
             "flags_helpers",
             "message",
+            "range_helpers",
             "separator",
             "short_message",
             "short_source",
@@ -205,6 +209,95 @@ class YAMLFormattersFile:
             )
             formatter.AddHelper(helper)
 
+    def _ReadRangeDefinitions(self, range_definitions):
+        """Reads and validates inclusive integer ranges.
+
+        Args:
+          range_definitions (list[dict[str, object]]): range definitions.
+
+        Returns:
+          list[tuple]: sorted minimum, maximum and output value tuples.
+
+        Raises:
+          ParseError: if the range definitions are incorrect.
+        """
+        if not isinstance(range_definitions, list) or not range_definitions:
+            raise errors.ParseError("Invalid range helper missing ranges.")
+
+        ranges = []
+        for range_definition in range_definitions:
+            if not isinstance(range_definition, dict):
+                raise errors.ParseError("Invalid range definition.")
+
+            minimum = range_definition.get("minimum")
+            maximum = range_definition.get("maximum")
+            value = range_definition.get("value")
+            if minimum is None and maximum is None:
+                raise errors.ParseError("Invalid range missing endpoints.")
+
+            for endpoint in (minimum, maximum):
+                if endpoint is not None and (
+                    not isinstance(endpoint, int) or isinstance(endpoint, bool)
+                ):
+                    raise errors.ParseError("Invalid range endpoint: expected integer.")
+
+            if minimum is not None and maximum is not None and minimum > maximum:
+                raise errors.ParseError("Invalid range: minimum exceeds maximum.")
+
+            if not isinstance(value, str):
+                raise errors.ParseError("Invalid range missing string value.")
+
+            ranges.append((minimum, maximum, value))
+
+        ranges.sort(key=lambda item: (item[0] is not None, item[0] or 0))
+        for previous, current in zip(ranges, ranges[1:]):
+            if previous[1] is None or current[0] is None or previous[1] >= current[0]:
+                raise errors.ParseError("Invalid range helper: overlapping ranges.")
+
+        return ranges
+
+    def _ReadRangeHelpers(self, formatter, range_helpers_definition_values):
+        """Reads range helper definitions from a list.
+
+        Args:
+          formatter (EventFormatter): an event formatter.
+          range_helpers_definition_values (list[dict[str, object]]): range
+              helper definition values.
+
+        Raises:
+          ParseError: if the range helper definitions are incorrect.
+        """
+        if not isinstance(range_helpers_definition_values, list):
+            raise errors.ParseError("Invalid range helpers definition.")
+
+        for range_helper in range_helpers_definition_values:
+            if not isinstance(range_helper, dict):
+                raise errors.ParseError("Invalid range helper definition.")
+
+            input_attribute = range_helper.get("input_attribute")
+            if not isinstance(input_attribute, str) or not input_attribute:
+                raise errors.ParseError("Invalid range helper missing input attribute.")
+
+            output_attribute = range_helper.get("output_attribute")
+            if not isinstance(output_attribute, str) or not output_attribute:
+                raise errors.ParseError(
+                    "Invalid range helper missing output attribute."
+                )
+
+            ranges = self._ReadRangeDefinitions(range_helper.get("ranges"))
+
+            default_value = range_helper.get("default_value")
+            if default_value is not None and not isinstance(default_value, str):
+                raise errors.ParseError("Invalid range helper default value.")
+
+            helper = interface.RangeEventFormatterHelper(
+                default=default_value,
+                input_attribute=input_attribute,
+                output_attribute=output_attribute,
+                ranges=ranges,
+            )
+            formatter.AddHelper(helper)
+
     def _ReadFormatterDefinition(self, formatter_definition_values):
         """Reads an event formatter definition from a dictionary.
 
@@ -318,6 +411,9 @@ class YAMLFormattersFile:
 
         flags_helpers = formatter_definition_values.get("flags_helpers") or []
         self._ReadFlagsHelpers(formatter, flags_helpers)
+
+        range_helpers = formatter_definition_values.get("range_helpers", [])
+        self._ReadRangeHelpers(formatter, range_helpers)
 
         if short_source and source:
             formatter.source_mapping = (short_source, source)
