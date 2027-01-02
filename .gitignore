@@ -38,6 +38,9 @@
 # Visual Studio Code files
 /.vscode
 
+# Test cache files
+/.pytest_cache
+
 # Test coverage files
 .coverage
 coverage.xml

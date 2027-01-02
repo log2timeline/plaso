@@ -123,6 +123,7 @@ class TestZMQSocket:
     Attributes:
       bound_addresses (list[str]): addresses passed to bind.
       close_calls (list[object]): linger arguments passed to close.
+      closed (bool): True if the socket is closed.
       hwm (int): high water mark configured on the socket.
       poll_result (int): value returned by poll.
       recv_error (Optional[Exception]): exception raised by recv_pyobj.
@@ -139,6 +140,7 @@ class TestZMQSocket:
         super().__init__()
         self.bound_addresses = []
         self.close_calls = []
+        self.closed = False
         self.hwm = 0
         self.poll_result = 0
         self.recv_error = None
@@ -160,6 +162,7 @@ class TestZMQSocket:
           linger (Optional[int]): linger period in milliseconds.
         """
         self.close_calls.append(linger)
+        self.closed = True
 
     def poll(self, timeout=None):  # pylint: disable=unused-argument
         """Returns the configured poll result.
@@ -314,6 +317,25 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
             zmq_socket.close()
             zmq_context.term()
             test_queue.Close(abort=True)
+
+    def testCloseReleasesPort(self):
+        """Tests that closing a queue releases the port it is bound to."""
+        for abort in (False, True):
+            test_queue = zeromq_queue.ZeroMQPushBindQueue(
+                delay_open=False, linger_seconds=0, name="close_pushbind"
+            )
+            port = test_queue.port
+            test_queue.Close(abort=abort)
+
+            # Closing a queue that was already closed due to an abort condition
+            # should not raise.
+            test_queue.Close(abort=True)
+
+            test_queue = zeromq_queue.ZeroMQPushBindQueue(
+                delay_open=False, linger_seconds=0, name="close_pushbind", port=port
+            )
+            self.assertEqual(test_queue.port, port)
+            test_queue.Close()
 
     def testPushPullQueues(self):
         """Tests than an item can be transferred between push and pull queues."""
@@ -511,6 +533,55 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         test_queue.Close()
         with self.assertRaises(errors.QueueAlreadyClosed):
             test_queue.Close(abort=False)
+
+    def _CheckCloseWhileSocketInUse(self, test_queue, method_name, function):
+        """Checks that Close does not close a socket that is being used.
+
+        Args:
+          test_queue (ZeroMQQueue): queue to test.
+          method_name (str): name of the queue method that is called while the socket
+              is being used.
+          function (callable): function that uses the socket.
+        """
+        closed_values = []
+
+        def _Close(*unused_args):
+            # Close can be called by a signal handler or a different thread.
+            test_queue.Close(abort=True)
+            closed_values.append(test_queue._zmq_socket.closed)
+
+        with _AttributePatch(test_queue, method_name, _Close):
+            self.assertIsNone(function())
+
+        self.assertEqual(closed_values, [False])
+
+        test_queue.Close(abort=True)
+        self.assertTrue(test_queue._zmq_socket.closed)
+
+    def testCloseWhileSocketInUse(self):
+        """Tests that Close does not close a socket that is being used."""
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            delay_open=False, linger_seconds=0, name="in_use_push"
+        )
+        self._CheckCloseWhileSocketInUse(
+            test_queue, "_SendItem", lambda: test_queue.PushItem("item")
+        )
+
+        test_queue = ZeroMQPullBindQueue(
+            delay_open=False, linger_seconds=0, name="in_use_pull"
+        )
+        self._CheckCloseWhileSocketInUse(
+            test_queue, "_ReceiveItemOnActivity", test_queue.PopItem
+        )
+
+        # Without a connected peer the request cannot be sent and the socket is
+        # recreated.
+        test_queue = ZeroMQRequestBindQueue(
+            delay_open=False, linger_seconds=0, name="in_use_request"
+        )
+        self._CheckCloseWhileSocketInUse(
+            test_queue, "_CreateZMQSocket", test_queue.PopItem
+        )
 
     def testPullQueueEdgeCases(self):
         """Tests ZeroMQPullQueue PushItem and PopItem edge cases."""
