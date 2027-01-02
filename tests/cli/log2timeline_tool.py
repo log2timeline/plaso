@@ -442,6 +442,12 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
 
         settings = test_tool._GetProcessingSettings()
         self.assertIn(("Processing mode", "multi process"), settings)
+        self.assertNotIn(("Skip hashing", "excluded files"), settings)
+
+        test_tool._hasher_skip_excluded_files = True
+
+        settings = test_tool._GetProcessingSettings()
+        self.assertIn(("Skip hashing", "excluded files"), settings)
 
     def testExtractEventsFromSourcesOnAPFSImage(self):
         """Tests the ExtractEventsFromSources function on APFS image."""

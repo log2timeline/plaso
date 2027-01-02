@@ -163,6 +163,7 @@ class EventExtractionWorker:
         self._excluded_find_specs = []
         self._force_parser = force_parser
         self._hasher_file_size_limit = None
+        self._hasher_skip_excluded_files = False
         self._local_directory_path_specs = []
         self._mount_points = []
         self._path_spec_extractor = extractors.PathSpecExtractor()
@@ -174,7 +175,12 @@ class EventExtractionWorker:
         self.processing_status = definitions.STATUS_INDICATOR_IDLE
 
     def _AnalyzeDataStream(
-        self, file_entry, data_stream_name, display_name, event_data_stream
+        self,
+        file_entry,
+        data_stream_name,
+        display_name,
+        event_data_stream,
+        skip_hashers=False,
     ):
         """Analyzes the contents of a specific data stream of a file entry.
 
@@ -190,11 +196,19 @@ class EventExtractionWorker:
               currently being analyzed.
           event_data_stream (EventDataStream): event data stream attribute
                container.
+          skip_hashers (Optional[bool]): True if hashers should not process
+              the data stream.
 
         Raises:
           RuntimeError: if the file-like object cannot be retrieved from
               the file entry.
         """
+        if skip_hashers and all(
+            isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
+            for analyzer_object in self._analyzers
+        ):
+            return
+
         logger.debug(f"[AnalyzeDataStream] analyzing file: {display_name:s}")
 
         if self._processing_profiler:
@@ -210,7 +224,12 @@ class EventExtractionWorker:
                     )
                 )
 
-            self._AnalyzeFileObject(file_object, display_name, event_data_stream)
+            self._AnalyzeFileObject(
+                file_object,
+                display_name,
+                event_data_stream,
+                skip_hashers=skip_hashers,
+            )
 
         finally:
             if self._processing_profiler:
@@ -218,7 +237,9 @@ class EventExtractionWorker:
 
         logger.debug(f"[AnalyzeDataStream] completed analyzing file: {display_name:s}")
 
-    def _AnalyzeFileObject(self, file_object, display_name, event_data_stream):
+    def _AnalyzeFileObject(
+        self, file_object, display_name, event_data_stream, skip_hashers=False
+    ):
         """Processes a file-like object with analyzers.
 
         Args:
@@ -227,8 +248,13 @@ class EventExtractionWorker:
               currently being analyzed.
           event_data_stream (EventDataStream): event data stream attribute
                container.
+          skip_hashers (Optional[bool]): True if hashers should not process
+              the file-like object.
         """
         file_size = file_object.get_size()
+
+        if self._hasher_file_size_limit and file_size > self._hasher_file_size_limit:
+            skip_hashers = True
 
         active_analyzers = []
         for analyzer_object in self._analyzers:
@@ -238,10 +264,8 @@ class EventExtractionWorker:
             ):
                 continue
 
-            if (
-                isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
-                and self._hasher_file_size_limit
-                and file_size > self._hasher_file_size_limit
+            if skip_hashers and isinstance(
+                analyzer_object, hashing_analyzer.HashingAnalyzer
             ):
                 continue
 
@@ -855,6 +879,7 @@ class EventExtractionWorker:
             f'"{data_stream_name:s}" of file entry: {display_name:s}'
         )
         event_data_stream = None
+        skip_content_extraction = None
         if data_stream:
             display_name = parser_mediator.GetDisplayName()
 
@@ -866,10 +891,21 @@ class EventExtractionWorker:
             event_data_stream.path_spec = path_spec
 
             if self._analyzers:
+                skip_hashers = False
+                if self._hasher_skip_excluded_files:
+                    skip_content_extraction = self._CanSkipContentExtraction(
+                        file_entry, data_stream=data_stream
+                    )
+                    skip_hashers = skip_content_extraction
+
                 # Since AnalyzeDataStream generates event data stream attributes it
                 # needs to be called before producing events.
                 self._AnalyzeDataStream(
-                    file_entry, data_stream.name, display_name, event_data_stream
+                    file_entry,
+                    data_stream.name,
+                    display_name,
+                    event_data_stream,
+                    skip_hashers=skip_hashers,
                 )
 
         parser_mediator.ProduceEventDataStream(event_data_stream)
@@ -882,9 +918,11 @@ class EventExtractionWorker:
             return
 
         # Determine if the content of the file entry should not be extracted.
-        skip_content_extraction = self._CanSkipContentExtraction(
-            file_entry, data_stream=data_stream
-        )
+        if skip_content_extraction is None:
+            skip_content_extraction = self._CanSkipContentExtraction(
+                file_entry, data_stream=data_stream
+            )
+
         if skip_content_extraction:
             display_name = parser_mediator.GetDisplayName()
             logger.debug(f"Skipping content extraction of: {display_name:s}")
@@ -1164,6 +1202,7 @@ class EventExtractionWorker:
         """
         self._SetArchiveTypes(configuration.archive_types_string)
         self._hasher_file_size_limit = configuration.hasher_file_size_limit
+        self._hasher_skip_excluded_files = configuration.hasher_skip_excluded_files
         self._SetHashers(configuration.hasher_names_string)
         self._process_compressed_streams = configuration.process_compressed_streams
         self._SetYaraRules(configuration.yara_rules_string)

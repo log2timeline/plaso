@@ -269,6 +269,63 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             events.EventDataStream.CONTAINER_TYPE, event_data_stream_identifier
         )
 
+    def _GetFakeFileEntry(self, location, file_data):
+        """Retrieves a file entry of a file in a fake file system.
+
+        Args:
+          location (str): location of the file in the fake file system.
+          file_data (bytes): data of the file.
+
+        Returns:
+          dfvfs.FileEntry: file entry.
+        """
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(location, file_data)
+
+        path_spec = fake_path_spec.FakePathSpec(location=location)
+        return file_system_builder.file_system.GetFileEntryByPathSpec(path_spec)
+
+    def _GetHashesOfProcessedFileEntry(self, extraction_worker, file_entry):
+        """Processes a file entry and retrieves the hashes of its event data stream.
+
+        Args:
+          extraction_worker (EventExtractionWorker): worker to process the file
+              entry.
+          file_entry (dfvfs.FileEntry): file entry.
+
+        Returns:
+          list[str]: MD5 hashes of the event data streams of the produced event
+              data, where None represents an event data stream without a hash.
+        """
+        session = sessions.Session()
+
+        resolver_context = context.Context()
+        parser_mediator = parsers_mediator.ParserMediator(
+            resolver_context=resolver_context
+        )
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator.SetStorageWriter(storage_writer)
+
+        storage_writer.Open()
+
+        try:
+            storage_writer.AddAttributeContainer(session)
+
+            extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
+
+            md5_hashes = []
+            for event_data in storage_writer.GetAttributeContainers("event_data"):
+                event_data_stream = self._GetEventDataStreamOfEventData(
+                    storage_writer, event_data
+                )
+                md5_hashes.append(getattr(event_data_stream, "md5_hash", None))
+
+        finally:
+            storage_writer.Close()
+
+        return md5_hashes
+
     def _GetEventSourceLocations(self, storage_writer):
         """Retrieves the locations of the event sources.
 
@@ -559,6 +616,16 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         extraction_worker = worker.EventExtractionWorker()
 
         file_entry = self._GetTestFileEntry(["syslog.tgz"])
+
+        result = extraction_worker._CanSkipContentExtraction(file_entry)
+        self.assertFalse(result)
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+
+        result = extraction_worker._CanSkipContentExtraction(file_entry)
+        self.assertTrue(result)
+
+        file_entry = self._GetFakeFileEntry("/Windows/pagefile.sys", b"pagefile")
 
         result = extraction_worker._CanSkipContentExtraction(file_entry)
         self.assertFalse(result)
@@ -1705,6 +1772,138 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
         storage_writer.Close()
 
+    def testExtractionWorkerHashingSkipExcludedFiles(self):
+        """Tests that the worker skips hashing of files excluded from extraction."""
+        pagefile_md5 = "5df5c29e8a832e37deb6dfab14da9597"
+
+        configuration = configurations.ExtractionConfiguration()
+        configuration.hasher_names_string = "md5"
+
+        extraction_worker = worker.EventExtractionWorker()
+        extraction_worker.SetExtractionConfiguration(configuration)
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+        md5_hashes = self._GetHashesOfProcessedFileEntry(extraction_worker, file_entry)
+        self.assertEqual(md5_hashes, [pagefile_md5])
+
+        configuration.hasher_skip_excluded_files = True
+
+        extraction_worker = worker.EventExtractionWorker()
+        extraction_worker.SetExtractionConfiguration(configuration)
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+        md5_hashes = self._GetHashesOfProcessedFileEntry(extraction_worker, file_entry)
+        self.assertEqual(md5_hashes, [None])
+
+        # A file that is not excluded from content extraction is still hashed.
+        file_entry = self._GetTestFileEntry(["empty_file"])
+        md5_hashes = self._GetHashesOfProcessedFileEntry(extraction_worker, file_entry)
+        self.assertEqual(md5_hashes, ["d41d8cd98f00b204e9800998ecf8427e"])
+
+    @unittest.skipIf(yara is None, "missing yara support")
+    def testExtractionWorkerHashingSkipExcludedFilesWithYara(self):
+        """Tests that files excluded from extraction are still matched with Yara."""
+        configuration = configurations.ExtractionConfiguration()
+        configuration.hasher_names_string = "md5"
+        configuration.hasher_skip_excluded_files = True
+        configuration.yara_rules_string = (
+            'rule test_pagefile { strings: $a = "pagefile" condition: $a }'
+        )
+        extraction_worker = worker.EventExtractionWorker()
+        extraction_worker.SetExtractionConfiguration(configuration)
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        storage_writer.Open()
+
+        try:
+            extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
+
+            event_data_streams = list(
+                storage_writer.GetAttributeContainers("event_data_stream")
+            )
+            self.assertEqual(len(event_data_streams), 1)
+            self.assertIsNone(event_data_streams[0].md5_hash)
+            self.assertEqual(event_data_streams[0].yara_match, ["test_pagefile"])
+
+        finally:
+            storage_writer.Close()
+
+    def testProcessFileEntryDataStreamSkipHashers(self):
+        """Tests that only the default data stream of an excluded file is not hashed."""
+        configuration = configurations.ExtractionConfiguration()
+        configuration.hasher_names_string = "md5"
+        configuration.hasher_skip_excluded_files = True
+        configuration.process_compressed_streams = False
+
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+        extraction_worker.SetExtractionConfiguration(configuration)
+
+        skip_hashers_per_data_stream = {}
+
+        def _AnalyzeDataStream(
+            unused_file_entry, data_stream_name, *unused_args, skip_hashers=False
+        ):
+            skip_hashers_per_data_stream[data_stream_name] = skip_hashers
+
+        setattr(extraction_worker, "_AnalyzeDataStream", _AnalyzeDataStream)
+        setattr(
+            extraction_worker,
+            "_ExtractContentFromDataStream",
+            lambda *unused_args: None,
+        )
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SetFileEntry(file_entry)
+
+        storage_writer.Open()
+
+        try:
+            for name in ("", "test"):
+                data_stream = _FakeDataStream(is_default=not name, name=name)
+                extraction_worker._ProcessFileEntryDataStream(
+                    parser_mediator, file_entry, data_stream
+                )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(skip_hashers_per_data_stream, {"": True, "test": False})
+
+        # Without the option an error while determining if the file is excluded should
+        # not prevent the file from being hashed.
+        extraction_worker._hasher_skip_excluded_files = False
+        skip_hashers_per_data_stream.clear()
+
+        def _CanSkipContentExtraction(*unused_args, **unused_kwargs):
+            raise dfvfs_errors.BackEndError("test")
+
+        setattr(
+            extraction_worker, "_CanSkipContentExtraction", _CanSkipContentExtraction
+        )
+
+        storage_writer.Open()
+
+        try:
+            data_stream = _FakeDataStream(is_default=True, name="")
+            with self.assertRaises(dfvfs_errors.BackEndError):
+                extraction_worker._ProcessFileEntryDataStream(
+                    parser_mediator, file_entry, data_stream
+                )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(skip_hashers_per_data_stream, {"": False})
+
     def testSetYaraRulesWithoutYaraAnalyzer(self):
         """Tests _SetYaraRules when the Yara analyzer is not available."""
         extraction_worker = worker.EventExtractionWorker()
@@ -1809,6 +2008,20 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         # Hasher was skipped so no empty-file MD5 hash should be recorded.
         self.assertIsNone(getattr(eds2, "md5_hash", None))
         self.assertEqual(getattr(eds2, "test_result", None), "is_vegetable")
+
+        # The file is not read if there is no analyzer left to process it.
+        extraction_worker._analyzers = extraction_worker._analyzers[:2]
+        file_object.seek(0, os.SEEK_SET)
+        extraction_worker._AnalyzeFileObject(
+            file_object, "syslog", events.EventDataStream()
+        )
+        self.assertEqual(file_object.tell(), 0)
+
+        # The data stream is not opened if only hashers are set and skipped.
+        extraction_worker._analyzers = extraction_worker._analyzers[:1]
+        extraction_worker._AnalyzeDataStream(
+            bad_entry, "", "missing", events.EventDataStream(), skip_hashers=True
+        )
 
         # Abort before loop (outer break) and abort mid-analyzers (inner break).
         extraction_worker._abort = True

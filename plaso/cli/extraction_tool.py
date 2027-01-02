@@ -194,6 +194,9 @@ class ExtractionTool(
         )
         configuration.extraction.extract_winreg_binary = self._extract_winreg_binary
         configuration.extraction.hasher_names_string = self._hasher_names_string
+        configuration.extraction.hasher_skip_excluded_files = (
+            self._hasher_skip_excluded_files
+        )
         configuration.extraction.process_compressed_streams = (
             self._process_compressed_streams
         )
@@ -340,6 +343,8 @@ class ExtractionTool(
             ("Hashers", self._hasher_names_string or "none"),
         ]
 
+        if self._hasher_skip_excluded_files:
+            settings.append(("Skip hashing", "excluded files"))
         if self._archive_types_string and self._archive_types_string != "none":
             settings.append(("Archive types", self._archive_types_string))
         if self._yara_rules_string:
