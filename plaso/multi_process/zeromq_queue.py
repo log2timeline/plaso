@@ -80,6 +80,7 @@ class ZeroMQQueue(plaso_queue.Queue):
         self._terminate_event = None
         self._zmq_context = None
         self._zmq_socket = None
+        self._zmq_socket_in_use = False
 
         self.name = name
         self.port = port
@@ -175,6 +176,21 @@ class ZeroMQQueue(plaso_queue.Queue):
         """
         self._zmq_socket.hwm = self._high_water_mark
 
+    def _CloseZMQSocket(self):
+        """Closes the ZeroMQ socket and terminates the ZeroMQ context."""
+        if self._zmq_socket and not self._zmq_socket.closed:
+            logger.debug(f"[{self.name:s}] Closing socket.")
+            self._zmq_socket.close(linger=self._linger_seconds * 1000)
+
+        # Unset the context first, since terminating the same context from different
+        # threads is not safe.
+        zmq_context = self._zmq_context
+        self._zmq_context = None
+
+        if zmq_context:
+            logger.debug(f"[{self.name:s}] Terminating context.")
+            zmq_context.term()
+
     def _CreateZMQSocket(self):
         """Creates a ZeroMQ socket."""
         logger.debug(f"[{self.name:s}] Creating socket.")
@@ -266,6 +282,12 @@ class ZeroMQQueue(plaso_queue.Queue):
                     f"{self._linger_seconds:d} seconds."
                 )
             )
+
+        # The socket cannot be closed while it is being used by a different thread, or
+        # by the code that was interrupted if Close is called by a signal handler. In
+        # that case the socket is closed by the next call to Close.
+        if not self._zmq_socket_in_use:
+            self._CloseZMQSocket()
 
     def IsBound(self):
         """Checks if the queue is bound to a port."""
@@ -360,17 +382,22 @@ class ZeroMQPullQueue(ZeroMQQueue):
         logger.debug(f"Pop on {self.name:s} queue, port {self.port:d}")
 
         last_retry_timestamp = time.time() + self.timeout_seconds
-        while not self._closed_event.is_set() or not self._terminate_event.is_set():
-            try:
-                return self._ReceiveItemOnActivity(self._zmq_socket)
+        self._zmq_socket_in_use = True
+        try:
+            while not self._closed_event.is_set() or not self._terminate_event.is_set():
+                try:
+                    return self._ReceiveItemOnActivity(self._zmq_socket)
 
-            except errors.QueueEmpty:
-                if time.time() > last_retry_timestamp:
+                except errors.QueueEmpty:
+                    if time.time() > last_retry_timestamp:
+                        raise
+
+                except KeyboardInterrupt:
+                    self.Close(abort=True)
                     raise
 
-            except KeyboardInterrupt:
-                self.Close(abort=True)
-                raise
+        finally:
+            self._zmq_socket_in_use = False
 
         return None
 
@@ -448,22 +475,27 @@ class ZeroMQPushQueue(ZeroMQQueue):
         logger.debug(f"Push on {self.name:s} queue, port {self.port:d}")
 
         last_retry_timestamp = time.time() + self.timeout_seconds
-        while not self._terminate_event.is_set():
-            try:
-                send_successful = self._SendItem(self._zmq_socket, item, block)
-                if send_successful:
-                    break
+        self._zmq_socket_in_use = True
+        try:
+            while not self._terminate_event.is_set():
+                try:
+                    send_successful = self._SendItem(self._zmq_socket, item, block)
+                    if send_successful:
+                        break
 
-                if time.time() > last_retry_timestamp:
-                    logger.error(f"{self.name:s} unable to push item, raising.")
-                    raise errors.QueueFull
+                    if time.time() > last_retry_timestamp:
+                        logger.error(f"{self.name:s} unable to push item, raising.")
+                        raise errors.QueueFull
 
-                if not block:
-                    time.sleep(0.01)
+                    if not block:
+                        time.sleep(0.01)
 
-            except KeyboardInterrupt:
-                self.Close(abort=True)
-                raise
+                except KeyboardInterrupt:
+                    self.Close(abort=True)
+                    raise
+
+        finally:
+            self._zmq_socket_in_use = False
 
 
 class ZeroMQPushBindQueue(ZeroMQPushQueue):
@@ -512,32 +544,38 @@ class ZeroMQRequestQueue(ZeroMQQueue):
         logger.debug(f"Pop on {self.name:s} queue, port {self.port:d}")
 
         last_retry_time = time.time() + self.timeout_seconds
-        while not self._terminate_event.is_set():
-            try:
-                self._zmq_socket.send_pyobj(None)
-                break
+        self._zmq_socket_in_use = True
+        try:
+            while not self._terminate_event.is_set():
+                try:
+                    self._zmq_socket.send_pyobj(None)
+                    break
 
-            except zmq.error.Again:
-                # The existing socket is now out of sync, so we need to open a new one.
-                self._CreateZMQSocket()
-                if time.time() > last_retry_time:
-                    logger.warning(f"{self.name:s} timeout requesting item.")
-                    raise errors.QueueEmpty
+                except zmq.error.Again:
+                    # The existing socket is now out of sync, so we need to open a new
+                    # one.
+                    self._CreateZMQSocket()
+                    if time.time() > last_retry_time:
+                        logger.warning(f"{self.name:s} timeout requesting item.")
+                        raise errors.QueueEmpty
 
-                continue
+                    continue
 
-        # Once the REQ frame is sent, keep polling until a reply arrives or
-        # the queue is terminated; aborting early breaks REQ/REP lockstep and
-        # causes the server's next reply (for example a task) to be lost.
-        while not self._terminate_event.is_set():
-            try:
-                return self._ReceiveItemOnActivity(self._zmq_socket)
-            except errors.QueueEmpty:
-                continue
+            # Once the REQ frame is sent, keep polling until a reply arrives or
+            # the queue is terminated; aborting early breaks REQ/REP lockstep and
+            # causes the server's next reply (for example a task) to be lost.
+            while not self._terminate_event.is_set():
+                try:
+                    return self._ReceiveItemOnActivity(self._zmq_socket)
+                except errors.QueueEmpty:
+                    continue
 
-            except KeyboardInterrupt:
-                self.Close(abort=True)
-                raise
+                except KeyboardInterrupt:
+                    self.Close(abort=True)
+                    raise
+
+        finally:
+            self._zmq_socket_in_use = False
 
         return None
 
@@ -626,6 +664,15 @@ class ZeroMQBufferedQueue(ZeroMQQueue):
             timeout_seconds=timeout_seconds,
         )
 
+    def _CloseZMQSocket(self):
+        """Closes the ZeroMQ socket and terminates the ZeroMQ context.
+
+        The ZeroMQ socket is owned by the responder thread, hence it is only safe to
+        close it once the thread has exited.
+        """
+        if not self._zmq_thread or not self._zmq_thread.is_alive():
+            super()._CloseZMQSocket()
+
     def _CreateZMQSocket(self):
         """Creates a ZeroMQ socket as well as a regular queue and a thread."""
         super()._CreateZMQSocket()
@@ -665,6 +712,8 @@ class ZeroMQBufferedQueue(ZeroMQQueue):
                 logger.error(
                     f"[{self.name:s}] ZMQ responder thread did not exit within timeout."
                 )
+
+            self._CloseZMQSocket()
 
     def Empty(self):
         """Removes all items from the internal buffer."""
