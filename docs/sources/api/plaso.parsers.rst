@@ -126,6 +126,14 @@ plaso.parsers.filestat module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.filezilla module
+------------------------------
+
+.. automodule:: plaso.parsers.filezilla
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.firefox\_cache module
 -----------------------------------
 
