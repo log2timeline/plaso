@@ -19,6 +19,7 @@ from plaso.lib import errors
 from plaso.preprocessors import interface
 from plaso.preprocessors import manager
 from plaso.preprocessors import mediator as preprocessors_mediator
+from plaso.preprocessors import windows
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
@@ -75,6 +76,17 @@ class _FailingWindowsRegistryPlugin(
     def _ParseKey(self, mediator, registry_key, value_name):
         """Raises PreProcessFail."""
         raise errors.PreProcessFail("reg failure")
+
+
+class _MalformedDefinitionWindowsRegistryPlugin(windows.WindowsMountedDevicesPlugin):
+    """Windows Registry preprocessor plugin with a malformed definition file."""
+
+    ARTIFACT_DEFINITION_NAME = "WindowsMountedDevices"
+
+    def __init__(self):
+        """Initializes a preprocessor plugin with a malformed definition file."""
+        super().__init__()
+        self._definition = b"name: malformed\n"
 
 
 class _TestNoneFileObjectFileEntry:
@@ -535,6 +547,62 @@ class PreprocessPluginsManagerTest(shared_test_lib.BaseTestCase):
             self.assertTrue(any("reg failure" in msg for msg in log_context.output))
         finally:
             manager.PreprocessPluginsManager._windows_registry_plugins = saved_reg
+
+    def testCollectFromWindowsRegistryWithMalformedDefinitionFile(self):
+        """Tests CollectFromWindowsRegistry with a malformed definition file."""
+        registry = self._CreateTestArtifactsRegistry()
+
+        key_path_prefix = "HKEY_LOCAL_MACHINE\\System"
+        registry_file = dfwinreg_fake.FakeWinRegistryFile(
+            key_path_prefix=key_path_prefix
+        )
+        mounted_devices_key = dfwinreg_fake.FakeWinRegistryKey("MountedDevices")
+        mounted_devices_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "\\DosDevices\\C:",
+                data=bytes(12),
+                data_type=dfwinreg_definitions.REG_BINARY,
+            )
+        )
+        registry_file.AddKeyByPath("\\", mounted_devices_key)
+
+        code_page_key = dfwinreg_fake.FakeWinRegistryKey("CodePage")
+        code_page_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "ACP",
+                data="1250".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        registry_file.AddKeyByPath("\\CurrentControlSet\\Control\\Nls", code_page_key)
+
+        win_registry = dfwinreg_registry.WinRegistry()
+        win_registry.MapFile(key_path_prefix, registry_file)
+        searcher = registry_searcher.WinRegistrySearcher(win_registry)
+
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = preprocessors_mediator.PreprocessMediator(storage_writer)
+
+        saved_plugins = manager.PreprocessPluginsManager._windows_registry_plugins
+        try:
+            manager.PreprocessPluginsManager._windows_registry_plugins = {
+                "1": _MalformedDefinitionWindowsRegistryPlugin(),
+                "2": windows.WindowsCodePagePlugin(),
+            }
+            with self.assertLogs("preprocessors", level="ERROR"):
+                manager.PreprocessPluginsManager.CollectFromWindowsRegistry(
+                    registry, test_mediator, searcher
+                )
+        finally:
+            manager.PreprocessPluginsManager._windows_registry_plugins = saved_plugins
+
+        warnings = list(storage_writer.GetAttributeContainers("preprocessing_warning"))
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0].plugin_name, "WindowsMountedDevices")
+        self.assertIn("mounted_devices.yaml", warnings[0].message)
+
+        # The next plugin still runs.
+        self.assertEqual(test_mediator.code_page, "cp1250")
 
 
 if __name__ == "__main__":

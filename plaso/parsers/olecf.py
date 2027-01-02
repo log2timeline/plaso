@@ -2,6 +2,7 @@
 
 import pyolecf
 
+from plaso.lib import errors
 from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import logger
@@ -105,6 +106,8 @@ class OLECFParser(interface.FileObjectParser):
                 try:
                     plugin.UpdateChainAndProcess(parser_mediator, root_item=root_item)
 
+                except errors.MalformedDefinitionFileError as exception:
+                    parser_mediator.ProduceDefinitionFileWarning(plugin.NAME, exception)
                 except Exception as exception:  # pylint: disable=broad-except
                     parser_mediator.ProduceWarning(
                         f"plugin: {plugin_name:s} unable to parse OLECF file with "

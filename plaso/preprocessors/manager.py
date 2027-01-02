@@ -235,6 +235,15 @@ class PreprocessPluginsManager:
             )
             try:
                 preprocess_plugin.Collect(mediator, artifact_definition, searcher)
+            except errors.MalformedDefinitionFileError as exception:
+                message = (
+                    f"{preprocess_plugin.ARTIFACT_DEFINITION_NAME:s} skipped, "
+                    f"{exception!s}"
+                )
+                logger.error(message)
+                mediator.ProducePreprocessingWarning(
+                    preprocess_plugin.ARTIFACT_DEFINITION_NAME, message
+                )
             except (OSError, errors.PreProcessFail) as exception:
                 logger.warning(
                     f"Unable to collect value from artifact definition: "

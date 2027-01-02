@@ -6,6 +6,7 @@ from dfwinreg import registry_searcher as dfwinreg_registry_searcher
 
 from plaso.engine import artifact_filters
 from plaso.filters import path_filter
+from plaso.lib import errors
 from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import logger
@@ -142,6 +143,8 @@ class WinRegistryParser(interface.FileObjectParser):
 
         try:
             plugin.UpdateChainAndProcess(parser_mediator, registry_key, **kwargs)
+        except errors.MalformedDefinitionFileError as exception:
+            parser_mediator.ProduceDefinitionFileWarning(plugin.NAME, exception)
         except Exception as exception:  # pylint: disable=broad-except
             parser_mediator.ProduceWarning(
                 f"in key: {registry_key.path:s} error: {exception!s}"

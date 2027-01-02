@@ -234,6 +234,9 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
 
               dict[str,object]: values per column name.
               bool: value to indicate the record values were corrupted.
+
+        Raises:
+          MalformedDefinitionFileError: if the definition file is malformed.
         """
         corrupted = False
         record_values = {}
@@ -271,6 +274,9 @@ class ESEDBPlugin(plugins.BasePlugin, dtfabric_helper.DtFabricHelper):
                     else:
                         value_data = record.get_value_data(value_entry)
                     value = value_callback(value_data)
+
+                except errors.MalformedDefinitionFileError:
+                    raise
 
                 except Exception as exception:  # pylint: disable=broad-except
                     logger.error(exception)

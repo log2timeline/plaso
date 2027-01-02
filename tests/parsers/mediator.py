@@ -15,6 +15,7 @@ from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.engine import configurations
 from plaso.engine import process_info
+from plaso.lib import errors
 from plaso.parsers import mediator
 from plaso.storage.fake import writer as fake_writer
 
@@ -238,6 +239,24 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
 
         with self.assertRaises(IndexError):
             parser_mediator.PopFromParserChain()
+
+    def testProduceDefinitionFileWarning(self):
+        """Tests the ProduceDefinitionFileWarning function."""
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        error = errors.MalformedDefinitionFileError("test.yaml is malformed")
+        for name in ("test1", "test2", "test1"):
+            parser_mediator.ProduceDefinitionFileWarning(name, error)
+
+        warnings = list(storage_writer.GetAttributeContainers("extraction_warning"))
+        self.assertEqual(
+            [warning.message for warning in warnings],
+            [
+                "test1 skipped, test.yaml is malformed",
+                "test2 skipped, test.yaml is malformed",
+            ],
+        )
 
     def testProduceEventData(self):
         """Tests the ProduceEventData method."""

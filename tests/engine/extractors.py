@@ -198,6 +198,16 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
 
     # pylint: disable=protected-access
 
+    _MALFORMED_DEFINITION = (
+        b"name: malformed\n"
+        b"type: structure\n"
+        b"attributes:\n"
+        b"  byte_order: little-endian\n"
+        b"members:\n"
+        b"- name: x\n"
+        b"  data_type: undefined\n"
+    )
+
     def _CreateParserMediator(self, storage_writer, file_entry=None):
         """Creates a parser mediator.
 
@@ -456,6 +466,40 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
         with self.assertRaises(RuntimeError):
             test_extractor.ParseDataStream(parser_mediator, empty_file_entry, "")
 
+    def testParseFileEntryWithParserAndMalformedDefinitionFile(self):
+        """Tests _ParseFileEntryWithParser with a malformed definition file."""
+        test_extractor = extractors.EventDataExtractor(
+            parser_filter_expression="recycle_bin_info2"
+        )
+
+        file_entry = self._GetTestOSFileEntry(["recycler", "INFO2"])
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        parser = test_extractor._parsers["recycle_bin_info2"]
+        parser._definition = self._MALFORMED_DEFINITION
+
+        # The parser is skipped and the file is reported once, since every other
+        # file would fail in the same way.
+        for _ in range(2):
+            result = test_extractor._ParseFileEntryWithParser(
+                parser_mediator,
+                parser,
+                file_entry,
+                file_object=file_entry.GetFileObject(),
+            )
+            self.assertEqual(result, test_extractor._PARSE_RESULT_UNSUPPORTED)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        warnings = list(storage_writer.GetAttributeContainers("extraction_warning"))
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].message.startswith("recycle_bin_info2 skipped, "))
+        self.assertIn("recycler.yaml", warnings[0].message)
+
     def testParseFileEntryWithParsers(self):
         """Tests the _ParseFileEntryWithParsers function."""
         test_extractor = extractors.EventDataExtractor(
@@ -525,6 +569,36 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
                 file_object=file_entry.GetFileObject(),
             )
 
+    def testParseFileEntryWithParsersAndMalformedDefinitionFile(self):
+        """Tests _ParseFileEntryWithParsers with a malformed definition file."""
+        test_extractor = extractors.EventDataExtractor(
+            parser_filter_expression="recycle_bin_info2,utmp"
+        )
+        test_extractor._parsers["utmp"]._definition = self._MALFORMED_DEFINITION
+
+        file_entry = self._GetTestOSFileEntry(["recycler", "INFO2"])
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        # The other parser is used for every file, but there is one warning.
+        for _ in range(2):
+            result = test_extractor._ParseFileEntryWithParsers(
+                parser_mediator,
+                ["utmp", "recycle_bin_info2"],
+                file_entry,
+                file_object=file_entry.GetFileObject(),
+            )
+            self.assertEqual(result, test_extractor._PARSE_RESULT_SUCCESS)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 8)
+
+        warnings = list(storage_writer.GetAttributeContainers("extraction_warning"))
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].message.startswith("utmp skipped, "))
+
     def testParseDataStream(self):
         """Tests the ParseDataStream function."""
         test_file_path = self._GetTestFilePath(["recycler", "INFO2"])
@@ -560,6 +634,46 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testParseDataStreamWithMalformedDefinitionFile(self):
+        """Tests that a malformed definition file does not stop other parsers."""
+        file_entry = self._GetTestOSFileEntry(["recycler", "INFO2"])
+
+        # Test the malformed definition file for a parser without a signature and
+        # for a parser of which the signature matches the file.
+        for signature_match_parser_names in ([], ["utmp"]):
+            test_extractor = extractors.EventDataExtractor(
+                parser_filter_expression="recycle_bin_info2,utmp"
+            )
+            test_extractor._parsers["utmp"]._definition = self._MALFORMED_DEFINITION
+
+            # Ensure the parser with the malformed definition file is used first.
+            test_extractor._non_sigscan_parser_names = [
+                name
+                for name in ("utmp", "recycle_bin_info2")
+                if name not in signature_match_parser_names
+            ]
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
+
+            with _PatchAttribute(
+                test_extractor,
+                "_GetSignatureMatchParserNames",
+                lambda unused_file_object, names=signature_match_parser_names: names,
+            ):
+                test_extractor.ParseDataStream(parser_mediator, file_entry, "")
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 4)
+
+            warnings = list(storage_writer.GetAttributeContainers("extraction_warning"))
+            self.assertEqual(len(warnings), 1)
+            self.assertTrue(warnings[0].message.startswith("utmp skipped, "))
 
     def testParseDataStreamWithForceParser(self):
         """Tests the ParseDataStream function with force parser."""

@@ -175,7 +175,8 @@ class EventDataExtractor:
           int: parse result which is _PARSE_RESULT_FAILURE if the file entry
               could not be parsed, _PARSE_RESULT_SUCCESS if the file entry
               successfully was parsed or _PARSE_RESULT_UNSUPPORTED when
-              WrongParser was raised.
+              WrongParser was raised or the definition file of the parser is
+              malformed.
 
         Raises:
           TypeError: if parser object is not a supported parser type.
@@ -203,6 +204,14 @@ class EventDataExtractor:
                 f"{exception!s}"
             )
             result = self._PARSE_RESULT_FAILURE
+
+        except errors.MalformedDefinitionFileError as exception:
+            parser_mediator.ProduceDefinitionFileWarning(
+                parser.NAME, exception, path_spec=file_entry.path_spec
+            )
+
+            # Only this parser is skipped, other parsers can still parse the file.
+            result = self._PARSE_RESULT_UNSUPPORTED
 
         except errors.WrongParser as exception:
             display_name = parser_mediator.GetDisplayName(file_entry=file_entry)
@@ -234,7 +243,8 @@ class EventDataExtractor:
           int: parse result which is _PARSE_RESULT_FAILURE if the file entry
               could not be parsed, _PARSE_RESULT_SUCCESS if the file entry
               successfully was parsed or _PARSE_RESULT_UNSUPPORTED when
-              WrongParser was raised or no names of parser were provided.
+              WrongParser was raised, the definition file of the parser is
+              malformed or no names of parser were provided.
 
         Raises:
           RuntimeError: if the parser object is missing.
