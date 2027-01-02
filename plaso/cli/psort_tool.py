@@ -477,8 +477,12 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         Raises:
           BadConfigOption: when a configuration parameter fails validation or the
-              storage file cannot be opened with read access.
-          RuntimeError: if a non-recoverable situation is encountered.
+              storage file does not exist, cannot be read or its storage format or
+              format version is not supported.
+          OSError: if the storage file cannot be opened with write access.
+          RuntimeError: if the storage writer cannot be created or if the output
+              module cannot write its output, such as when the OpenSearch index
+              cannot be created.
         """
         self._status_view.SetMode(self._status_view_mode)
         self._status_view.SetStatusFile(self._status_view_file)
