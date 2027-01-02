@@ -16,9 +16,18 @@ class ArtifactPreprocessorPlugin:
 
     The artifact preprocessor determines preprocessing attributes based on an artifact
     definition defined by ARTIFACT_DEFINITION_NAME.
+
+    Attributes:
+      DEPENDENCIES (frozenset[str]): names of the preprocessor plugins that need to
+          run before this plugin. The name of a plugin is its
+          ARTIFACT_DEFINITION_NAME if set, otherwise its class name. Dependencies
+          are only resolved within the plugins of the same collection phase, which
+          is either file system, Windows Registry or knowledge base.
     """
 
     ARTIFACT_DEFINITION_NAME = None
+
+    DEPENDENCIES = frozenset()
 
 
 class FileSystemArtifactPreprocessorPlugin(ArtifactPreprocessorPlugin):
@@ -351,7 +360,15 @@ class KnowledgeBasePreprocessorPlugin:
 
     The knowledge base preprocessor determines preprocessing attributes based on other
     values in the knowledge base.
+
+    Attributes:
+      DEPENDENCIES (frozenset[str]): names of the preprocessor plugins that need to
+          run before this plugin. The name of a knowledge base plugin is its class
+          name. Dependencies are only resolved within the plugins of the same
+          collection phase, hence other knowledge base plugins.
     """
+
+    DEPENDENCIES = frozenset()
 
     @abc.abstractmethod
     def Collect(self, mediator):
