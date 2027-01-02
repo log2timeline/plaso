@@ -372,6 +372,14 @@ plaso.parsers.text\_plugins.xchatscrollback module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.text\_plugins.yarn\_rm\_audit module
+--------------------------------------------------
+
+.. automodule:: plaso.parsers.text_plugins.yarn_rm_audit
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.text\_plugins.zsh\_extended\_history module
 ---------------------------------------------------------
 
