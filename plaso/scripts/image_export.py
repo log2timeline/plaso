@@ -79,8 +79,7 @@ def Main():
 
     except errors.SourceScannerError as exception:
         logging.warning(
-            f"Unable to scan for a supported file system with error: "
-            f"{exception!s}\nMost likely the image format is not supported."
+            f"Unable to scan for a supported file system with error: {exception!s}"
         )
         return 1
 
