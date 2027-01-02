@@ -358,6 +358,14 @@ plaso.parsers.sqlite module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.superputty module
+-------------------------------
+
+.. automodule:: plaso.parsers.superputty
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.symantec module
 -----------------------------
 
