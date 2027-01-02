@@ -295,6 +295,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
 
         self.AddLogFileOptions(info_group)
         self.AddInformationalOptions(info_group)
+        self.AddRedactionOptions(info_group)
 
         info_group.add_argument(
             "--use_markdown",
@@ -384,6 +385,10 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
             filename=self._log_file,
             quiet_mode=self._quiet_mode,
         )
+
+        # The command line arguments are determined after logging is configured
+        # so that any message about redacted values is written to the log file.
+        self._command_line_arguments = self.GetCommandLineArguments()
         return True
 
     def ParseOptions(self, options):
@@ -448,8 +453,6 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
             options.data_location = self._data_location
         else:
             logger.warning("Unable to automatically determine data location.")
-
-        self._command_line_arguments = self.GetCommandLineArguments()
 
         self._storage_file_path = self.ParseStringOption(options, "storage_file")
 

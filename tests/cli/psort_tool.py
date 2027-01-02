@@ -2,6 +2,7 @@
 """Tests for the psort CLI tool."""
 
 import argparse
+import contextlib
 import io
 import os
 import shutil
@@ -13,11 +14,13 @@ try:
 except ImportError:
     resource = None
 
+from plaso.analysis import virustotal
 from plaso.cli import psort_tool
 from plaso.cli import views
 from plaso.cli.helpers import interface as helpers_interface
 from plaso.cli.helpers import manager as helpers_manager
 from plaso.lib import errors
+from plaso.lib import loggers
 from plaso.output import dynamic
 from plaso.output import manager as output_manager
 from plaso.storage import factory as storage_factory
@@ -499,6 +502,64 @@ Test argument parser.
         )
         self.assertEqual(len(warnings_printed), 1)
         self.assertEqual(len(wait_calls), 1)
+
+    def testParseArgumentsWithRedactedSecrets(self):
+        """Tests the ParseArguments function with redacted secrets."""
+        # pylint: disable=protected-access
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        for redact_arguments, api_key, in_log_file in (
+            ([], "secret1", False),
+            (["--redact_secrets"], "<redacted>", True),
+            (["--redact_secrets", "--quiet"], "<redacted>", False),
+        ):
+            output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+            test_tool = psort_tool.PsortTool(output_writer=output_writer)
+
+            with shared_test_lib.TempDirectory() as temp_directory:
+                log_file_path = os.path.join(temp_directory, "psort.log")
+                arguments = redact_arguments + [
+                    "--logfile",
+                    log_file_path,
+                    "-o",
+                    "null",
+                    "--analysis",
+                    "virustotal",
+                    "--virustotal_api_key",
+                    "secret1",
+                    test_file_path,
+                ]
+                error_output = io.StringIO()
+
+                original_argv = sys.argv
+                sys.argv = ["psort.py"] + arguments
+                try:
+                    with (
+                        contextlib.redirect_stderr(error_output),
+                        _AttributeOverride(
+                            virustotal.VirusTotalAnalysisPlugin,
+                            "TestConnection",
+                            lambda unused_self: True,
+                        ),
+                    ):
+                        result = test_tool.ParseArguments(arguments)
+                finally:
+                    sys.argv = original_argv
+                    # Close the log file before the directory is removed.
+                    loggers.ConfigureLogging()
+
+                with open(log_file_path, encoding="utf-8") as file_object:
+                    log_data = file_object.read()
+
+            self.assertTrue(result)
+
+            arguments[arguments.index("secret1")] = api_key
+            self.assertEqual(
+                test_tool._command_line_arguments, " ".join(["psort.py"] + arguments)
+            )
+            self.assertEqual("Redacted the values" in log_data, in_log_file)
+            self.assertNotIn("Redacted the values", error_output.getvalue())
 
     def testCheckStorageFile(self):
         """Tests the _CheckStorageFile function."""
