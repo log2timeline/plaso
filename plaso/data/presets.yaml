@@ -65,6 +65,7 @@ parsers:
 - text/gdrive_synclog
 - text/googlelog
 - text/popularity_contest
+- text/samba
 - text/selinux
 - text/syslog
 - text/syslog_traditional

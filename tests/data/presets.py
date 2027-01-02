@@ -13,6 +13,16 @@ from tests import test_lib as shared_test_lib
 class PresetsDataTest(shared_test_lib.BaseTestCase):
     """Tests the presets.yaml file."""
 
+    def testLinuxPreset(self):
+        """Tests that the linux preset contains the Samba log text parser plugin."""
+        presets_file_path = self._GetDataFilePath(["presets.yaml"])
+
+        preset_manager = presets.ParserPresetsManager()
+        preset_manager.ReadFromFile(presets_file_path)
+
+        parser_names = preset_manager.GetParsersByPreset("linux")
+        self.assertIn("text/samba", parser_names)
+
     def testParsersAndPresets(self):
         """Tests that all parsers/plugins in presets.yaml are valid."""
         presets_file_path = self._GetDataFilePath(["presets.yaml"])
