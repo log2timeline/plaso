@@ -33,6 +33,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         windows_event_log_providers,
         registry_find_specs,
         excluded_find_specs=None,
+        mount_points=None,
         **kwargs,
     ):
         """Initializes an extraction worker process.
@@ -52,6 +53,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
           excluded_find_specs (Optional[list[dfvfs.FindSpec]]): find
               specifications of file system paths that are excluded from
               extraction.
+          mount_points (Optional[list[dfvfs.PathSpec]]): path specifications of
+              the source directories that the find specifications are relative to.
           kwargs: keyword arguments to pass to multiprocessing.Process.
         """
         super().__init__(processing_configuration, **kwargs)
@@ -60,6 +63,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         self._excluded_find_specs = excluded_find_specs
         self._extraction_worker = None
         self._file_system_cache = []
+        self._mount_points = mount_points
         self._number_of_consumed_sources = 0
         self._number_of_local_sources = 0
         self._parser_mediator = None
@@ -233,7 +237,9 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._processing_configuration.extraction
         )
         self._extraction_worker.SetLocalDirectoryProcessing(
-            True, excluded_find_specs=self._excluded_find_specs
+            True,
+            excluded_find_specs=self._excluded_find_specs,
+            mount_points=self._mount_points,
         )
         self._parser_mediator.StartProfiling(
             self._processing_configuration.profiling,

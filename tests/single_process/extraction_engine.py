@@ -227,6 +227,85 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
         expected_parsers_counter = collections.Counter({"filestat": 15, "total": 15})
         self.assertEqual(parsers_counter, expected_parsers_counter)
 
+    def testProcessSourceDirectoryWithExcludeFilterFile(self):
+        """Tests the ProcessSource function on a directory with an exclude filter."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_engine = extraction_engine.SingleProcessEngine()
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+        resolver_context = context.Context()
+
+        processing_configuration = configurations.ProcessingConfiguration()
+        processing_configuration.data_location = shared_test_lib.DATA_PATH
+        processing_configuration.parser_filter_expression = "filestat"
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            source_path = os.path.join(temp_directory, "source")
+            for directory_name in ("a_directory", "another_directory"):
+                os.makedirs(os.path.join(source_path, directory_name))
+
+            for path_segments in (
+                ("a_directory", "a_file"),
+                ("a_directory", "another_file"),
+                ("another_directory", "a_file"),
+            ):
+                path = os.path.join(source_path, *path_segments)
+                with open(path, "w", encoding="utf-8") as file_object:
+                    file_object.write("test")
+
+            filter_file_path = os.path.join(temp_directory, "filter_file.yaml")
+            with open(filter_file_path, "w", encoding="utf-8") as file_object:
+                file_object.write(
+                    "description: Exclude\n"
+                    "type: exclude\n"
+                    "paths:\n"
+                    "- '/a_directory/a_file'\n"
+                    "- '/another_directory'\n"
+                )
+
+            test_engine.BuildCollectionFilters(
+                [], [], filter_file_path=filter_file_path
+            )
+
+            source_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=source_path
+            )
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+
+            try:
+                system_configurations = test_engine.PreprocessSource(
+                    [source_path_spec], storage_writer
+                )
+
+                processing_status = test_engine.ProcessSource(
+                    storage_writer,
+                    resolver_context,
+                    processing_configuration,
+                    system_configurations,
+                    [source_path_spec],
+                )
+
+                locations = set()
+                for event_data_stream in storage_writer.GetAttributeContainers(
+                    "event_data_stream"
+                ):
+                    location = event_data_stream.path_spec.location
+                    location = location[len(source_path) :]
+                    locations.add(location.replace(os.path.sep, "/"))
+
+            finally:
+                storage_writer.Close()
+
+        self.assertFalse(processing_status.aborted)
+
+        self.assertIn("/a_directory/another_file", locations)
+        self.assertNotIn("/a_directory/a_file", locations)
+        self.assertNotIn("/another_directory", locations)
+        self.assertNotIn("/another_directory/a_file", locations)
+
     def testCacheFileSystem(self):
         """Tests the _CacheFileSystem function."""
         test_engine = extraction_engine.SingleProcessEngine()
@@ -269,6 +348,73 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             )
         ]
         self.assertTrue(test_engine._CheckExcludedPathSpec(file_system, path_spec))
+
+    def testCollectInitialEventSourcesWithExcludedDirectory(self):
+        """Tests _CollectInitialEventSources with paths in an excluded directory."""
+        test_file_path = self._GetTestFilePath(["ext4.raw"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            source_path = os.path.join(temp_directory, "source")
+            for path_segments in (("passwords.txt",), ("a_directory", "a_file")):
+                path = os.path.join(source_path, *path_segments)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as file_object:
+                    file_object.write("test")
+
+            filter_file_path = os.path.join(temp_directory, "filter_file.yaml")
+            with open(filter_file_path, "w", encoding="utf-8") as file_object:
+                file_object.write(
+                    "type: include\n"
+                    "paths: ['/a_directory', '/a_directory/.*', '/passwords.txt']\n"
+                    "---\n"
+                    "type: exclude\n"
+                    "paths: ['/a_directory']\n"
+                )
+
+            image_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+            )
+            for path_spec in (
+                path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_EXT,
+                    location="/",
+                    parent=image_path_spec,
+                ),
+                path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location=source_path
+                ),
+            ):
+                with self.subTest(type_indicator=path_spec.type_indicator):
+                    test_engine = extraction_engine.SingleProcessEngine()
+                    test_engine._resolver_context = context.Context()
+                    test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+                    test_engine.BuildCollectionFilters(
+                        [], [], filter_file_path=filter_file_path
+                    )
+                    test_engine._SetMountPointPathSpecs([path_spec])
+
+                    storage_writer = fake_writer.FakeStorageWriter()
+                    storage_writer.Open()
+                    try:
+                        parser_mediator = parsers_mediator.ParserMediator()
+                        parser_mediator.SetStorageWriter(storage_writer)
+                        test_engine._CollectInitialEventSources(
+                            parser_mediator, [path_spec]
+                        )
+                        names = [
+                            os.path.basename(event_source.path_spec.location)
+                            for event_source in storage_writer.GetAttributeContainers(
+                                "event_source"
+                            )
+                        ]
+                    finally:
+                        storage_writer.Close()
+
+                    self.assertEqual(names, ["passwords.txt"])
 
     def testCollectInitialEventSourcesEdgeCases(self):
         """Tests _CollectInitialEventSources abort, exclusion, and error paths."""
