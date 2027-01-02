@@ -223,8 +223,10 @@ class NginxErrorLogTextPlugin(interface.TextPluginWithLineContinuation):
               the time elements.
         """
         try:
+            # Note that TimeElements keeps the time elements as-is and that
+            # pyparsing.ParseResults cannot be serialized to JSON.
             date_time = dfdatetime_time_elements.TimeElements(
-                time_elements_tuple=time_elements_structure
+                time_elements_tuple=tuple(time_elements_structure)
             )
             date_time.is_local_time = True
 

@@ -7,6 +7,7 @@ import unittest
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import nginx_error
+from plaso.serializer import json_serializer
 
 from tests.parsers.text_plugins import test_lib
 
@@ -306,6 +307,33 @@ class NginxErrorLogTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.assertEqual(len(messages), 10)
         self.assertTrue(messages[9].endswith("#49 /var/www/html/index.php(12): call()"))
+
+    def testProcessWithSerialization(self):
+        """Tests that event data of the Process function can be stored."""
+        plugin = nginx_error.NginxErrorLogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(["nginx_error.log"], plugin)
+
+        serializer = json_serializer.JSONAttributeContainerSerializer
+
+        number_of_event_data = 0
+        for event_data in storage_writer.GetAttributeContainers("event_data"):
+            json_string = serializer.WriteSerialized(event_data)
+            stored_event_data = serializer.ReadSerialized(json_string)
+
+            expected_event_values = {
+                "connection_identifier": event_data.connection_identifier,
+                "data_type": "nginx:error_log:entry",
+                "level": event_data.level,
+                "message_body": event_data.message_body,
+                "process_identifier": event_data.process_identifier,
+                "recorded_time": event_data.recorded_time.CopyToDateTimeStringISO8601(),
+                "thread_identifier": event_data.thread_identifier,
+            }
+            self.CheckEventData(stored_event_data, expected_event_values)
+            self.assertTrue(stored_event_data.recorded_time.is_local_time)
+            number_of_event_data += 1
+
+        self.assertEqual(number_of_event_data, 10)
 
     def testProcessWithStartInMessage(self):
         """Tests the Process function on a file that starts within a message."""
