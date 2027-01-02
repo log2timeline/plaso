@@ -196,6 +196,14 @@ plaso.parsers.sqlite\_plugins.firefox\_history module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.sqlite\_plugins.firefox\_indexeddb module
+-------------------------------------------------------
+
+.. automodule:: plaso.parsers.sqlite_plugins.firefox_indexeddb
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.sqlite\_plugins.gdrive module
 -------------------------------------------
 

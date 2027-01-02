@@ -371,6 +371,27 @@ short_source: 'WEBHIST'
 source: 'Firefox History'
 ---
 type: 'conditional'
+data_type: 'firefox:indexeddb:record'
+boolean_helpers:
+- input_attribute: 'is_external_value'
+  output_attribute: 'external_value'
+  value_if_true: 'stored in an external file'
+message:
+- 'Origin: {origin}'
+- 'Database: {database_name}'
+- 'Object store: {object_store_name}'
+- 'Key: {key}'
+- 'Value: {value}'
+- 'Value: {external_value}'
+short_message:
+- '{origin}'
+- '{database_name}'
+- '{object_store_name}'
+- 'Key: {key}'
+short_source: 'WEBHIST'
+source: 'Firefox IndexedDB'
+---
+type: 'conditional'
 data_type: 'firefox:places:bookmark'
 enumeration_helpers:
 - input_attribute: 'bookmark_type'

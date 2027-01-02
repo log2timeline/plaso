@@ -185,6 +185,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * Mozilla Firefox cookies SQLite database file version 2
 * Mozilla Firefox downloads SQLite database (downloads.sqlite) file
 * Mozilla Firefox history SQLite database (places.sqlite) file
+* Mozilla Firefox IndexedDB SQLite database (idb/*.sqlite) file
 * Safari history SQLite database (History.db) file
 * Skype SQLite database (main.db) file
 * Tango on Android profile SQLite database file

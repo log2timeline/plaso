@@ -84,6 +84,7 @@ all = [
     "xattr >= 0.7.2 ; platform_system != \"Windows\"",
     "yara-python >= 3.4.0",
 ]
+dfindexeddb = ["dfindexeddb >= 20260210"]
 flor = ["flor >= 1.1.3"]
 opensearch = ["opensearch-py"]
 redis = ["redis >= 3.4"]
