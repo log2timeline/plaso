@@ -343,6 +343,43 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessRsyslogLongProcessIdentifier(self):
+        """Tests the Process function with 5, 6 and 7 digit process identifiers."""
+        plugin = syslog.SyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_rsyslog_long_pid"], plugin
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, (pid, port) in enumerate(
+            ((12345, "50022"), (123456, "50023"), (1234567, "50024"))
+        ):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
     def testProcessRsyslogProtocol23(self):
         """Tests the Process function with a protocol 23 rsyslog file."""
         plugin = syslog.SyslogTextPlugin()
@@ -375,6 +412,44 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRsyslogProtocol23LongProcessIdentifier(self):
+        """Tests the Process function with 5, 6 and 7 digit process identifiers."""
+        plugin = syslog.SyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_rsyslog_SyslogProtocol23Format_long_pid"], plugin
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, (pid, port) in enumerate(
+            ((12345, "50022"), (123456, "50023"), (1234567, "50024"))
+        ):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "message_identifier": "-",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
 
     def testProcessSshdConnectionEnd(self):
         """Tests the Process function with sshd connection end messages."""
@@ -1370,6 +1445,43 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessRsyslogTraditionalLongProcessIdentifier(self):
+        """Tests the Process function with 5, 6 and 7 digit process identifiers."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_rsyslog_traditional_long_pid"], plugin
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, (pid, port) in enumerate(
+            ((12345, "50022"), (123456, "50023"), (1234567, "50024"))
+        ):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
     def testProcessSshd(self):
         """Tests the Process function with a sshd syslog file."""
         plugin = syslog.TraditionalSyslogTextPlugin()
@@ -1862,6 +1974,182 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         second_event = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.assertEqual(first_event.message_body, "first")
         self.assertEqual(second_event.message_body, "second")
+
+    def testProcessRsyslogOversizedProcessIdentifier(self):
+        """Tests the Process function with oversized process identifiers."""
+        plugin = syslog.SyslogTextPlugin()
+
+        oversized_pid = "9" * 5000
+        data = (
+            "2026-12-03T05:10:01.000001+00:00 myhostname sshd[4294967295]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50022 ssh2\n"
+            "2026-12-03T05:10:02.000002+00:00 myhostname sshd[99999999999]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50023 ssh2\n"
+            f"2026-12-03T05:10:03.000003+00:00 myhostname sshd[{oversized_pid:s}]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50024 ssh2\n"
+            "2026-12-03T05:10:04.000004+00:00 myhostname sshd[12345]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50025 ssh2\n"
+        )
+        storage_writer = self._ProcessByteStream(plugin, data.encode("utf-8"))
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, pid, port in ((0, 4294967295, "50022"), (3, 12345, "50025")):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
+        # An oversized process identifier is preserved in the message body.
+        for index, pid, port in ((1, "99999999999", 50023), (2, oversized_pid, 50024)):
+            expected_event_values = {
+                "data_type": "syslog:line",
+                "hostname": "myhostname",
+                "message_body": (
+                    f"[{pid:s}]: Accepted publickey for alice from 192.0.2.10 "
+                    f"port {port:d} ssh2"
+                ),
+                "pid": None,
+                "reporter": "sshd",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRsyslogProtocol23OversizedProcessIdentifier(self):
+        """Tests the Process function with oversized process identifiers."""
+        plugin = syslog.SyslogTextPlugin()
+
+        oversized_pid = "9" * 5000
+        data = (
+            "<86>1 2026-12-03T05:10:01.000001+00:00 myhostname sshd 4294967295 - - "
+            "Accepted publickey for alice from 192.0.2.10 port 50022 ssh2\n"
+            "<86>1 2026-12-03T05:10:02.000002+00:00 myhostname sshd 99999999999 - - "
+            "Accepted publickey for alice from 192.0.2.10 port 50023 ssh2\n"
+            "<86>1 2026-12-03T05:10:03.000003+00:00 myhostname sshd "
+            f"{oversized_pid:s} - - "
+            "Accepted publickey for alice from 192.0.2.10 port 50024 ssh2\n"
+            "<86>1 2026-12-03T05:10:04.000004+00:00 myhostname sshd 12345 - - "
+            "Accepted publickey for alice from 192.0.2.10 port 50025 ssh2\n"
+        )
+        storage_writer = self._ProcessByteStream(plugin, data.encode("utf-8"))
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, pid, port in ((0, 4294967295, "50022"), (3, 12345, "50025")):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "message_identifier": "-",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
+        # An oversized process identifier is preserved in the message body.
+        for index, pid, port in ((1, "99999999999", 50023), (2, oversized_pid, 50024)):
+            expected_event_values = {
+                "data_type": "syslog:line",
+                "hostname": "myhostname",
+                "message_body": (
+                    f"{pid:s} - - Accepted publickey for alice from 192.0.2.10 "
+                    f"port {port:d} ssh2"
+                ),
+                "pid": None,
+                "reporter": "sshd",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRsyslogTraditionalOversizedProcessIdentifier(self):
+        """Tests the Process function with oversized process identifiers."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        oversized_pid = "9" * 5000
+        data = (
+            "Dec  3 05:10:01 myhostname sshd[4294967295]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50022 ssh2\n"
+            "Dec  3 05:10:02 myhostname sshd[99999999999]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50023 ssh2\n"
+            f"Dec  3 05:10:03 myhostname sshd[{oversized_pid:s}]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50024 ssh2\n"
+            "Dec  3 05:10:04 myhostname sshd[12345]: "
+            "Accepted publickey for alice from 192.0.2.10 port 50025 ssh2\n"
+        )
+        storage_writer = self._ProcessByteStream(plugin, data.encode("utf-8"))
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        for index, pid, port in ((0, 4294967295, "50022"), (3, 12345, "50025")):
+            expected_event_values = {
+                "data_type": "syslog:ssh:login",
+                "ip_address": "192.0.2.10",
+                "pid": pid,
+                "port": port,
+                "reporter": "sshd",
+                "username": "alice",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
+
+        # An oversized process identifier is preserved in the message body.
+        for index, pid, port in ((1, "99999999999", 50023), (2, oversized_pid, 50024)):
+            expected_event_values = {
+                "data_type": "syslog:line",
+                "hostname": "myhostname",
+                "message_body": (
+                    f"[{pid:s}]: Accepted publickey for alice from 192.0.2.10 "
+                    f"port {port:d} ssh2"
+                ),
+                "pid": None,
+                "reporter": "sshd",
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
 
 
 if __name__ == "__main__":
