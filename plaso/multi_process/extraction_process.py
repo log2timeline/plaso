@@ -262,6 +262,14 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             logger.debug(
                 f"{self.name!s} (PID: {self._pid:d}) started monitoring task queue."
             )
+            # Open the task queue before checking the abort status, otherwise
+            # a SignalAbort before PopItem has opened the task queue cannot abort it
+            # and PopItem keeps waiting for a task.
+            try:
+                self._task_queue.Open()
+            except errors.QueueAlreadyStarted:
+                pass
+
             while not self._abort:
                 try:
                     task = self._task_queue.PopItem()
